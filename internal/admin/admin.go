@@ -9,16 +9,18 @@ import (
 	"html/template"
 	"net/http"
 
+	"github.com/dacort/assistant-gateway/internal/approval"
 	"github.com/dacort/assistant-gateway/internal/audit"
 	"github.com/dacort/assistant-gateway/internal/google"
 	"github.com/dacort/assistant-gateway/internal/oauthserver"
 )
 
 type Admin struct {
-	OAuth  *oauthserver.Server
-	Audit  *audit.Log
-	Google *google.Accounts // nil when Google isn't configured
-	Secure bool             // set cookies Secure (true when served over HTTPS)
+	OAuth     *oauthserver.Server
+	Audit     *audit.Log
+	Google    *google.Accounts // nil when Google isn't configured
+	Approvals *approval.Store
+	Secure    bool // set cookies Secure (true when served over HTTPS)
 }
 
 func (a *Admin) Routes(mux *http.ServeMux) {
@@ -29,6 +31,8 @@ func (a *Admin) Routes(mux *http.ServeMux) {
 	mux.Handle("GET /admin/google/callback", a.auth(http.HandlerFunc(a.googleCallback)))
 	mux.Handle("POST /admin/google/default", a.auth(http.HandlerFunc(a.googleDefault)))
 	mux.Handle("POST /admin/google/disconnect", a.auth(http.HandlerFunc(a.googleDisconnect)))
+	mux.Handle("GET /admin/approvals/{id}", a.auth(http.HandlerFunc(a.approvalPage)))
+	mux.Handle("POST /admin/approvals/{id}", a.auth(http.HandlerFunc(a.approvalDecide)))
 }
 
 func (a *Admin) auth(next http.Handler) http.Handler {
@@ -62,7 +66,8 @@ body{font:14px/1.45 system-ui,sans-serif;background:var(--bg);color:var(--fg);ma
 a{color:inherit}h1{font-size:1.3rem}nav a{margin-right:1rem}
 table{border-collapse:collapse;width:100%;font-size:13px}th,td{text-align:left;padding:.35rem .5rem;border-bottom:1px solid var(--line);vertical-align:top}
 td.args{font-family:ui-monospace,monospace;max-width:28rem;overflow-wrap:anywhere}
-.deny,.error{color:var(--deny)}.withheld{color:var(--warn)}.allow{color:var(--ok)}.muted{color:var(--muted)}
+.deny,.error,.denied{color:var(--deny)}.withheld,.approval_required,.pending{color:var(--warn)}.allow,.approved{color:var(--ok)}
+button{font:inherit;padding:.4rem .9rem}dl{display:grid;grid-template-columns:max-content 1fr;gap:.3rem 1rem}dt{color:var(--muted)}dd{margin:0;overflow-wrap:anywhere}.muted{color:var(--muted)}
 .wrap{overflow-x:auto}
 </style></head><body><nav><a href="/admin">Overview</a><a href="/admin/audit">Audit log</a></nav>{{end}}
 
@@ -80,6 +85,7 @@ td.args{font-family:ui-monospace,monospace;max-width:28rem;overflow-wrap:anywher
 {{else}}<tr><td colspan="4" class="muted">No accounts connected.</td></tr>{{end}}
 </table></div>
 <p><a href="/admin/google">Connect a Google account</a> <span class="muted">(reconnecting an existing account refreshes its token)</span></p>{{end}}
+{{if .Approvals}}<h2>Waiting for your approval</h2><ul>{{range .Approvals}}<li><a href="/admin/approvals/{{.ID}}">{{.ClientName}}: {{.Rule}}{{with index .Summary "subject"}}, {{.}}{{end}}</a></li>{{end}}</ul>{{end}}
 <h2>Registered clients</h2>
 <div class="wrap"><table><tr><th>Name</th><th>Client ID</th><th>Registered</th><th>Calls</th><th>Last call</th><th></th></tr>
 {{range .Clients}}<tr><td>{{.Name}}</td><td><a href="/admin/audit?client={{.ID}}">{{.ID}}</a></td><td>{{.CreatedAt}}</td>
@@ -87,6 +93,17 @@ td.args{font-family:ui-monospace,monospace;max-width:28rem;overflow-wrap:anywher
 <td><form method="post" action="/admin/clients/revoke" onsubmit="return confirm('Revoke {{.Name}}? It will need to reconnect.')"><input type="hidden" name="client_id" value="{{.ID}}"><button>Revoke</button></form></td></tr>
 {{else}}<tr><td colspan="6" class="muted">No clients yet.</td></tr>{{end}}
 </table></div>
+</body></html>{{end}}
+
+{{define "approval"}}{{template "head" .}}
+<h1>Release a withheld item?</h1>
+{{with .Req}}<dl><dt>Client</dt><dd>{{.ClientName}} <span class="muted">({{.ClientID}})</span></dd>
+<dt>Tool</dt><dd>{{.Tool}}</dd><dt>Withheld by</dt><dd>{{.Rule}}</dd>
+{{range $k, $v := .Summary}}<dt>{{$k}}</dt><dd>{{$v}}</dd>{{end}}
+<dt>Status</dt><dd class="{{.Status}}">{{.Status}}</dd></dl>
+{{if eq .Status "pending"}}<p>Approving lets this client read this one item, unfiltered except for rules that are never released (magic links, card numbers), for {{$.Grant}}.</p>
+<form method="post"><button name="decision" value="approve">Approve</button> <button name="decision" value="deny">Deny</button></form>
+{{else}}<p>Decided. You can go back to your assistant.</p>{{end}}{{end}}
 </body></html>{{end}}
 
 {{define "audit"}}{{template "head" .}}
@@ -115,7 +132,7 @@ func (a *Admin) home(w http.ResponseWriter, r *http.Request) {
 	}
 	data := map[string]any{
 		"Title": "Assistant gateway", "Clients": clients, "Calls": calls, "Last": last,
-		"GoogleConfigured": a.Google != nil,
+		"GoogleConfigured": a.Google != nil, "Approvals": a.pending(),
 	}
 	if a.Google != nil {
 		accts, err := a.Google.List(r.Context())
@@ -200,4 +217,46 @@ func (a *Admin) googleChange(w http.ResponseWriter, r *http.Request, change func
 		return
 	}
 	http.Redirect(w, r, "/admin", http.StatusSeeOther)
+}
+
+func (a *Admin) pending() []approval.Request {
+	if a.Approvals == nil {
+		return nil
+	}
+	return a.Approvals.Pending()
+}
+
+func (a *Admin) approvalPage(w http.ResponseWriter, r *http.Request) {
+	if a.Approvals == nil {
+		http.NotFound(w, r)
+		return
+	}
+	req, err := a.Approvals.Get(r.PathValue("id"))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	}
+	_ = tmpl.ExecuteTemplate(w, "approval", map[string]any{"Title": "Approve access", "Req": req, "Grant": approval.GrantTTL.String()})
+}
+
+func (a *Admin) approvalDecide(w http.ResponseWriter, r *http.Request) {
+	if a.Approvals == nil {
+		http.NotFound(w, r)
+		return
+	}
+	approve := r.FormValue("decision") == "approve"
+	req, err := a.Approvals.Decide(r.PathValue("id"), approve)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusConflict)
+		return
+	}
+	if err := a.Audit.Record(audit.Entry{
+		ClientID: req.ClientID, ClientName: req.ClientName, Profile: "-", Tool: "approval",
+		Args:     audit.JSON(map[string]string{"id": req.ID, "item": req.Item, "rule": req.Rule, "tool": req.Tool}),
+		Decision: string(req.Status),
+	}); err != nil {
+		http.Error(w, "audit write failed: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	http.Redirect(w, r, "/admin/approvals/"+req.ID, http.StatusSeeOther)
 }

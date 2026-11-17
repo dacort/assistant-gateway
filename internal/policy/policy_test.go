@@ -93,7 +93,7 @@ func TestApplyDropsAndTruncates(t *testing.T) {
 		{"Receipt", "paid with 4111 1111 1111 1111"},
 		{"Notes", "fine"},
 	}}
-	out, rep, err := p.Apply(in, 2)
+	out, rep, err := p.Apply(in, 2, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +101,7 @@ func TestApplyDropsAndTruncates(t *testing.T) {
 	if len(items) != 2 {
 		t.Fatalf("want 2 items after truncation, got %d", len(items))
 	}
-	if rep.Dropped["password_reset"] != 1 || rep.Dropped["sign_in_code"] != 1 {
+	if rep.Dropped["password_reset"] != 1 || rep.Withheld["sign_in_code"] != 1 {
 		t.Fatalf("drops: %v", rep.Dropped)
 	}
 	if rep.Redactions["card_number"] != 1 {
@@ -111,7 +111,7 @@ func TestApplyDropsAndTruncates(t *testing.T) {
 
 func TestApplyWithholdsRoot(t *testing.T) {
 	p := loadRepoPolicy(t).Profiles["default"]
-	out, rep, err := p.Apply(map[string]any{"subject": "Password reset request", "body": "secret link"}, 0)
+	out, rep, err := p.Apply(map[string]any{"subject": "Password reset request", "body": "secret link"}, 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -198,5 +198,38 @@ func TestUnknownCheckRejected(t *testing.T) {
 	_, err := Parse([]byte("profiles:\n  default:\n    redact:\n      - {name: x, pattern: 'x', check: crc}\n"))
 	if err == nil {
 		t.Fatal("unknown check should fail to load")
+	}
+}
+
+func TestApprovableDropLeavesStub(t *testing.T) {
+	f, err := Parse([]byte(`
+profiles:
+  default:
+    drop:
+      - {name: code, approvable: true, fields: {subject: 'code'}}
+      - {name: reset, fields: {subject: 'reset'}}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := f.Profiles["default"]
+	in := map[string]any{"items": []any{
+		map[string]any{"account": "me@x", "thread_id": "t1", "from": "GitHub", "subject": "Your code", "snippet": "123456"},
+		map[string]any{"thread_id": "t2", "subject": "Password reset"},
+	}}
+	out, rep, err := p.Apply(in, 0, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	items := out["items"].([]any)
+	if len(items) != 1 || rep.Withheld["code"] != 1 || rep.Dropped["reset"] != 1 {
+		t.Fatalf("items %v report %+v", items, rep)
+	}
+	stub := items[0].(map[string]any)
+	if stub["withheld"] != "code" || stub["thread_id"] != "t1" || stub["subject"] != nil || stub["snippet"] != nil {
+		t.Fatalf("stub should identify the item without its content: %v", stub)
+	}
+	if lift := p.Lift("code"); !lift["code"] || lift["reset"] {
+		t.Fatalf("lift: %v", lift)
 	}
 }

@@ -31,20 +31,27 @@ profiles:
     max_response_bytes: 24000
 
     # Whole items (mail threads, events) matching any field pattern are removed.
+    # approvable: true leaves a stub (account, id, from, date) in lists instead,
+    # and reading the item asks the owner, who can release it to that one
+    # client for 10 minutes. Releasing also lifts approvable redactions;
+    # the rest (magic links, card numbers) still apply.
     drop:
       - name: password_reset
         fields:
           subject: '(?i)(reset your password|password reset|reset password|forgot.{0,10}password|account recovery)'
       - name: sign_in_code
+        approvable: true
         fields:
           subject: '(?i)(verification code|sign[- ]?in code|log[- ]?in code|one[- ]time (pass)?code|security code|2fa|two[- ]factor|verify your (email|account|identity))'
       - name: new_sign_in_alert
+        approvable: true
         fields:
           subject: '(?i)(new sign[- ]?in|new login|security alert)'
 
     # Applied to every string in every result.
     redact:
       - name: one_time_code
+        approvable: true
         pattern: '(?i)\b(code|otp|pin|passcode)\b(\s*(is|:))?\s*\d{4,8}\b'
       - name: card_number
         pattern: '\b(?:\d[ -]?){13,19}\b'

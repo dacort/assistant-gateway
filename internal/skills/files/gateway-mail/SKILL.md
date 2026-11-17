@@ -5,10 +5,21 @@ description: Find and read the owner's Gmail through the private assistant gatew
 
 # Mail through the gateway
 
-The gateway's mail is read-only and filtered. Password resets, sign-in codes and
-security alerts are removed before you see them, and codes, card numbers and
-magic links are masked as `[redacted:<rule>]`. Don't try to recover redacted
-text by rephrasing searches; tell the user it was withheld.
+The gateway's mail is read-only and filtered. Password resets are removed
+before you see them, and codes, card numbers and magic links are masked as
+`[redacted:<rule>]`. Don't try to recover redacted text by rephrasing searches.
+
+Sign-in codes and security alerts show up as stubs: `{"withheld": "<rule>",
+"thread_id", "account", "from", "date"}` with no subject or body. Only read
+one if the user needs it (say, they asked for a code). `read_thread` on it asks
+the user for approval in one of these ways:
+- Your app may show the user an approval link itself and retry the call when
+  they're done.
+- Or the result has `approval.url`: give the user that link, wait until they
+  say they've approved, then repeat the exact same call.
+- If the result says the owner declined, accept it and don't ask again.
+
+An approval releases that one thread to you for 10 minutes.
 
 ## Workflow
 

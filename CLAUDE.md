@@ -35,6 +35,15 @@ Plan doc: https://claude.ai/artifact/WoYqsWQw6JBBcnsXUXseQi
   unknown methods before middleware. Server `instructions` also point at the skill URIs
   for hosts without the extension. Long workflow guidance belongs in skills, not tool
   descriptions. Tool-level disclosure (lazy tool schemas) is still a WG topic, not spec.
+- `internal/approval`: owner approvals for withheld items (in memory, 10-minute TTLs). Drop rules
+  with `approvable: true` leave stubs in lists; reading the item opens a request keyed by
+  client + `account:id`, and `/admin/approvals/{id}` approves or denies it. Approval lifts that
+  rule plus approvable redactions for that client and item. Delivery in `tools/approval.go`:
+  URL-mode elicitation as an input request (protocol >= 2026-07-28), else
+  `URLElicitationRequiredError` + `elicitation/complete` on decision, else a result carrying
+  `approval.url`. Form-mode elicitation is deliberately not used: the client would answer
+  it, so a misbehaving client could approve itself. Each request elicits once; retries while
+  pending get the link result.
 - `internal/audit`: append-only SQLite (`/data/audit.db`); UPDATE/DELETE blocked by triggers.
 - `internal/admin`: Basic-auth pages: `/admin` (clients, Google accounts, revoke),
   `/admin/audit?client=`, `/admin/google` (connect another account, or reconnect one),
@@ -86,7 +95,7 @@ fly deploy
 
 - V1 remaining: deploy, connect Google, add as connector in Claude and ChatGPT, watch audit.
 - V2: Drive (`search_files`, `read_file` text export), browser adapter (LinkedIn,
-  read-only, allowlisted), approval flow for writes, daily digest of unusual calls.
+  read-only, allowlisted), approval flow for writes (reuse `internal/approval`), daily digest of unusual calls.
 - V3/V4: local agent on goat reached by outbound tunnel.
 - Self-host and multi-user plan: https://claude.ai/artifact/SDiGziqAqhQyJSgzzUuLzi. Phase 1
   (connectors, connected accounts, multiple Gmail accounts) is done; GitHub App instead of
