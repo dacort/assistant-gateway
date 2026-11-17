@@ -1,0 +1,53 @@
+# Gateway policy. Evaluated on every tool call before results leave the gateway.
+# Tools not listed in a profile are denied.
+
+default_profile: default
+
+profiles:
+  default:
+    tools:
+      whoami:         { allow: true }
+      search_mail:    { allow: true, max_results: 25, max_lookback_days: 365 }
+      read_thread:    { allow: true }
+      list_events:    { allow: true, max_results: 100, max_lookback_days: 365 }
+      get_event:      { allow: true }
+      search_repos:   { allow: true, max_results: 30 }
+      list_issues:    { allow: true, max_results: 50 }
+      read_issue:     { allow: true }
+      list_prs:       { allow: true, max_results: 50 }
+      read_pr:        { allow: true }
+      read_repo_file: { allow: true }
+      search_code:    { allow: true, max_results: 30 }
+
+    github_owners: [dacort]
+
+    # Whole items (mail threads, events) matching any field pattern are removed.
+    drop:
+      - name: password_reset
+        fields:
+          subject: '(?i)(reset your password|password reset|reset password|forgot.{0,10}password|account recovery)'
+      - name: sign_in_code
+        fields:
+          subject: '(?i)(verification code|sign[- ]?in code|log[- ]?in code|one[- ]time (pass)?code|security code|2fa|two[- ]factor|verify your (email|account|identity))'
+      - name: new_sign_in_alert
+        fields:
+          subject: '(?i)(new sign[- ]?in|new login|security alert)'
+
+    # Applied to every string in every result.
+    redact:
+      - name: one_time_code
+        pattern: '(?i)\b(code|otp|pin|passcode)\b(\s*(is|:))?\s*\d{4,8}\b'
+      - name: card_number
+        pattern: '\b(?:\d[ -]?){13,19}\b'
+      - name: us_ssn
+        pattern: '\b\d{3}-\d{2}-\d{4}\b'
+      - name: bearer_token
+        pattern: '(?i)\b(bearer|token|api[_-]?key|secret)\b\s*[:=]\s*\S{12,}'
+      - name: github_token
+        pattern: '\bgh[pousr]_[A-Za-z0-9]{30,}\b'
+      - name: magic_link
+        pattern: '(?i)https?://\S*(token|reset|verify|magic|login|auth)[=/]\S+'
+
+# Map an OAuth client ID or client name to a profile.
+# client_profiles:
+#   "Claude": default

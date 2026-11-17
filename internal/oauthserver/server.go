@@ -1,0 +1,542 @@
+// Package oauthserver is a minimal OAuth 2.1 authorization server for MCP
+// clients: dynamic client registration, authorization code + PKCE (S256),
+// refresh-token rotation. Consent is gated by a single admin password, since
+// the only resource owner is the person running the gateway.
+package oauthserver
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"database/sql"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"html/template"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/auth"
+	_ "modernc.org/sqlite"
+)
+
+const (
+	Scope           = "mcp"
+	codeTTL         = 10 * time.Minute
+	accessTokenTTL  = time.Hour
+	refreshTokenTTL = 30 * 24 * time.Hour
+)
+
+type Server struct {
+	db            *sql.DB
+	issuer        string // public base URL, no trailing slash
+	adminPassword string
+
+	mu       sync.Mutex
+	failures []time.Time
+}
+
+const schema = `
+CREATE TABLE IF NOT EXISTS clients (
+  client_id TEXT PRIMARY KEY,
+  secret_hash TEXT NOT NULL,
+  name TEXT NOT NULL,
+  redirect_uris TEXT NOT NULL,
+  auth_method TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS codes (
+  code_hash TEXT PRIMARY KEY,
+  client_id TEXT NOT NULL,
+  redirect_uri TEXT NOT NULL,
+  challenge TEXT NOT NULL,
+  scope TEXT NOT NULL,
+  expires_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS tokens (
+  token_hash TEXT PRIMARY KEY,
+  kind TEXT NOT NULL,
+  client_id TEXT NOT NULL,
+  scope TEXT NOT NULL,
+  expires_at INTEGER NOT NULL
+);
+`
+
+func New(dbPath, issuer, adminPassword string) (*Server, error) {
+	if adminPassword == "" {
+		return nil, errors.New("oauthserver: admin password required")
+	}
+	db, err := sql.Open("sqlite", dbPath+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)")
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	if _, err := db.Exec(schema); err != nil {
+		return nil, err
+	}
+	return &Server{db: db, issuer: strings.TrimRight(issuer, "/"), adminPassword: adminPassword}, nil
+}
+
+func (s *Server) Close() error { return s.db.Close() }
+
+func (s *Server) Routes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /.well-known/oauth-authorization-server", s.metadata)
+	// Some clients (ChatGPT among them) probe OIDC discovery first.
+	mux.HandleFunc("GET /.well-known/openid-configuration", s.metadata)
+	mux.HandleFunc("POST /register", s.register)
+	mux.HandleFunc("GET /authorize", s.authorizeForm)
+	mux.HandleFunc("POST /authorize", s.authorizeSubmit)
+	mux.HandleFunc("POST /token", s.token)
+}
+
+func (s *Server) metadata(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{
+		"issuer":                                         s.issuer,
+		"authorization_endpoint":                         s.issuer + "/authorize",
+		"token_endpoint":                                 s.issuer + "/token",
+		"registration_endpoint":                          s.issuer + "/register",
+		"response_types_supported":                       []string{"code"},
+		"grant_types_supported":                          []string{"authorization_code", "refresh_token"},
+		"code_challenge_methods_supported":               []string{"S256"},
+		"token_endpoint_auth_methods_supported":          []string{"none", "client_secret_post", "client_secret_basic"},
+		"scopes_supported":                               []string{Scope},
+		"authorization_response_iss_parameter_supported": true,
+	})
+}
+
+type Client struct {
+	ID           string
+	SecretHash   string
+	Name         string
+	RedirectURIs []string
+	AuthMethod   string
+	CreatedAt    string
+}
+
+func (s *Server) register(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		RedirectURIs            []string `json:"redirect_uris"`
+		ClientName              string   `json:"client_name"`
+		TokenEndpointAuthMethod string   `json:"token_endpoint_auth_method"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&req); err != nil {
+		oauthError(w, http.StatusBadRequest, "invalid_client_metadata", "bad JSON")
+		return
+	}
+	if len(req.RedirectURIs) == 0 {
+		oauthError(w, http.StatusBadRequest, "invalid_redirect_uri", "redirect_uris required")
+		return
+	}
+	for _, u := range req.RedirectURIs {
+		if !validRedirect(u) {
+			oauthError(w, http.StatusBadRequest, "invalid_redirect_uri", "redirect URIs must be https or loopback http: "+u)
+			return
+		}
+	}
+	method := req.TokenEndpointAuthMethod
+	switch method {
+	case "":
+		method = "none"
+	case "none", "client_secret_post", "client_secret_basic":
+	default:
+		oauthError(w, http.StatusBadRequest, "invalid_client_metadata", "unsupported token_endpoint_auth_method")
+		return
+	}
+	name := strings.TrimSpace(req.ClientName)
+	if name == "" {
+		name = "unnamed client"
+	}
+	if len(name) > 100 {
+		name = name[:100]
+	}
+	id := randToken(16)
+	var secret, secretHash string
+	if method != "none" {
+		secret = randToken(32)
+		secretHash = hash(secret)
+	}
+	uris, _ := json.Marshal(req.RedirectURIs)
+	now := time.Now().UTC()
+	if _, err := s.db.Exec(`INSERT INTO clients VALUES (?,?,?,?,?,?)`, id, secretHash, name, string(uris), method, now.Format(time.RFC3339)); err != nil {
+		oauthError(w, http.StatusInternalServerError, "server_error", "")
+		return
+	}
+	resp := map[string]any{
+		"client_id":                  id,
+		"client_id_issued_at":        now.Unix(),
+		"client_name":                name,
+		"redirect_uris":              req.RedirectURIs,
+		"token_endpoint_auth_method": method,
+		"grant_types":                []string{"authorization_code", "refresh_token"},
+		"response_types":             []string{"code"},
+	}
+	if secret != "" {
+		resp["client_secret"] = secret
+		resp["client_secret_expires_at"] = 0
+	}
+	writeJSON(w, http.StatusCreated, resp)
+}
+
+func validRedirect(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || u.Fragment != "" {
+		return false
+	}
+	if u.Scheme == "https" {
+		return u.Host != ""
+	}
+	if u.Scheme == "http" {
+		h := u.Hostname()
+		return h == "localhost" || h == "127.0.0.1" || h == "::1"
+	}
+	return false
+}
+
+func (s *Server) GetClient(id string) (*Client, error) {
+	var c Client
+	var uris string
+	err := s.db.QueryRow(`SELECT client_id, secret_hash, name, redirect_uris, auth_method, created_at FROM clients WHERE client_id=?`, id).
+		Scan(&c.ID, &c.SecretHash, &c.Name, &uris, &c.AuthMethod, &c.CreatedAt)
+	if err != nil {
+		return nil, err
+	}
+	_ = json.Unmarshal([]byte(uris), &c.RedirectURIs)
+	return &c, nil
+}
+
+func (s *Server) Clients() ([]Client, error) {
+	rows, err := s.db.Query(`SELECT client_id, name, auth_method, created_at FROM clients ORDER BY created_at DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Client
+	for rows.Next() {
+		var c Client
+		if err := rows.Scan(&c.ID, &c.Name, &c.AuthMethod, &c.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+// RevokeClient deletes the client and every token it holds.
+func (s *Server) RevokeClient(id string) error {
+	if _, err := s.db.Exec(`DELETE FROM tokens WHERE client_id=?`, id); err != nil {
+		return err
+	}
+	_, err := s.db.Exec(`DELETE FROM clients WHERE client_id=?`, id)
+	return err
+}
+
+type authzParams struct {
+	ClientID, RedirectURI, State, Challenge, Scope string
+}
+
+// validateAuthz checks everything that must hold before we either show the
+// consent page or redirect back. Errors before the redirect URI is trusted
+// are shown on-page rather than redirected, per OAuth 2.1 §4.1.2.1.
+func (s *Server) validateAuthz(v url.Values) (*authzParams, *Client, string) {
+	p := &authzParams{
+		ClientID:    v.Get("client_id"),
+		RedirectURI: v.Get("redirect_uri"),
+		State:       v.Get("state"),
+		Challenge:   v.Get("code_challenge"),
+		Scope:       v.Get("scope"),
+	}
+	c, err := s.GetClient(p.ClientID)
+	if err != nil {
+		return nil, nil, "unknown client"
+	}
+	if p.RedirectURI == "" && len(c.RedirectURIs) == 1 {
+		p.RedirectURI = c.RedirectURIs[0]
+	}
+	if !slices.Contains(c.RedirectURIs, p.RedirectURI) {
+		return nil, nil, "redirect_uri does not match registration"
+	}
+	return p, c, ""
+}
+
+var consentTmpl = template.Must(template.New("consent").Parse(`<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Authorize {{.Client.Name}}</title>
+<style>
+body{font:16px/1.5 system-ui,sans-serif;max-width:28rem;margin:4rem auto;padding:0 1rem;color:#222}
+.card{border:1px solid #ddd;border-radius:10px;padding:1.5rem}
+input[type=password]{width:100%;padding:.6rem;font-size:1rem;box-sizing:border-box;margin:.5rem 0 1rem}
+button{padding:.6rem 1.2rem;font-size:1rem;border-radius:6px;border:1px solid #333;background:#222;color:#fff;cursor:pointer}
+button.secondary{background:#fff;color:#222}
+.err{color:#b00020}.muted{color:#666;font-size:.9rem}
+@media (prefers-color-scheme: dark){body{background:#111;color:#eee}.card{border-color:#333}button.secondary{background:#111;color:#eee;border-color:#666}.muted{color:#999}}
+</style></head><body><div class="card">
+<h2>Connect “{{.Client.Name}}”?</h2>
+<p>This client wants read-only access to your private assistant gateway. Every call it makes will be logged and filtered by policy.</p>
+<p class="muted">Client ID: {{.Client.ID}}<br>Redirects to: {{.Redirect}}</p>
+{{if .Error}}<p class="err">{{.Error}}</p>{{end}}
+<form method="post" action="/authorize">
+{{range $k, $v := .Hidden}}<input type="hidden" name="{{$k}}" value="{{$v}}">{{end}}
+<label>Admin password<input type="password" name="password" autofocus autocomplete="current-password"></label>
+<button name="decision" value="allow">Allow</button>
+<button class="secondary" name="decision" value="deny">Deny</button>
+</form></div></body></html>`))
+
+func (s *Server) authorizeForm(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	p, c, msg := s.validateAuthz(q)
+	if msg != "" {
+		http.Error(w, "authorization request rejected: "+msg, http.StatusBadRequest)
+		return
+	}
+	if q.Get("response_type") != "code" {
+		s.redirectError(w, r, p, "unsupported_response_type")
+		return
+	}
+	if p.Challenge == "" || q.Get("code_challenge_method") != "S256" {
+		s.redirectError(w, r, p, "invalid_request")
+		return
+	}
+	s.renderConsent(w, c, p, "")
+}
+
+func (s *Server) renderConsent(w http.ResponseWriter, c *Client, p *authzParams, errMsg string) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	// Consent must never be framed, or a page could clickjack the Allow button.
+	w.Header().Set("X-Frame-Options", "DENY")
+	w.Header().Set("Content-Security-Policy", "frame-ancestors 'none'")
+	_ = consentTmpl.Execute(w, map[string]any{
+		"Client":   c,
+		"Redirect": p.RedirectURI,
+		"Error":    errMsg,
+		"Hidden": map[string]string{
+			"client_id": p.ClientID, "redirect_uri": p.RedirectURI, "state": p.State,
+			"code_challenge": p.Challenge, "scope": p.Scope,
+		},
+	})
+}
+
+func (s *Server) authorizeSubmit(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "bad form", http.StatusBadRequest)
+		return
+	}
+	p, c, msg := s.validateAuthz(r.PostForm)
+	if msg != "" {
+		http.Error(w, "authorization request rejected: "+msg, http.StatusBadRequest)
+		return
+	}
+	if r.PostForm.Get("decision") != "allow" {
+		s.redirectError(w, r, p, "access_denied")
+		return
+	}
+	if p.Challenge == "" {
+		s.redirectError(w, r, p, "invalid_request")
+		return
+	}
+	if !s.CheckPassword(r.PostForm.Get("password")) {
+		w.WriteHeader(http.StatusUnauthorized)
+		s.renderConsent(w, c, p, "Wrong password, or too many attempts. Try again in a few minutes if this keeps failing.")
+		return
+	}
+	code := randToken(32)
+	if _, err := s.db.Exec(`INSERT INTO codes VALUES (?,?,?,?,?,?)`, hash(code), p.ClientID, p.RedirectURI, p.Challenge, Scope, time.Now().Add(codeTTL).Unix()); err != nil {
+		http.Error(w, "server error", http.StatusInternalServerError)
+		return
+	}
+	u, _ := url.Parse(p.RedirectURI)
+	qv := u.Query()
+	qv.Set("code", code)
+	if p.State != "" {
+		qv.Set("state", p.State)
+	}
+	qv.Set("iss", s.issuer)
+	u.RawQuery = qv.Encode()
+	http.Redirect(w, r, u.String(), http.StatusFound)
+}
+
+// CheckPassword compares in constant time and locks out after repeated
+// failures, since this one password guards every upstream account.
+func (s *Server) CheckPassword(pw string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cutoff := time.Now().Add(-15 * time.Minute)
+	s.failures = slices.DeleteFunc(s.failures, func(t time.Time) bool { return t.Before(cutoff) })
+	if len(s.failures) >= 10 {
+		return false
+	}
+	ok := subtle.ConstantTimeCompare([]byte(pw), []byte(s.adminPassword)) == 1
+	if !ok {
+		s.failures = append(s.failures, time.Now())
+	}
+	return ok
+}
+
+func (s *Server) redirectError(w http.ResponseWriter, r *http.Request, p *authzParams, code string) {
+	u, _ := url.Parse(p.RedirectURI)
+	qv := u.Query()
+	qv.Set("error", code)
+	if p.State != "" {
+		qv.Set("state", p.State)
+	}
+	qv.Set("iss", s.issuer)
+	u.RawQuery = qv.Encode()
+	http.Redirect(w, r, u.String(), http.StatusFound)
+}
+
+func (s *Server) token(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		oauthError(w, http.StatusBadRequest, "invalid_request", "bad form")
+		return
+	}
+	c, ok := s.authenticateClient(r)
+	if !ok {
+		oauthError(w, http.StatusUnauthorized, "invalid_client", "")
+		return
+	}
+	switch r.PostForm.Get("grant_type") {
+	case "authorization_code":
+		s.exchangeCode(w, r, c)
+	case "refresh_token":
+		s.refresh(w, r, c)
+	default:
+		oauthError(w, http.StatusBadRequest, "unsupported_grant_type", "")
+	}
+}
+
+func (s *Server) authenticateClient(r *http.Request) (*Client, bool) {
+	id, secret, basic := r.BasicAuth()
+	if basic {
+		id, _ = url.QueryUnescape(id)
+		secret, _ = url.QueryUnescape(secret)
+	} else {
+		id = r.PostForm.Get("client_id")
+		secret = r.PostForm.Get("client_secret")
+	}
+	c, err := s.GetClient(id)
+	if err != nil {
+		return nil, false
+	}
+	if c.AuthMethod == "none" {
+		return c, true
+	}
+	return c, subtle.ConstantTimeCompare([]byte(hash(secret)), []byte(c.SecretHash)) == 1
+}
+
+func (s *Server) exchangeCode(w http.ResponseWriter, r *http.Request, c *Client) {
+	code := r.PostForm.Get("code")
+	var clientID, redirectURI, challenge, scope string
+	var exp int64
+	h := hash(code)
+	err := s.db.QueryRow(`SELECT client_id, redirect_uri, challenge, scope, expires_at FROM codes WHERE code_hash=?`, h).
+		Scan(&clientID, &redirectURI, &challenge, &scope, &exp)
+	// Codes are single use: delete before validating so a replay always fails.
+	_, _ = s.db.Exec(`DELETE FROM codes WHERE code_hash=?`, h)
+	if err != nil || time.Now().Unix() > exp || clientID != c.ID {
+		oauthError(w, http.StatusBadRequest, "invalid_grant", "")
+		return
+	}
+	if ru := r.PostForm.Get("redirect_uri"); ru != "" && ru != redirectURI {
+		oauthError(w, http.StatusBadRequest, "invalid_grant", "redirect_uri mismatch")
+		return
+	}
+	if !verifyPKCE(r.PostForm.Get("code_verifier"), challenge) {
+		oauthError(w, http.StatusBadRequest, "invalid_grant", "PKCE verification failed")
+		return
+	}
+	s.issueTokens(w, c.ID, scope)
+}
+
+func (s *Server) refresh(w http.ResponseWriter, r *http.Request, c *Client) {
+	h := hash(r.PostForm.Get("refresh_token"))
+	var clientID, scope string
+	var exp int64
+	err := s.db.QueryRow(`SELECT client_id, scope, expires_at FROM tokens WHERE token_hash=? AND kind='refresh'`, h).Scan(&clientID, &scope, &exp)
+	_, _ = s.db.Exec(`DELETE FROM tokens WHERE token_hash=?`, h)
+	if err != nil || time.Now().Unix() > exp || clientID != c.ID {
+		oauthError(w, http.StatusBadRequest, "invalid_grant", "")
+		return
+	}
+	s.issueTokens(w, c.ID, scope)
+}
+
+func (s *Server) issueTokens(w http.ResponseWriter, clientID, scope string) {
+	access, refresh := randToken(32), randToken(32)
+	now := time.Now()
+	_, _ = s.db.Exec(`DELETE FROM tokens WHERE expires_at < ?`, now.Unix())
+	if _, err := s.db.Exec(`INSERT INTO tokens VALUES (?,?,?,?,?),(?,?,?,?,?)`,
+		hash(access), "access", clientID, scope, now.Add(accessTokenTTL).Unix(),
+		hash(refresh), "refresh", clientID, scope, now.Add(refreshTokenTTL).Unix()); err != nil {
+		oauthError(w, http.StatusInternalServerError, "server_error", "")
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, map[string]any{
+		"access_token":  access,
+		"token_type":    "Bearer",
+		"expires_in":    int(accessTokenTTL.Seconds()),
+		"refresh_token": refresh,
+		"scope":         scope,
+	})
+}
+
+// VerifyToken is an auth.TokenVerifier for the MCP endpoint.
+func (s *Server) VerifyToken(ctx context.Context, token string, _ *http.Request) (*auth.TokenInfo, error) {
+	var clientID, scope string
+	var exp int64
+	err := s.db.QueryRowContext(ctx, `SELECT client_id, scope, expires_at FROM tokens WHERE token_hash=? AND kind='access'`, hash(token)).
+		Scan(&clientID, &scope, &exp)
+	if err != nil || time.Now().Unix() > exp {
+		return nil, fmt.Errorf("%w: unknown or expired token", auth.ErrInvalidToken)
+	}
+	c, err := s.GetClient(clientID)
+	if err != nil {
+		return nil, fmt.Errorf("%w: client revoked", auth.ErrInvalidToken)
+	}
+	return &auth.TokenInfo{
+		Scopes:     strings.Fields(scope),
+		Expiration: time.Unix(exp, 0),
+		UserID:     clientID,
+		Extra:      map[string]any{"client_name": c.Name},
+	}, nil
+}
+
+func verifyPKCE(verifier, challenge string) bool {
+	if len(verifier) < 43 || len(verifier) > 128 {
+		return false
+	}
+	sum := sha256.Sum256([]byte(verifier))
+	got := base64.RawURLEncoding.EncodeToString(sum[:])
+	return subtle.ConstantTimeCompare([]byte(got), []byte(challenge)) == 1
+}
+
+func randToken(n int) string {
+	b := make([]byte, n)
+	_, _ = rand.Read(b)
+	return base64.RawURLEncoding.EncodeToString(b)
+}
+
+func hash(s string) string {
+	sum := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(sum[:])
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func oauthError(w http.ResponseWriter, status int, code, desc string) {
+	body := map[string]string{"error": code}
+	if desc != "" {
+		body["error_description"] = desc
+	}
+	writeJSON(w, status, body)
+}

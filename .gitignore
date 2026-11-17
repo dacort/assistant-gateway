@@ -1,0 +1,6 @@
+/data/
+/assistant-gateway
+/smoke
+*.db
+*.db-*
+.env

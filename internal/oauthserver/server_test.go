@@ -1,0 +1,147 @@
+package oauthserver
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func newTestServer(t *testing.T) (*Server, *httptest.Server) {
+	t.Helper()
+	s, err := New(filepath.Join(t.TempDir(), "gw.db"), "https://gw.example", "hunter2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	s.Routes(mux)
+	ts := httptest.NewServer(mux)
+	t.Cleanup(func() { ts.Close(); s.Close() })
+	return s, ts
+}
+
+var noRedirect = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+
+func TestFullFlow(t *testing.T) {
+	s, ts := newTestServer(t)
+	redirect := "https://claude.ai/api/mcp/auth_callback"
+
+	resp, err := http.Post(ts.URL+"/register", "application/json",
+		strings.NewReader(`{"client_name":"Claude","redirect_uris":["`+redirect+`"]}`))
+	if err != nil || resp.StatusCode != 201 {
+		t.Fatalf("register: %v %v", err, resp.Status)
+	}
+	var reg struct {
+		ClientID string `json:"client_id"`
+	}
+	json.NewDecoder(resp.Body).Decode(&reg)
+
+	verifier := strings.Repeat("v", 50)
+	sum := sha256.Sum256([]byte(verifier))
+	challenge := base64.RawURLEncoding.EncodeToString(sum[:])
+
+	q := url.Values{"response_type": {"code"}, "client_id": {reg.ClientID}, "redirect_uri": {redirect},
+		"state": {"xyz"}, "code_challenge": {challenge}, "code_challenge_method": {"S256"}}
+	resp, _ = http.Get(ts.URL + "/authorize?" + q.Encode())
+	if resp.StatusCode != 200 {
+		t.Fatalf("consent page: %v", resp.Status)
+	}
+
+	form := url.Values{"client_id": {reg.ClientID}, "redirect_uri": {redirect}, "state": {"xyz"},
+		"code_challenge": {challenge}, "decision": {"allow"}, "password": {"wrong"}}
+	resp, _ = noRedirect.PostForm(ts.URL+"/authorize", form)
+	if resp.StatusCode != 401 {
+		t.Fatalf("wrong password should fail, got %v", resp.Status)
+	}
+	form.Set("password", "hunter2")
+	resp, _ = noRedirect.PostForm(ts.URL+"/authorize", form)
+	if resp.StatusCode != 302 {
+		t.Fatalf("authorize: %v", resp.Status)
+	}
+	loc, _ := url.Parse(resp.Header.Get("Location"))
+	code := loc.Query().Get("code")
+	if code == "" || loc.Query().Get("state") != "xyz" {
+		t.Fatalf("bad redirect %s", loc)
+	}
+
+	tok := func(v url.Values) (int, map[string]any) {
+		resp, _ := http.PostForm(ts.URL+"/token", v)
+		var m map[string]any
+		json.NewDecoder(resp.Body).Decode(&m)
+		return resp.StatusCode, m
+	}
+	badPKCE := url.Values{"grant_type": {"authorization_code"}, "code": {code}, "client_id": {reg.ClientID},
+		"redirect_uri": {redirect}, "code_verifier": {strings.Repeat("x", 50)}}
+	if st, _ := tok(badPKCE); st != 400 {
+		t.Fatalf("bad PKCE should fail, got %d", st)
+	}
+	// The failed attempt burned the code; get a fresh one.
+	resp, _ = noRedirect.PostForm(ts.URL+"/authorize", form)
+	loc, _ = url.Parse(resp.Header.Get("Location"))
+	code = loc.Query().Get("code")
+
+	good := url.Values{"grant_type": {"authorization_code"}, "code": {code}, "client_id": {reg.ClientID},
+		"redirect_uri": {redirect}, "code_verifier": {verifier}}
+	st, m := tok(good)
+	if st != 200 {
+		t.Fatalf("token: %d %v", st, m)
+	}
+	if st, _ := tok(good); st != 400 {
+		t.Fatal("code replay should fail")
+	}
+
+	info, err := s.VerifyToken(context.Background(), m["access_token"].(string), nil)
+	if err != nil || info.UserID != reg.ClientID || info.Extra["client_name"] != "Claude" {
+		t.Fatalf("verify: %v %+v", err, info)
+	}
+
+	st, m2 := tok(url.Values{"grant_type": {"refresh_token"}, "refresh_token": {m["refresh_token"].(string)}, "client_id": {reg.ClientID}})
+	if st != 200 {
+		t.Fatalf("refresh: %d %v", st, m2)
+	}
+	if st, _ := tok(url.Values{"grant_type": {"refresh_token"}, "refresh_token": {m["refresh_token"].(string)}, "client_id": {reg.ClientID}}); st != 400 {
+		t.Fatal("refresh token should rotate")
+	}
+
+	if err := s.RevokeClient(reg.ClientID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.VerifyToken(context.Background(), m2["access_token"].(string), nil); err == nil {
+		t.Fatal("revoked client token should fail")
+	}
+}
+
+func TestRegisterRejectsBadRedirects(t *testing.T) {
+	_, ts := newTestServer(t)
+	for _, u := range []string{"http://evil.example/cb", "javascript:alert(1)", "https://x/cb#frag"} {
+		resp, _ := http.Post(ts.URL+"/register", "application/json", strings.NewReader(`{"redirect_uris":["`+u+`"]}`))
+		if resp.StatusCode != 400 {
+			t.Errorf("%s accepted", u)
+		}
+	}
+	resp, _ := http.Post(ts.URL+"/register", "application/json", strings.NewReader(`{"redirect_uris":["http://localhost:6274/cb"]}`))
+	if resp.StatusCode != 201 {
+		t.Error("loopback redirect should be accepted")
+	}
+}
+
+func TestAuthorizeRejectsUnregisteredRedirect(t *testing.T) {
+	_, ts := newTestServer(t)
+	resp, _ := http.Post(ts.URL+"/register", "application/json", strings.NewReader(`{"redirect_uris":["https://a.example/cb"]}`))
+	var reg struct {
+		ClientID string `json:"client_id"`
+	}
+	json.NewDecoder(resp.Body).Decode(&reg)
+	q := url.Values{"response_type": {"code"}, "client_id": {reg.ClientID}, "redirect_uri": {"https://evil.example/cb"},
+		"code_challenge": {"abc"}, "code_challenge_method": {"S256"}}
+	resp, _ = noRedirect.Get(ts.URL + "/authorize?" + q.Encode())
+	if resp.StatusCode != 400 {
+		t.Fatalf("expected on-page 400, got %v", resp.Status)
+	}
+}

@@ -1,0 +1,67 @@
+# assistant-gateway
+
+Privacy-first remote MCP server between cloud AI assistants (Claude, ChatGPT/Dots,
+Meta Muse) and Damon's data. Assistants keep their own harnesses; the gateway holds
+every upstream credential, filters results by policy, and logs every call.
+
+Plan doc: https://claude.ai/artifact/WoYqsWQw6JBBcnsXUXseQi
+
+## Layout
+
+- `main.go`: config from env, wiring, HTTP mux.
+- `internal/oauthserver`: built-in OAuth 2.1 AS. DCR (`/register`), auth code + PKCE S256
+  (`/authorize`, `/token`), rotating refresh tokens. Consent gated by `ADMIN_PASSWORD`.
+  Tokens are stored as SHA-256 hashes in `/data/gateway.db`. The client ID becomes the
+  `UserID` on the MCP request, which is how audit and policy tell clients apart.
+- `internal/policy`: `policy.yaml` loader. Per-profile tool allow list, `max_results`,
+  `max_lookback_days`, `github_owners`, `drop` rules (whole objects removed by field
+  regex) and `redact` rules (regex masks on every string). Unlisted tools are denied.
+- `internal/tools`: MCP tools. One wrapper (`add`) does caller lookup, policy check,
+  call, `Profile.Apply`, audit. List results use `{"items": [...]}` so truncation and
+  item counts work generically.
+- `internal/audit`: append-only SQLite (`/data/audit.db`); UPDATE/DELETE blocked by triggers.
+- `internal/admin`: Basic-auth pages: `/admin` (clients, Google status, revoke),
+  `/admin/audit?client=`, `/admin/google` (one-time upstream OAuth).
+- `internal/google`: Gmail + Calendar over REST with `golang.org/x/oauth2`. Refresh token
+  AES-GCM encrypted at `/data/google-token.enc` with a key derived from `GATEWAY_ENCRYPTION_KEY`.
+- `internal/github`: read-only REST client with a fine-grained PAT (`GITHUB_TOKEN`).
+- `cmd/smoke`: end-to-end client (401 → discovery → DCR → consent → PKCE → MCP calls).
+
+## Environment
+
+| Var | Purpose |
+|---|---|
+| `ADMIN_PASSWORD` | consent page + `/admin` (required) |
+| `PUBLIC_URL` | external base URL, used as OAuth issuer and resource |
+| `GATEWAY_ENCRYPTION_KEY` | encrypts the Google refresh token (required if Google set) |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Google OAuth web client; redirect `${PUBLIC_URL}/admin/google/callback` |
+| `GITHUB_TOKEN` | fine-grained PAT, read-only |
+| `DATA_DIR`, `POLICY_PATH`, `LISTEN_ADDR` | defaults `./data`, `policy.yaml`, `:8080` |
+
+## Commands
+
+```bash
+go test ./...
+ADMIN_PASSWORD=dev GITHUB_TOKEN=$(gh auth token) go run .
+go run ./cmd/smoke -url http://localhost:8080 -password dev \
+  -calls '[{"name":"list_prs","args":{"repo":"dacort/claude-os"}}]'
+fly deploy
+```
+
+## Decisions
+
+- Single Fly machine + SQLite on a volume. Never scale to 2 machines without moving state.
+- Policy is baked into the image; changing it is a commit + `fly deploy`, so policy
+  history lives in git.
+- Read-only only. No tool writes upstream. Writes are V2 and need per-call approval.
+- GitHub `read_file` is named `read_repo_file` so Drive's `read_file` (V2) can keep its name.
+- 10 failed admin-password attempts in 15 min locks out consent and admin for everyone
+  (single user, so that's a feature, not a bug).
+
+## Next steps
+
+- V1 remaining: deploy, connect Google, add as connector in Claude and ChatGPT, watch audit.
+- V2: Drive (`search_files`, `read_file` text export), browser adapter (LinkedIn,
+  read-only, allowlisted), approval flow for writes, daily digest of unusual calls.
+- V3/V4: local agent on goat reached by outbound tunnel.
+- Open: per-assistant policy profiles (`client_profiles` already supported); Litestream to S3.
