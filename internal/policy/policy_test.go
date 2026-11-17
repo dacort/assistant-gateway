@@ -67,6 +67,8 @@ func TestRedactionLeavesOrdinaryText(t *testing.T) {
 		"Lunch on 2026-11-17 at 12:30?",
 		"See PR 4521 and issue 77",
 		"Meeting in room 1204",
+		"Join by phone: +1 650-555-0100 PIN: 123 456 789 0123#",
+		"Order 1234567890123456 has shipped",
 		"https://github.com/dacort/assistant-gateway/pull/3",
 	} {
 		rep := &Report{Redactions: map[string]int{}}
@@ -189,5 +191,12 @@ func TestGoogleAccountAllowed(t *testing.T) {
 	}
 	if p.GoogleAccountAllowed("work@example.com") {
 		t.Fatal("unlisted account allowed")
+	}
+}
+
+func TestUnknownCheckRejected(t *testing.T) {
+	_, err := Parse([]byte("profiles:\n  default:\n    redact:\n      - {name: x, pattern: 'x', check: crc}\n"))
+	if err == nil {
+		t.Fatal("unknown check should fail to load")
 	}
 }

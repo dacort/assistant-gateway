@@ -44,7 +44,10 @@ type RedactRule struct {
 	Name        string `yaml:"name"`
 	Pattern     string `yaml:"pattern"`
 	Replacement string `yaml:"replacement"`
-	re          *regexp.Regexp
+	// Check, if set, must also pass for a match to be masked. "luhn" keeps
+	// meeting IDs and order numbers that merely look like card numbers.
+	Check string `yaml:"check"`
+	re    *regexp.Regexp
 }
 
 // DropRule removes a whole object (a mail thread, an event) when any listed
@@ -87,6 +90,9 @@ func Parse(b []byte) (*File, error) {
 				return nil, fmt.Errorf("policy: profile %s redact %s: %w", name, r.Name, err)
 			}
 			r.re = re
+			if r.Check != "" && checks[r.Check] == nil {
+				return nil, fmt.Errorf("policy: profile %s redact %s: unknown check %q", name, r.Name, r.Check)
+			}
 			if r.Replacement == "" {
 				r.Replacement = "[redacted:" + r.Name + "]"
 			}
@@ -242,10 +248,39 @@ func (p *Profile) matchDrop(m map[string]any) string {
 func (p *Profile) RedactString(s string, rep *Report) string {
 	for _, r := range p.Redact {
 		n := 0
-		s = r.re.ReplaceAllStringFunc(s, func(string) string { n++; return r.Replacement })
+		s = r.re.ReplaceAllStringFunc(s, func(m string) string {
+			if r.Check != "" && !checks[r.Check](m) {
+				return m
+			}
+			n++
+			return r.Replacement
+		})
 		if n > 0 && rep != nil {
 			rep.Redactions[r.Name] += n
 		}
 	}
 	return s
+}
+
+var checks = map[string]func(string) bool{"luhn": luhn}
+
+// luhn reports whether the digits in s pass the checksum every real card
+// number carries; separators are ignored.
+func luhn(s string) bool {
+	sum, n := 0, 0
+	for i := len(s) - 1; i >= 0; i-- {
+		c := s[i]
+		if c < '0' || c > '9' {
+			continue
+		}
+		d := int(c - '0')
+		if n%2 == 1 {
+			if d *= 2; d > 9 {
+				d -= 9
+			}
+		}
+		sum += d
+		n++
+	}
+	return n > 0 && sum%10 == 0
 }

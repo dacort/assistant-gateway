@@ -48,6 +48,7 @@ profiles:
         pattern: '(?i)\b(code|otp|pin|passcode)\b(\s*(is|:))?\s*\d{4,8}\b'
       - name: card_number
         pattern: '\b(?:\d[ -]?){13,19}\b'
+        check: luhn
       - name: us_ssn
         pattern: '\b\d{3}-\d{2}-\d{4}\b'
       - name: bearer_token
