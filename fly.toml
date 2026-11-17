@@ -1,6 +1,6 @@
 # One small machine, one volume. SQLite means this must never scale past 1.
 app = "dacort-assistant-gateway"
-primary_region = "sea"
+primary_region = "sjc"
 
 [env]
   PUBLIC_URL = "https://dacort-assistant-gateway.fly.dev"

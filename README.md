@@ -47,7 +47,7 @@ Admin pages are at http://localhost:8080/admin (any username, the admin password
 
 ```bash
 fly launch --no-deploy --copy-config --name dacort-assistant-gateway
-fly volumes create gateway_data --size 1 --region sea
+fly volumes create gateway_data --size 1 --region sjc
 fly secrets set ADMIN_PASSWORD="$(openssl rand -base64 24)" GATEWAY_ENCRYPTION_KEY="$(openssl rand -base64 32)"
 fly secrets set GITHUB_TOKEN=github_pat_...            # fine-grained, read-only
 fly secrets set GOOGLE_CLIENT_ID=... GOOGLE_CLIENT_SECRET=...
