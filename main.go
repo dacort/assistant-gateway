@@ -20,6 +20,7 @@ import (
 	"github.com/dacort/assistant-gateway/internal/google"
 	"github.com/dacort/assistant-gateway/internal/oauthserver"
 	"github.com/dacort/assistant-gateway/internal/policy"
+	"github.com/dacort/assistant-gateway/internal/skills"
 	"github.com/dacort/assistant-gateway/internal/tools"
 	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -76,14 +77,38 @@ func run(log *slog.Logger) error {
 	}
 	gh := github.New(os.Getenv("GITHUB_TOKEN"))
 
+	catalog, err := skills.Load()
+	if err != nil {
+		return err
+	}
 	server := mcp.NewServer(&mcp.Implementation{Name: "assistant-gateway", Title: "Private assistant gateway", Version: version},
-		&mcp.ServerOptions{Instructions: "Read-only access to the owner's mail, calendar and GitHub, filtered by policy. Every call is logged."})
+		&mcp.ServerOptions{
+			Instructions: "Read-only access to the owner's mail, calendar and GitHub, filtered by policy. Every call is logged.\n\n" + catalog.Instructions(),
+			Capabilities: skills.Capabilities(),
+		})
 	deps := &tools.Deps{Policy: pol, Audit: auditLog, Google: gclient, GitHub: gh, Logger: log}
 	tools.Register(server, deps)
+	catalog.Register(server)
 
 	mcpURL := publicURL + "/mcp"
 	prmURL := publicURL + "/.well-known/oauth-protected-resource"
-	mcpHandler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, nil)
+	mcpHandler := catalog.Intercept(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, nil),
+		func(r *http.Request, method, uri string, ok bool) {
+			e := audit.Entry{ClientID: "anonymous", ClientName: "anonymous", Profile: "-", Tool: method, Decision: "allow"}
+			if ti := auth.TokenInfoFromContext(r.Context()); ti != nil {
+				e.ClientID = ti.UserID
+				e.ClientName, _ = ti.Extra["client_name"].(string)
+			}
+			if uri != "" {
+				e.Args = audit.JSON(map[string]string{"uri": uri})
+			}
+			if !ok {
+				e.Decision, e.Reason = "error", "unknown skill"
+			}
+			if err := auditLog.Record(e); err != nil {
+				log.Error("audit write failed", "err", err, "method", method)
+			}
+		})
 	protected := auth.RequireBearerToken(oauth.VerifyToken, &auth.RequireBearerTokenOptions{
 		ResourceMetadataURL: prmURL,
 		Scopes:              []string{oauthserver.Scope},

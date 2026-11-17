@@ -135,6 +135,46 @@ func run(base, pw, extra string) error {
 	}
 	step("tools: %s", strings.Join(names, ", "))
 
+	if _, ok := sess.InitializeResult().Capabilities.Extensions["io.modelcontextprotocol/skills"]; !ok {
+		return fmt.Errorf("server does not declare the skills extension")
+	}
+	var skillList struct {
+		Result struct {
+			Skills []struct {
+				URI         string         `json:"uri"`
+				Frontmatter map[string]any `json:"frontmatter"`
+				Resources   []struct {
+					URI string `json:"uri"`
+				} `json:"resources"`
+			} `json:"skills"`
+		} `json:"result"`
+	}
+	if err := rpc(hc, prm.Resource, "skills/list", map[string]any{}, &skillList); err != nil {
+		return err
+	}
+	if len(skillList.Result.Skills) == 0 {
+		return fmt.Errorf("skills/list returned nothing")
+	}
+	var skillNames []string
+	for _, sk := range skillList.Result.Skills {
+		skillNames = append(skillNames, fmt.Sprintf("%v (%d files)", sk.Frontmatter["name"], len(sk.Resources)))
+	}
+	step("skills/list: %s", strings.Join(skillNames, ", "))
+	first := skillList.Result.Skills[0]
+	var got struct {
+		Result struct {
+			Skill struct{ URI string } `json:"skill"`
+		} `json:"result"`
+	}
+	if err := rpc(hc, prm.Resource, "skills/get", map[string]any{"uri": first.URI}, &got); err != nil || got.Result.Skill.URI != first.URI {
+		return fmt.Errorf("skills/get %s: %v", first.URI, err)
+	}
+	rr, err := sess.ReadResource(ctx, &mcp.ReadResourceParams{URI: first.URI})
+	if err != nil || len(rr.Contents) == 0 || !strings.HasPrefix(rr.Contents[0].Text, "---\n") {
+		return fmt.Errorf("resources/read %s: %v", first.URI, err)
+	}
+	step("skills/get + resources/read %s (%d bytes)", first.URI, len(rr.Contents[0].Text))
+
 	type call struct {
 		Name string         `json:"name"`
 		Args map[string]any `json:"args"`
@@ -176,6 +216,22 @@ func (b bearer) RoundTrip(r *http.Request) (*http.Response, error) {
 	r = r.Clone(r.Context())
 	r.Header.Set("Authorization", "Bearer "+b.token)
 	return http.DefaultTransport.RoundTrip(r)
+}
+
+func rpc(hc *http.Client, endpoint, method string, params any, out any) error {
+	body, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
+	req, _ := http.NewRequest(http.MethodPost, endpoint, strings.NewReader(string(body)))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	resp, err := hc.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return fmt.Errorf("%s: %s", method, resp.Status)
+	}
+	return json.NewDecoder(resp.Body).Decode(out)
 }
 
 func getJSON(u string, out any) error {

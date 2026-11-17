@@ -24,6 +24,11 @@ come a page at a time (`next_cursor`), threads come as previews until a message 
 asked for, PRs come without diffs until a file is asked for, files come in line
 windows, and every response is capped by a byte budget set in `policy.yaml`.
 
+It also serves three skills over the MCP [Skills Extension](https://modelcontextprotocol.io/seps/2640-skills-extension)
+(`gateway-mail`, `gateway-calendar`, `gateway-github`). Hosts see only their names and
+descriptions until a task needs one, then load its `SKILL.md`, then a reference file
+if the skill points to it. Edit them under `internal/skills/files/`.
+
 What gets dropped or masked is in [policy.yaml](policy.yaml): password-reset and
 sign-in-code mail is removed entirely; one-time codes, card numbers, SSNs, tokens
 and magic links are masked everywhere.

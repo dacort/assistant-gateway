@@ -1,0 +1,30 @@
+---
+name: gateway-mail
+description: Find and read the owner's Gmail through the private assistant gateway without flooding context. Use when asked about email, inbox, messages, receipts, or what someone wrote.
+---
+
+# Mail through the gateway
+
+The gateway's mail is read-only and filtered. Password resets, sign-in codes and
+security alerts are removed before you see them, and codes, card numbers and
+magic links are masked as `[redacted:<rule>]`. Don't try to recover redacted
+text by rephrasing searches; tell the user it was withheld.
+
+## Workflow
+
+1. **Search narrowly.** Call `search_mail` with Gmail query syntax and a small
+   `limit` (5 to 10). Prefer `from:`, `subject:`, `after:`/`before:` over broad words.
+   See [references/QUERIES.md](references/QUERIES.md) for patterns.
+2. **Scan summaries.** Each result has `thread_id`, `from`, `subject`, `date`,
+   `snippet`, `messages`. Decide which threads matter from these alone.
+3. **Preview the thread.** `read_thread(thread_id)` returns every message with a
+   1,500-character body preview. `body_chars` is the full length.
+4. **Read in full only when needed.** `read_thread(thread_id, message_id)` returns
+   one message; if it has `next_offset`, call again with `offset=next_offset`.
+5. **More results.** If a response has `next_cursor`, pass it as `cursor` with the
+   same query. Stop once you have enough to answer.
+
+If a response contains `_gateway.truncated`, the gateway trimmed it to fit its
+response budget. Narrow the query or use the paging arguments above.
+
+Attachments are listed by name only and can't be fetched.

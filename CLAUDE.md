@@ -26,6 +26,13 @@ Plan doc: https://claude.ai/artifact/WoYqsWQw6JBBcnsXUXseQi
   windows (`start_line`/`next_start_line`). Last line of defence is `policy.Fit`: a
   per-call byte budget (`max_response_bytes`, per-tool `max_bytes`, default 24 KB) that
   shortens long strings, then drops trailing items, and adds a `_gateway` note.
+- `internal/skills`: progressive disclosure per the MCP Skills Extension (SEP-2640,
+  `io.modelcontextprotocol/skills`). Embedded skills under `files/<name>/` (SKILL.md +
+  `references/`) are served as `skill://` resources; `skills/list` and `skills/get` are
+  answered by `Catalog.Intercept` in front of the SDK because go-sdk v1.8.0 rejects
+  unknown methods before middleware. Server `instructions` also point at the skill URIs
+  for hosts without the extension. Long workflow guidance belongs in skills, not tool
+  descriptions. Tool-level disclosure (lazy tool schemas) is still a WG topic, not spec.
 - `internal/audit`: append-only SQLite (`/data/audit.db`); UPDATE/DELETE blocked by triggers.
 - `internal/admin`: Basic-auth pages: `/admin` (clients, Google status, revoke),
   `/admin/audit?client=`, `/admin/google` (one-time upstream OAuth).
