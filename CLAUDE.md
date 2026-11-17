@@ -19,6 +19,13 @@ Plan doc: https://claude.ai/artifact/WoYqsWQw6JBBcnsXUXseQi
 - `internal/tools`: MCP tools. One wrapper (`add`) does caller lookup, policy check,
   call, `Profile.Apply`, audit. List results use `{"items": [...]}` so truncation and
   item counts work generically.
+- Progressive loading (keeps assistants' context small): list tools page with
+  `cursor`/`next_cursor` (Gmail/Calendar page tokens, GitHub page numbers);
+  `read_thread` returns 1.5k-char previews unless `message_id` (+`offset`/`next_offset`);
+  `read_pr` has no diffs, `read_pr_file` fetches one; `read_repo_file` returns 300-line
+  windows (`start_line`/`next_start_line`). Last line of defence is `policy.Fit`: a
+  per-call byte budget (`max_response_bytes`, per-tool `max_bytes`, default 24 KB) that
+  shortens long strings, then drops trailing items, and adds a `_gateway` note.
 - `internal/audit`: append-only SQLite (`/data/audit.db`); UPDATE/DELETE blocked by triggers.
 - `internal/admin`: Basic-auth pages: `/admin` (clients, Google status, revoke),
   `/admin/audit?client=`, `/admin/google` (one-time upstream OAuth).

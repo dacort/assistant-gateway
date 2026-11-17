@@ -23,15 +23,18 @@ type Profile struct {
 	Name  string              `yaml:"-"`
 	Tools map[string]ToolRule `yaml:"tools"`
 	// GitHubOwners limits GitHub tools to repos under these owners. Empty means no limit.
-	GitHubOwners []string     `yaml:"github_owners"`
-	Redact       []RedactRule `yaml:"redact"`
-	Drop         []DropRule   `yaml:"drop"`
+	GitHubOwners []string `yaml:"github_owners"`
+	// MaxResponseBytes caps every tool result unless the tool sets max_bytes.
+	MaxResponseBytes int          `yaml:"max_response_bytes"`
+	Redact           []RedactRule `yaml:"redact"`
+	Drop             []DropRule   `yaml:"drop"`
 }
 
 type ToolRule struct {
 	Allow           bool `yaml:"allow"`
 	MaxResults      int  `yaml:"max_results"`
 	MaxLookbackDays int  `yaml:"max_lookback_days"`
+	MaxBytes        int  `yaml:"max_bytes"`
 }
 
 type RedactRule struct {

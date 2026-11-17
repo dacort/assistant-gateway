@@ -19,6 +19,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"golang.org/x/oauth2"
 	"golang.org/x/oauth2/google"
@@ -200,16 +201,21 @@ func (p part) header(name string) string {
 	return ""
 }
 
-func (c *Client) SearchMail(ctx context.Context, query string, limit int) ([]ThreadSummary, error) {
+// SearchMail returns one page of thread summaries and Gmail's token for the next page.
+func (c *Client) SearchMail(ctx context.Context, query string, limit int, pageToken string) ([]ThreadSummary, string, error) {
 	v := url.Values{"maxResults": {fmt.Sprint(limit)}}
 	if query != "" {
 		v.Set("q", query)
 	}
+	if pageToken != "" {
+		v.Set("pageToken", pageToken)
+	}
 	var list struct {
-		Threads []struct{ ID string } `json:"threads"`
+		Threads       []struct{ ID string } `json:"threads"`
+		NextPageToken string                `json:"nextPageToken"`
 	}
 	if err := c.getJSON(ctx, "https://gmail.googleapis.com/gmail/v1/users/me/threads?"+v.Encode(), &list); err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	out := make([]ThreadSummary, 0, len(list.Threads))
 	for _, t := range list.Threads {
@@ -219,7 +225,7 @@ func (c *Client) SearchMail(ctx context.Context, query string, limit int) ([]Thr
 		u := "https://gmail.googleapis.com/gmail/v1/users/me/threads/" + url.PathEscape(t.ID) +
 			"?format=metadata&metadataHeaders=From&metadataHeaders=Subject&metadataHeaders=Date"
 		if err := c.getJSON(ctx, u, &th); err != nil {
-			return nil, err
+			return nil, "", err
 		}
 		if len(th.Messages) == 0 {
 			continue
@@ -234,7 +240,7 @@ func (c *Client) SearchMail(ctx context.Context, query string, limit int) ([]Thr
 			Messages: len(th.Messages),
 		})
 	}
-	return out, nil
+	return out, list.NextPageToken, nil
 }
 
 type Thread struct {
@@ -251,12 +257,22 @@ type Message struct {
 	Date        string   `json:"date"`
 	Subject     string   `json:"subject"`
 	Body        string   `json:"body"`
+	BodyChars   int      `json:"body_chars"`
+	NextOffset  int      `json:"next_offset,omitempty"`
 	Attachments []string `json:"attachments,omitempty"`
 }
 
-const maxBodyChars = 20000
+// ThreadView controls how much of a thread comes back. With MessageID empty,
+// every message is returned with a PreviewChars-long body; with MessageID set,
+// only that message is returned, its body read from Offset for up to MaxChars.
+type ThreadView struct {
+	PreviewChars int
+	MessageID    string
+	Offset       int
+	MaxChars     int
+}
 
-func (c *Client) ReadThread(ctx context.Context, id string) (*Thread, error) {
+func (c *Client) ReadThread(ctx context.Context, id string, view ThreadView) (*Thread, error) {
 	var th struct {
 		Messages []gmailMessage `json:"messages"`
 	}
@@ -264,7 +280,15 @@ func (c *Client) ReadThread(ctx context.Context, id string) (*Thread, error) {
 		return nil, err
 	}
 	out := &Thread{ThreadID: id}
+	found := view.MessageID == ""
 	for _, m := range th.Messages {
+		if out.Subject == "" {
+			out.Subject = m.Payload.header("Subject")
+		}
+		if view.MessageID != "" && m.ID != view.MessageID {
+			continue
+		}
+		found = true
 		msg := Message{
 			ID: m.ID, From: m.Payload.header("From"), To: m.Payload.header("To"), Cc: m.Payload.header("Cc"),
 			Date: m.Payload.header("Date"), Subject: m.Payload.header("Subject"),
@@ -275,14 +299,25 @@ func (c *Client) ReadThread(ctx context.Context, id string) (*Thread, error) {
 		if body == "" {
 			body = stripHTML(html)
 		}
-		if len(body) > maxBodyChars {
-			body = body[:maxBodyChars] + "\n[truncated by gateway]"
+		msg.BodyChars = len(body)
+		start, n := 0, view.PreviewChars
+		if view.MessageID != "" {
+			start, n = min(max(view.Offset, 0), len(body)), view.MaxChars
 		}
-		msg.Body = body
-		if out.Subject == "" {
-			out.Subject = msg.Subject
+		end := len(body)
+		if n > 0 && start+n < end {
+			end = start + n
+			msg.NextOffset = end
 		}
+		start, end = runeFloor(body, start), runeFloor(body, end)
+		if msg.NextOffset > 0 {
+			msg.NextOffset = end
+		}
+		msg.Body = body[start:end]
 		out.Messages = append(out.Messages, msg)
+	}
+	if !found {
+		return nil, fmt.Errorf("message %s is not in thread %s", view.MessageID, id)
 	}
 	return out, nil
 }
@@ -304,6 +339,14 @@ func walkParts(p part, plain, html *string, attachments *[]string) {
 	for _, sp := range p.Parts {
 		walkParts(sp, plain, html, attachments)
 	}
+}
+
+// runeFloor moves i back to a UTF-8 boundary so offsets never split a character.
+func runeFloor(s string, i int) int {
+	for i > 0 && i < len(s) && !utf8.RuneStart(s[i]) {
+		i--
+	}
+	return i
 }
 
 func decodeB64(s string) string {
@@ -388,22 +431,26 @@ func (e gEvent) convert(withDetail bool) Event {
 	return out
 }
 
-func (c *Client) ListEvents(ctx context.Context, start, end time.Time, limit int) ([]Event, error) {
+func (c *Client) ListEvents(ctx context.Context, start, end time.Time, limit int, pageToken string) ([]Event, string, error) {
 	v := url.Values{
 		"timeMin": {start.Format(time.RFC3339)}, "timeMax": {end.Format(time.RFC3339)},
 		"singleEvents": {"true"}, "orderBy": {"startTime"}, "maxResults": {fmt.Sprint(limit)},
 	}
+	if pageToken != "" {
+		v.Set("pageToken", pageToken)
+	}
 	var res struct {
-		Items []gEvent `json:"items"`
+		Items         []gEvent `json:"items"`
+		NextPageToken string   `json:"nextPageToken"`
 	}
 	if err := c.getJSON(ctx, "https://www.googleapis.com/calendar/v3/calendars/primary/events?"+v.Encode(), &res); err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	out := make([]Event, 0, len(res.Items))
 	for _, e := range res.Items {
 		out = append(out, e.convert(false))
 	}
-	return out, nil
+	return out, res.NextPageToken, nil
 }
 
 func (c *Client) GetEvent(ctx context.Context, id string) (*Event, error) {

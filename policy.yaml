@@ -16,10 +16,16 @@ profiles:
       read_issue:     { allow: true }
       list_prs:       { allow: true, max_results: 50 }
       read_pr:        { allow: true }
+      read_pr_file:   { allow: true }
       read_repo_file: { allow: true }
       search_code:    { allow: true, max_results: 30 }
 
     github_owners: [dacort]
+
+    # Per-call response budget (bytes of JSON). Override per tool with max_bytes.
+    # Long text is shortened first, then trailing items dropped, with a note
+    # telling the assistant how to page for more.
+    max_response_bytes: 24000
 
     # Whole items (mail threads, events) matching any field pattern are removed.
     drop:

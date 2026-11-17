@@ -67,9 +67,24 @@ type Repo struct {
 	HTMLURL     string `json:"html_url"`
 }
 
-func (c *Client) SearchRepos(ctx context.Context, query string, limit int) ([]Repo, error) {
+// Paging across GitHub tools uses page numbers; NextPage returns the cursor
+// for the following page, or "" when this page came back short.
+func NextPage(page, got, perPage int) string {
+	if got < perPage {
+		return ""
+	}
+	return fmt.Sprint(page + 1)
+}
+
+func pageVals(limit, page int) url.Values {
+	return url.Values{"per_page": {fmt.Sprint(limit)}, "page": {fmt.Sprint(max(page, 1))}}
+}
+
+func (c *Client) SearchRepos(ctx context.Context, query string, limit, page int) ([]Repo, error) {
 	var res struct{ Items []Repo }
-	err := c.get(ctx, "/search/repositories?"+url.Values{"q": {query}, "per_page": {fmt.Sprint(limit)}}.Encode(), "", &res)
+	v := pageVals(limit, page)
+	v.Set("q", query)
+	err := c.get(ctx, "/search/repositories?"+v.Encode(), "", &res)
 	return res.Items, err
 }
 
@@ -120,25 +135,23 @@ func normState(s string) string {
 	return "open"
 }
 
-func (c *Client) ListIssues(ctx context.Context, repo, state string, limit int) ([]Issue, error) {
+// ListIssues returns real issues from one page plus how many raw rows the
+// page held: the issues endpoint mixes in PRs, so a page can hold fewer than
+// `limit` issues and still not be the last page.
+func (c *Client) ListIssues(ctx context.Context, repo, state string, limit, page int) ([]Issue, int, error) {
 	var raw []ghIssue
-	// The issues endpoint also returns PRs; over-fetch so filtering them out
-	// still leaves roughly `limit` real issues.
-	q := url.Values{"state": {normState(state)}, "per_page": {fmt.Sprint(min(limit*2, 100))}}
+	q := pageVals(limit, page)
+	q.Set("state", normState(state))
 	if err := c.get(ctx, "/repos/"+repo+"/issues?"+q.Encode(), "", &raw); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	out := []Issue{}
 	for _, g := range raw {
-		if g.PR != nil {
-			continue
-		}
-		out = append(out, g.convert(false))
-		if len(out) == limit {
-			break
+		if g.PR == nil {
+			out = append(out, g.convert(false))
 		}
 	}
-	return out, nil
+	return out, len(raw), nil
 }
 
 type Comment struct {
@@ -217,9 +230,12 @@ func (g ghPR) convert() PR {
 		Head: g.Head.Ref, Base: g.Base.Ref, CreatedAt: g.CreatedAt, UpdatedAt: g.UpdatedAt, MergedAt: g.MergedAt, HTMLURL: g.HTMLURL}
 }
 
-func (c *Client) ListPRs(ctx context.Context, repo, state string, limit int) ([]PR, error) {
+func (c *Client) ListPRs(ctx context.Context, repo, state string, limit, page int) ([]PR, error) {
 	var raw []ghPR
-	q := url.Values{"state": {normState(state)}, "per_page": {fmt.Sprint(limit)}, "sort": {"updated"}, "direction": {"desc"}}
+	q := pageVals(limit, page)
+	q.Set("state", normState(state))
+	q.Set("sort", "updated")
+	q.Set("direction", "desc")
 	if err := c.get(ctx, "/repos/"+repo+"/pulls?"+q.Encode(), "", &raw); err != nil {
 		return nil, err
 	}
@@ -248,28 +264,19 @@ type PRDetail struct {
 	Thread       []Comment    `json:"thread"`
 }
 
-const maxPatchChars = 4000
-
+// ReadPR returns the PR with per-file stats but no patches; patches are big
+// and usually only one or two matter, so they come from ReadPRPatch.
 func (c *Client) ReadPR(ctx context.Context, repo string, number int) (*PRDetail, error) {
 	var g ghPR
 	if err := c.get(ctx, fmt.Sprintf("/repos/%s/pulls/%d", repo, number), "", &g); err != nil {
 		return nil, err
 	}
-	var files []FileChange
-	if err := c.get(ctx, fmt.Sprintf("/repos/%s/pulls/%d/files?per_page=100", repo, number), "", &files); err != nil {
+	files, err := c.prFiles(ctx, repo, number)
+	if err != nil {
 		return nil, err
 	}
-	budget := 40000
 	for i := range files {
-		p := files[i].Patch
-		if len(p) > maxPatchChars {
-			p = p[:maxPatchChars] + "\n[patch truncated by gateway]"
-		}
-		if budget <= 0 {
-			p = ""
-		}
-		budget -= len(p)
-		files[i].Patch = p
+		files[i].Patch = ""
 	}
 	cs, err := c.comments(ctx, repo, number)
 	if err != nil {
@@ -279,18 +286,44 @@ func (c *Client) ReadPR(ctx context.Context, repo string, number int) (*PRDetail
 		ChangedFiles: g.ChangedFiles, Files: files, Thread: cs}, nil
 }
 
-type File struct {
-	Path      string   `json:"path"`
-	Ref       string   `json:"ref,omitempty"`
-	Size      int      `json:"size"`
-	Content   string   `json:"content,omitempty"`
-	Truncated bool     `json:"truncated,omitempty"`
-	Entries   []string `json:"entries,omitempty"`
+func (c *Client) prFiles(ctx context.Context, repo string, number int) ([]FileChange, error) {
+	var files []FileChange
+	err := c.get(ctx, fmt.Sprintf("/repos/%s/pulls/%d/files?per_page=100", repo, number), "", &files)
+	return files, err
 }
 
-const maxFileChars = 100000
+// ReadPRPatch returns the diff for one file in a PR.
+func (c *Client) ReadPRPatch(ctx context.Context, repo string, number int, path string) (*FileChange, error) {
+	files, err := c.prFiles(ctx, repo, number)
+	if err != nil {
+		return nil, err
+	}
+	for _, f := range files {
+		if f.Filename == path {
+			if f.Patch == "" {
+				f.Patch = "(no textual diff: binary file or diff too large for the GitHub API)"
+			}
+			return &f, nil
+		}
+	}
+	return nil, fmt.Errorf("%s is not changed in %s#%d", path, repo, number)
+}
 
-func (c *Client) ReadFile(ctx context.Context, repo, path, ref string) (*File, error) {
+type File struct {
+	Path    string   `json:"path"`
+	Ref     string   `json:"ref,omitempty"`
+	Size    int      `json:"size"`
+	Content string   `json:"content,omitempty"`
+	Entries []string `json:"entries,omitempty"`
+	// Line window for files: StartLine..EndLine of TotalLines, 1-based.
+	StartLine     int `json:"start_line,omitempty"`
+	EndLine       int `json:"end_line,omitempty"`
+	TotalLines    int `json:"total_lines,omitempty"`
+	NextStartLine int `json:"next_start_line,omitempty"`
+}
+
+// ReadFile returns a directory listing, or lines [startLine, startLine+maxLines) of a file.
+func (c *Client) ReadFile(ctx context.Context, repo, path, ref string, startLine, maxLines int) (*File, error) {
 	p := "/repos/" + repo + "/contents/" + strings.TrimLeft(url.PathEscape(path), "/")
 	p = strings.ReplaceAll(p, "%2F", "/")
 	if ref != "" {
@@ -325,9 +358,20 @@ func (c *Client) ReadFile(ctx context.Context, repo, path, ref string) (*File, e
 		b, _ := base64.StdEncoding.DecodeString(strings.ReplaceAll(g.Content, "\n", ""))
 		f.Content = string(b)
 	}
-	if len(f.Content) > maxFileChars {
-		f.Content = f.Content[:maxFileChars]
-		f.Truncated = true
+	lines := strings.SplitAfter(f.Content, "\n")
+	if len(lines) > 0 && lines[len(lines)-1] == "" {
+		lines = lines[:len(lines)-1]
+	}
+	f.TotalLines = len(lines)
+	start := min(max(startLine, 1), max(len(lines), 1))
+	end := len(lines)
+	if maxLines > 0 && start-1+maxLines < end {
+		end = start - 1 + maxLines
+		f.NextStartLine = end + 1
+	}
+	if len(lines) > 0 {
+		f.Content = strings.Join(lines[start-1:end], "")
+		f.StartLine, f.EndLine = start, end
 	}
 	return f, nil
 }
@@ -339,7 +383,7 @@ type CodeHit struct {
 	Fragments []string `json:"fragments,omitempty"`
 }
 
-func (c *Client) SearchCode(ctx context.Context, query string, limit int) ([]CodeHit, error) {
+func (c *Client) SearchCode(ctx context.Context, query string, limit, page int) ([]CodeHit, error) {
 	var res struct {
 		Items []struct {
 			Path       string `json:"path"`
@@ -352,7 +396,9 @@ func (c *Client) SearchCode(ctx context.Context, query string, limit int) ([]Cod
 			} `json:"text_matches"`
 		}
 	}
-	err := c.get(ctx, "/search/code?"+url.Values{"q": {query}, "per_page": {fmt.Sprint(limit)}}.Encode(),
+	v := pageVals(limit, page)
+	v.Set("q", query)
+	err := c.get(ctx, "/search/code?"+v.Encode(),
 		"application/vnd.github.text-match+json", &res)
 	if err != nil {
 		return nil, err

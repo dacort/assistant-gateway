@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strconv"
 	"strings"
 	"time"
 
@@ -86,11 +87,15 @@ func add[In any](s *mcp.Server, d *Deps, name, desc string, h handler[In]) {
 			record()
 			return nil, nil, errors.New("internal error applying policy")
 		}
+		fit := policy.Fit(cleaned, c.Profile.MaxBytes(name))
 		b, _ := json.Marshal(cleaned)
 		e.ResultB = len(b)
 		e.ResultN = countItems(cleaned)
 		if !rep.Empty() {
 			e.Redactions = audit.JSON(rep)
+		}
+		if fit.Shortened > 0 || fit.Omitted > 0 {
+			e.Reason = fmt.Sprintf("budget: %d fields shortened, %d items omitted", fit.Shortened, fit.Omitted)
 		}
 		e.Decision = "allow"
 		if rep.RootDropped != "" {
@@ -135,12 +140,20 @@ type searchMailIn struct {
 	Query  string `json:"query,omitempty" jsonschema:"Gmail search query, same syntax as the Gmail search box (e.g. from:alice subject:invoice)"`
 	After  string `json:"after,omitempty" jsonschema:"Only threads after this date (YYYY-MM-DD)"`
 	Before string `json:"before,omitempty" jsonschema:"Only threads before this date (YYYY-MM-DD)"`
-	Limit  int    `json:"limit,omitempty" jsonschema:"Max threads to return (default 25)"`
+	Limit  int    `json:"limit,omitempty" jsonschema:"Max threads to return (default 10)"`
+	Cursor string `json:"cursor,omitempty" jsonschema:"next_cursor from a previous call, to get the next page"`
 }
 
 type threadIn struct {
-	ThreadID string `json:"thread_id" jsonschema:"Gmail thread ID from search_mail"`
+	ThreadID  string `json:"thread_id" jsonschema:"Gmail thread ID from search_mail"`
+	MessageID string `json:"message_id,omitempty" jsonschema:"Read just this message in full instead of previews of every message"`
+	Offset    int    `json:"offset,omitempty" jsonschema:"With message_id: character offset to continue from (use next_offset)"`
 }
+
+const (
+	previewChars = 1500
+	pageChars    = 12000
+)
 
 func needGoogle(d *Deps) error {
 	if d.Google == nil {
@@ -169,14 +182,14 @@ func registerMail(s *mcp.Server, d *Deps) {
 			if days := c.Profile.Rule("search_mail").MaxLookbackDays; days > 0 {
 				q += fmt.Sprintf(" newer_than:%dd", days)
 			}
-			threads, err := d.Google.SearchMail(ctx, strings.TrimSpace(q), c.Profile.Limit("search_mail", in.Limit, 25))
+			threads, next, err := d.Google.SearchMail(ctx, strings.TrimSpace(q), c.Profile.Limit("search_mail", in.Limit, 10), in.Cursor)
 			if err != nil {
 				return nil, err
 			}
-			return map[string]any{"items": threads}, nil
+			return page(threads, next), nil
 		})
 
-	add(s, d, "read_thread", "Read a Gmail thread as plain text. Attachments are listed by name but never fetched.",
+	add(s, d, "read_thread", "Read a Gmail thread as plain text. By default returns every message with a short body preview (body_chars is the full length). Pass message_id to read one message in full, and offset=next_offset to continue a long body. Attachments are listed by name but never fetched.",
 		func(ctx context.Context, c caller, in threadIn) (any, error) {
 			if err := needGoogle(d); err != nil {
 				return nil, err
@@ -184,16 +197,19 @@ func registerMail(s *mcp.Server, d *Deps) {
 			if in.ThreadID == "" {
 				return nil, errors.New("thread_id is required")
 			}
-			return d.Google.ReadThread(ctx, in.ThreadID)
+			return d.Google.ReadThread(ctx, in.ThreadID, google.ThreadView{
+				PreviewChars: previewChars, MessageID: in.MessageID, Offset: in.Offset, MaxChars: pageChars,
+			})
 		})
 }
 
 // ---- Calendar ----
 
 type listEventsIn struct {
-	Start string `json:"start" jsonschema:"Range start, RFC3339 or YYYY-MM-DD"`
-	End   string `json:"end" jsonschema:"Range end, RFC3339 or YYYY-MM-DD"`
-	Limit int    `json:"limit,omitempty" jsonschema:"Max events (default 50)"`
+	Start  string `json:"start" jsonschema:"Range start, RFC3339 or YYYY-MM-DD"`
+	End    string `json:"end" jsonschema:"Range end, RFC3339 or YYYY-MM-DD"`
+	Limit  int    `json:"limit,omitempty" jsonschema:"Max events (default 25)"`
+	Cursor string `json:"cursor,omitempty" jsonschema:"next_cursor from a previous call, to get the next page"`
 }
 
 type eventIn struct {
@@ -222,11 +238,11 @@ func registerCalendar(s *mcp.Server, d *Deps) {
 			if !end.After(start) {
 				return nil, errors.New("end must be after start")
 			}
-			evs, err := d.Google.ListEvents(ctx, start, end, c.Profile.Limit("list_events", in.Limit, 50))
+			evs, next, err := d.Google.ListEvents(ctx, start, end, c.Profile.Limit("list_events", in.Limit, 25), in.Cursor)
 			if err != nil {
 				return nil, err
 			}
-			return map[string]any{"items": evs}, nil
+			return page(evs, next), nil
 		})
 
 	add(s, d, "get_event", "Get one calendar event with description and attendees.",
@@ -255,14 +271,22 @@ func parseDate(s string) (time.Time, error) {
 // ---- GitHub ----
 
 type searchIn struct {
-	Query string `json:"query" jsonschema:"GitHub search query"`
-	Limit int    `json:"limit,omitempty" jsonschema:"Max results"`
+	Query  string `json:"query" jsonschema:"GitHub search query"`
+	Limit  int    `json:"limit,omitempty" jsonschema:"Max results per page"`
+	Cursor string `json:"cursor,omitempty" jsonschema:"next_cursor from a previous call, to get the next page"`
 }
 
 type repoListIn struct {
-	Repo  string `json:"repo" jsonschema:"owner/name"`
-	State string `json:"state,omitempty" jsonschema:"open (default), closed, or all"`
-	Limit int    `json:"limit,omitempty" jsonschema:"Max results"`
+	Repo   string `json:"repo" jsonschema:"owner/name"`
+	State  string `json:"state,omitempty" jsonschema:"open (default), closed, or all"`
+	Limit  int    `json:"limit,omitempty" jsonschema:"Max results per page"`
+	Cursor string `json:"cursor,omitempty" jsonschema:"next_cursor from a previous call, to get the next page"`
+}
+
+type prFileIn struct {
+	Repo   string `json:"repo" jsonschema:"owner/name"`
+	Number int    `json:"number" jsonschema:"PR number"`
+	Path   string `json:"path" jsonschema:"Changed file path, as listed by read_pr"`
 }
 
 type repoNumIn struct {
@@ -271,9 +295,28 @@ type repoNumIn struct {
 }
 
 type repoFileIn struct {
-	Repo string `json:"repo" jsonschema:"owner/name"`
-	Path string `json:"path" jsonschema:"File or directory path in the repo"`
-	Ref  string `json:"ref,omitempty" jsonschema:"Branch, tag or commit (default branch if empty)"`
+	Repo      string `json:"repo" jsonschema:"owner/name"`
+	Path      string `json:"path" jsonschema:"File or directory path in the repo"`
+	Ref       string `json:"ref,omitempty" jsonschema:"Branch, tag or commit (default branch if empty)"`
+	StartLine int    `json:"start_line,omitempty" jsonschema:"First line to return, 1-based (use next_start_line to continue)"`
+	MaxLines  int    `json:"max_lines,omitempty" jsonschema:"Lines to return (default 300)"`
+}
+
+// page wraps one page of results with the cursor for the next, if any.
+func page[T any](items []T, next string) map[string]any {
+	out := map[string]any{"items": items}
+	if next != "" {
+		out["next_cursor"] = next
+	}
+	return out
+}
+
+func pageNum(cursor string) int {
+	n, err := strconv.Atoi(cursor)
+	if err != nil || n < 1 {
+		return 1
+	}
+	return n
 }
 
 func checkRepo(c caller, repo string) error {
@@ -298,17 +341,19 @@ func scopeQuery(c caller, q string) string {
 func registerGitHub(s *mcp.Server, d *Deps) {
 	add(s, d, "search_repos", "Search GitHub repositories visible to the gateway's token.",
 		func(ctx context.Context, c caller, in searchIn) (any, error) {
-			repos, err := d.GitHub.SearchRepos(ctx, scopeQuery(c, in.Query), c.Profile.Limit("search_repos", in.Limit, 20))
+			limit, pg := c.Profile.Limit("search_repos", in.Limit, 10), pageNum(in.Cursor)
+			repos, err := d.GitHub.SearchRepos(ctx, scopeQuery(c, in.Query), limit, pg)
 			if err != nil {
 				return nil, err
 			}
+			next := github.NextPage(pg, len(repos), limit)
 			out := repos[:0]
 			for _, r := range repos {
 				if c.Profile.GitHubOwnerAllowed(r.FullName) {
 					out = append(out, r)
 				}
 			}
-			return map[string]any{"items": out}, nil
+			return page(out, next), nil
 		})
 
 	add(s, d, "list_issues", "List issues (not PRs) in a repository.",
@@ -316,11 +361,12 @@ func registerGitHub(s *mcp.Server, d *Deps) {
 			if err := checkRepo(c, in.Repo); err != nil {
 				return nil, err
 			}
-			is, err := d.GitHub.ListIssues(ctx, in.Repo, in.State, c.Profile.Limit("list_issues", in.Limit, 30))
+			limit, pg := c.Profile.Limit("list_issues", in.Limit, 20), pageNum(in.Cursor)
+			is, raw, err := d.GitHub.ListIssues(ctx, in.Repo, in.State, limit, pg)
 			if err != nil {
 				return nil, err
 			}
-			return map[string]any{"items": is}, nil
+			return page(is, github.NextPage(pg, raw, limit)), nil
 		})
 
 	add(s, d, "read_issue", "Read an issue with its comment thread.",
@@ -336,14 +382,15 @@ func registerGitHub(s *mcp.Server, d *Deps) {
 			if err := checkRepo(c, in.Repo); err != nil {
 				return nil, err
 			}
-			prs, err := d.GitHub.ListPRs(ctx, in.Repo, in.State, c.Profile.Limit("list_prs", in.Limit, 30))
+			limit, pg := c.Profile.Limit("list_prs", in.Limit, 20), pageNum(in.Cursor)
+			prs, err := d.GitHub.ListPRs(ctx, in.Repo, in.State, limit, pg)
 			if err != nil {
 				return nil, err
 			}
-			return map[string]any{"items": prs}, nil
+			return page(prs, github.NextPage(pg, len(prs), limit)), nil
 		})
 
-	add(s, d, "read_pr", "Read a pull request: description, changed files with truncated patches, and comments.",
+	add(s, d, "read_pr", "Read a pull request: description, changed files with line counts, and comments. Diffs are not included; use read_pr_file for the files you care about.",
 		func(ctx context.Context, c caller, in repoNumIn) (any, error) {
 			if err := checkRepo(c, in.Repo); err != nil {
 				return nil, err
@@ -351,26 +398,40 @@ func registerGitHub(s *mcp.Server, d *Deps) {
 			return d.GitHub.ReadPR(ctx, in.Repo, in.Number)
 		})
 
-	add(s, d, "read_repo_file", "Read a file (or list a directory) from a GitHub repository.",
+	add(s, d, "read_pr_file", "Read the diff for one changed file in a pull request.",
+		func(ctx context.Context, c caller, in prFileIn) (any, error) {
+			if err := checkRepo(c, in.Repo); err != nil {
+				return nil, err
+			}
+			return d.GitHub.ReadPRPatch(ctx, in.Repo, in.Number, in.Path)
+		})
+
+	add(s, d, "read_repo_file", "Read a file (or list a directory) from a GitHub repository. Files come back in line windows (default 300 lines); pass start_line=next_start_line to continue.",
 		func(ctx context.Context, c caller, in repoFileIn) (any, error) {
 			if err := checkRepo(c, in.Repo); err != nil {
 				return nil, err
 			}
-			return d.GitHub.ReadFile(ctx, in.Repo, in.Path, in.Ref)
+			maxLines := in.MaxLines
+			if maxLines <= 0 || maxLines > 1000 {
+				maxLines = 300
+			}
+			return d.GitHub.ReadFile(ctx, in.Repo, in.Path, in.Ref, in.StartLine, maxLines)
 		})
 
 	add(s, d, "search_code", "Search code across GitHub repositories visible to the gateway's token.",
 		func(ctx context.Context, c caller, in searchIn) (any, error) {
-			hits, err := d.GitHub.SearchCode(ctx, scopeQuery(c, in.Query), c.Profile.Limit("search_code", in.Limit, 20))
+			limit, pg := c.Profile.Limit("search_code", in.Limit, 10), pageNum(in.Cursor)
+			hits, err := d.GitHub.SearchCode(ctx, scopeQuery(c, in.Query), limit, pg)
 			if err != nil {
 				return nil, err
 			}
+			next := github.NextPage(pg, len(hits), limit)
 			out := hits[:0]
 			for _, h := range hits {
 				if c.Profile.GitHubOwnerAllowed(h.Repo) {
 					out = append(out, h)
 				}
 			}
-			return map[string]any{"items": out}, nil
+			return page(out, next), nil
 		})
 }

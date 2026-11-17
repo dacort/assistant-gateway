@@ -17,7 +17,12 @@ Claude / ChatGPT / Muse ──OAuth 2.1──▶ /mcp ──policy──▶ Gmai
 | `whoami` | client identity + policy profile |
 | `search_mail`, `read_thread` | Gmail (attachments listed, never fetched) |
 | `list_events`, `get_event` | Google Calendar (primary) |
-| `search_repos`, `list_issues`, `read_issue`, `list_prs`, `read_pr`, `read_repo_file`, `search_code` | GitHub, limited to `github_owners` |
+| `search_repos`, `list_issues`, `read_issue`, `list_prs`, `read_pr`, `read_pr_file`, `read_repo_file`, `search_code` | GitHub, limited to `github_owners` |
+
+Results load progressively so one call can't flood an assistant's context: lists
+come a page at a time (`next_cursor`), threads come as previews until a message is
+asked for, PRs come without diffs until a file is asked for, files come in line
+windows, and every response is capped by a byte budget set in `policy.yaml`.
 
 What gets dropped or masked is in [policy.yaml](policy.yaml): password-reset and
 sign-in-code mail is removed entirely; one-time codes, card numbers, SSNs, tokens
