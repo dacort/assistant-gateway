@@ -88,7 +88,9 @@ on the code.
   are embedded under `themes/base/`; `views.go` is the typed data contract themes are
   written against (`Page` + one view per page), so add fields there rather than passing maps.
   Themes from `GATEWAY_THEME_DIR` stack on base via `extends`; `consent` and `approval`
-  bodies are always base's. Callers set security headers before `Render`.
+  bodies are always base's. Callers set security headers before `Render`. Base is the
+  "Gateway Plain" design system (https://claude.ai/artifact/6zSimoKau26GmpG7SWRtVQ): keep its
+  tokens and voice rules in step with `themes/base/static/theme.css`.
 - `cmd/smoke`: end-to-end client (401 → discovery → DCR → consent → PKCE → MCP calls).
 - `e2e/`: Playwright regression suite (see `e2e/README.md`). Per-test gateway + `fakeupstream`
   (Google, GitHub, SMTP) via `FAKE_UPSTREAM_URL`; virtual passkeys. Add a test for any
