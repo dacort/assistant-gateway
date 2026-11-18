@@ -78,7 +78,8 @@ input[type=email],input[type=text],input[type=password]{width:100%;font:15px var
 .alert input{margin-top:6px}
 
 /* panels */
-.cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;align-items:start}
+.cols{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;align-items:start}
+@media (min-width:1240px){.cols{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
 .panel{background:var(--surface);border:var(--border) solid var(--line);border-radius:var(--radius);overflow:hidden}
 .panel.narrow{max-width:640px}
 .panel-h{display:flex;justify-content:space-between;align-items:baseline;gap:12px;padding:16px 18px 10px}
@@ -92,7 +93,7 @@ input[type=email],input[type=text],input[type=password]{width:100%;font:15px var
 table{border-collapse:collapse;width:100%}
 .list td{padding:12px 18px;border-top:1px solid var(--line);vertical-align:middle}
 .list .who{display:flex;gap:12px;align-items:center;min-width:0}
-.list .who b{overflow-wrap:anywhere}
+.list .who b{overflow-wrap:break-word}
 .list .acts{text-align:right;white-space:nowrap;width:1%}
 .list .acts form{display:inline}
 .list .empty,.grid .empty{color:var(--muted);padding:16px 18px}
