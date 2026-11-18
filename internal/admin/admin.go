@@ -147,7 +147,6 @@ nav form{display:inline}nav button{font:inherit;background:none;border:0;padding
 <h2>Google</h2>
 {{if not .GoogleConfigured}}<p class="muted">Not configured on this gateway (the owner sets GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET).</p>
 {{else}}
-{{if .GoogleImportPending}}<p class="withheld">Importing the Google account connected by an earlier version{{if .GoogleImportErr}}: {{.GoogleImportErr}}{{end}}. It finishes on the first mail or calendar call.</p>{{end}}
 <div class="wrap"><table><tr><th>Account</th><th>Connected</th><th></th><th></th></tr>
 {{range .GoogleAccounts}}<tr><td>{{.Account}}{{with .Name}} <span class="muted">({{.}})</span>{{end}}{{if .Default}} <span class="muted">(default)</span>{{end}}</td><td>{{.CreatedAt.UTC.Format "2006-01-02"}}</td>
 <td>{{if not .Default}}<form method="post" action="/account/google/default"><input type="hidden" name="id" value="{{.ID}}"><button>Make default</button></form>{{end}}</td>
@@ -235,9 +234,6 @@ func (a *Admin) renderAccount(w http.ResponseWriter, r *http.Request, errMsg str
 			data["Error"] = err.Error()
 		}
 		data["GoogleAccounts"] = accts
-		if me.IsOwner() {
-			data["GoogleImportPending"], data["GoogleImportErr"] = a.Google.LegacyImportPending()
-		}
 	}
 	if a.GitHub != nil {
 		data["GitHubLogin"], data["GitHubSource"] = a.GitHub.Status(me.ID)
