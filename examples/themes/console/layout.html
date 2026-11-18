@@ -1,0 +1,28 @@
+{{define "app"}}{{template "head" .}}<body class="layout-app con page-{{.Name}}">
+<div class="con-top"><span><b>◆ assistant-gateway</b></span>{{with .Me}}<span>{{.Email}} <span class="dim">{{if .IsOwner}}owner{{else}}member{{end}} ·</span> <form method="post" action="/logout"><button>{{label "nav.signout"}}</button></form></span>{{end}}</div>
+{{template "nav" .}}
+<main class="con-body">{{template "content" .}}</main>
+<div class="con-keys"><span><kbd>1</kbd>–<kbd>4</kbd>switch tab</span>{{block "keys" .}}{{end}}</div>
+<script>
+document.addEventListener('keydown', e => {
+  if (e.target.closest('input,textarea') || e.metaKey || e.ctrlKey || e.altKey) return;
+  const a = document.querySelector('.con-tabs a[data-key="' + e.key + '"]');
+  if (a) location.href = a.href;
+});
+</script>
+</body></html>{{end}}
+
+{{define "nav"}}<nav class="con-tabs">
+<a data-key="1" href="/account" {{if eq .Path "/account"}}class="on"{{end}}><i>1</i> {{label "nav.account"}}</a>
+<a data-key="2" href="/account/audit" {{if active .Path "/account/audit"}}class="on"{{end}}><i>2</i> {{label "nav.audit"}}</a>
+<a data-key="3" href="/account/passkeys" {{if eq .Path "/account/passkeys"}}class="on"{{end}}><i>3</i> {{label "nav.passkeys"}}</a>
+{{if .Me}}{{if .Me.IsOwner}}<a data-key="4" href="/account/household" {{if eq .Path "/account/household"}}class="on"{{end}}><i>4</i> {{label "nav.household"}}</a>{{end}}{{end}}
+</nav>{{end}}
+
+{{define "card"}}{{template "head" .}}<body class="layout-card con page-{{.Name}}">
+<div class="con-top"><span><b>◆ assistant-gateway</b></span><span class="dim">{{.Title}}</span></div>
+<div class="card"><div class="card-t">{{.Title}}</div><div class="card-c">
+{{template "content" .}}
+</div></div>
+{{template "card-script" .}}
+</body></html>{{end}}

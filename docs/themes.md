@@ -12,8 +12,20 @@ GATEWAY_THEME_DIR=examples/themes GATEWAY_THEME=sidebar GATEWAY_THEME_DEV=1 \
   ADMIN_PASSWORD=dev go run .
 ```
 
-`examples/themes/sidebar` has a sidebar layout, its own account page and
-different wording. It contains only what it changes, about 100 lines.
+`examples/themes/` has four themes to start from:
+
+- `sidebar`: a white sidebar with plain panels, its own Home page, and different wording.
+- `console`: a dark, monospace terminal look, with number keys to switch tabs.
+- `alpine`: a navy sidebar, a mountain backdrop (`static/mountains.svg`) and stat tiles.
+- `plain`: extends `alpine`, keeping its pages but replacing the layout and CSS, with a
+  tab bar on phones.
+
+To work on a theme without accounts, assistants or a database, preview every page
+with sample data. Pages are served at their real paths and reload on every request:
+
+```bash
+go run ./cmd/themepreview -dir examples/themes -theme console   # http://localhost:8090/
+```
 
 ## Settings
 
@@ -44,7 +56,7 @@ earlier one. So a theme can be:
 - **Only CSS.** `static/theme.css` loads after base's, so it can change the
   CSS variables (`--bg`, `--fg`, `--acc`, `--font`...) or restyle anything.
 - **Only wording.** `labels` in `theme.json` change text used through
-  `{{label "nav.audit"}}`, such as nav names. See base's `theme.json` for the keys.
+  `{{label "nav.audit"}}`, such as nav names. Templates also get `date`, `datetime`, `add` and `active`. See base's `theme.json` for the keys.
 - **A new layout.** Redefine `app` (signed-in pages) or `card` (sign-in,
   setup, consent) in `layout.html`. Smaller pieces such as `nav` and `head` can be
   replaced on their own.

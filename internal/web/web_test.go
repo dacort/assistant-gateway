@@ -129,14 +129,16 @@ func TestDevShowsViewJSON(t *testing.T) {
 	}
 }
 
-func TestExampleThemeLoads(t *testing.T) {
-	r, err := New(Options{Theme: "sidebar", Dir: "../../examples/themes"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, body := render(t, r, "account", Page{Me: &Viewer{Email: "a@b", IsOwner: true}, Data: AccountView{
-		Assistants: []Assistant{{ID: "c1", Name: "Claude", Calls: 3}}, GoogleConfigured: true}})
-	if !strings.Contains(body, "sb-nav") || !strings.Contains(body, "People") {
-		t.Fatal(body)
+func TestExampleThemesLoad(t *testing.T) {
+	for _, name := range []string{"sidebar", "console", "alpine", "plain"} {
+		r, err := New(Options{Theme: name, Dir: "../../examples/themes"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		code, body := render(t, r, "account", Page{Me: &Viewer{Email: "a@b", IsOwner: true}, Data: AccountView{
+			Assistants: []Assistant{{ID: "c1", Name: "Claude", Calls: 3}}, GoogleConfigured: true}})
+		if code != 200 || !strings.Contains(body, "Claude") || !strings.Contains(body, "/theme/"+name+"/theme.css") {
+			t.Fatalf("%s: %d %s", name, code, body)
+		}
 	}
 }

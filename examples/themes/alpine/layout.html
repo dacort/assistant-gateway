@@ -1,0 +1,29 @@
+{{define "logo"}}<svg class="al-logo" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 2 7l10 5 10-5-10-5Z" fill="currentColor" opacity=".95"/><path d="m2 12 10 5 10-5M2 17l10 5 10-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" opacity=".7"/></svg>{{end}}
+
+{{define "app"}}{{template "head" .}}<body class="layout-app al page-{{.Name}}">
+<aside class="al-side">
+  <div class="al-brand">{{template "logo"}}<div><b>{{label "site.name"}}</b><small>{{label "site.tagline"}}</small></div></div>
+  {{template "nav" .}}
+  <div class="al-status"><span class="dot"></span><div><b>Running</b><small>Self-hosted</small></div></div>
+</aside>
+<div class="al-main">
+  <header class="al-hero">{{with .Me}}<div class="al-me"><span class="al-av">{{slice .Email 0 1}}</span><form method="post" action="/logout"><button>{{label "nav.signout"}}</button></form></div>{{end}}</header>
+  <main class="al-content">{{template "content" .}}</main>
+</div>
+</body></html>{{end}}
+
+{{define "nav"}}<nav class="al-nav">
+<a href="/account" {{if eq .Path "/account"}}class="on"{{end}}><svg viewBox="0 0 24 24"><path d="M3 11 12 4l9 7v9h-6v-6H9v6H3Z"/></svg>{{label "nav.account"}}</a>
+<a href="/account/audit" {{if active .Path "/account/audit"}}class="on"{{end}}><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg>{{label "nav.audit"}}</a>
+<a href="/account/passkeys" {{if eq .Path "/account/passkeys"}}class="on"{{end}}><svg viewBox="0 0 24 24"><circle cx="8" cy="8" r="4"/><path d="M11 11l9 9m-3-3 2-2"/></svg>{{label "nav.passkeys"}}</a>
+{{if .Me}}{{if .Me.IsOwner}}<a href="/account/household" {{if eq .Path "/account/household"}}class="on"{{end}}><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2 20c1-4 4-6 7-6s6 2 7 6M16 4.5a3.5 3.5 0 0 1 0 7M18 14c2 .7 3.5 2.6 4 6"/></svg>{{label "nav.household"}}</a>{{end}}{{end}}
+</nav>{{end}}
+
+{{define "card"}}{{template "head" .}}<body class="layout-card al page-{{.Name}}">
+<div class="al-scene"></div>
+<div class="al-cardwrap">
+<div class="al-brand center">{{template "logo"}}<div><b>{{label "site.name"}}</b><small>{{label "site.tagline"}}</small></div></div>
+<div class="card">{{template "content" .}}</div>
+</div>
+{{template "card-script" .}}
+</body></html>{{end}}

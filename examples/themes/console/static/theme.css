@@ -1,0 +1,48 @@
+:root,:root:not(#x){--bg:#10131a;--panel:#161a23;--line:#262c3a;--fg:#d5d9e3;--muted:#7d8597;--cy:#6cc4d9;--ok:#8bd17c;--warn:#e6b450;--deny:#f07178;--mg:#c79bf0;
+  --btn:#e6b450;--btnfg:#10131a;--font:"JetBrains Mono","SF Mono",Menlo,ui-monospace,monospace;--mono:var(--font)}
+html{background:var(--bg)}
+body.con{font:13px/1.6 var(--font);background:var(--bg);color:var(--fg);max-width:none;margin:0;padding:0;min-height:100vh;display:flex;flex-direction:column}
+.con a{color:inherit;text-decoration:none}.con a:hover{text-decoration:underline}
+.con .dim{color:var(--muted)}.con .ok{color:var(--ok)}.con .warn{color:var(--warn)}.con .bad{color:var(--deny)}.con .cy{color:var(--cy)}.con .mg{color:var(--mg)}
+.con button{font:inherit;background:none;border:0;color:var(--cy);padding:0;cursor:pointer}
+.con button.bad{color:var(--deny)}
+.con-top{display:flex;justify-content:space-between;padding:8px 16px;border-bottom:1px solid var(--line);background:var(--panel)}
+.con-top b{color:var(--warn)}.con-top form{display:inline}
+.con-tabs{display:flex;gap:18px;padding:8px 16px 0;border-bottom:1px solid var(--line);color:var(--muted)}
+.con-tabs a{padding-bottom:7px;margin:0;text-decoration:none!important}
+.con-tabs a.on{color:var(--fg);border-bottom:2px solid var(--warn)}
+.con-tabs i{font-style:normal;color:var(--warn)}
+.con-body{padding:18px 16px;flex:1;display:grid;gap:22px;align-content:start}
+.con-keys{display:flex;gap:16px;padding:8px 16px;border-top:1px solid var(--line);background:var(--panel);color:var(--muted);font-size:12px;flex-wrap:wrap}
+.con kbd{font:inherit;color:var(--bg);background:var(--muted);padding:0 5px;border-radius:2px;margin-right:4px}
+.con .h{color:var(--muted);text-transform:uppercase;letter-spacing:.1em;font-size:11px;margin-bottom:6px;display:flex;justify-content:space-between}
+.con .box{border:1px solid var(--line);background:var(--panel);padding:10px 14px;border-radius:4px}
+.con .filt{display:flex;justify-content:space-between}
+.layout-app.con table{border-collapse:collapse;width:100%;font-size:13px}
+.layout-app.con th{color:var(--muted);font-weight:400;font-size:11px;letter-spacing:.06em;text-transform:uppercase;border:0;padding:3px 12px 3px 0}
+.layout-app.con td{border:0;padding:3px 12px 3px 0;white-space:nowrap;vertical-align:baseline}
+.layout-app.con tr:hover td{background:#1b2030}
+.con .r{text-align:right}
+.con .acts form{display:inline;margin-left:10px}
+.con .row-acts{display:flex;gap:24px;align-items:center;margin-top:10px;flex-wrap:wrap}
+.con .row-acts form{display:flex;gap:8px;align-items:center}
+.con input{font:inherit;background:transparent;color:var(--fg);border:0;border-bottom:1px solid var(--line);padding:2px 0;width:18rem;outline:none}
+.con input:focus{border-color:var(--warn)}
+.con .log .ln{display:grid;grid-template-columns:72px 72px 120px minmax(0,1fr) 72px 44px 60px 44px;gap:10px;white-space:nowrap}
+.con .log .ln>*{overflow:hidden;text-overflow:ellipsis}
+.con .log .ln.why{grid-template-columns:72px minmax(0,1fr);color:var(--warn);opacity:.85}
+/* card: sign-in, setup, consent, passkeys */
+.layout-card.con .card{max-width:620px;width:calc(100% - 32px);margin:40px auto;border:1px solid var(--warn);border-radius:4px;background:var(--panel);padding:0}
+.con .card-t{padding:8px 14px;border-bottom:1px solid var(--line);color:var(--warn);text-transform:lowercase}
+.con .card-c{padding:14px}
+.layout-card.con h2{font-size:15px;margin:0 0 10px;color:var(--fg)}
+.layout-card.con p{margin:0 0 12px}
+.layout-card.con label{display:block;color:var(--muted)}
+.layout-card.con input{width:100%;margin:4px 0 14px;border:0;border-bottom:1px solid var(--line);border-radius:0;padding:4px 0;font-size:13px;background:transparent;color:var(--fg)}
+.layout-card.con button{border-radius:3px;padding:4px 12px;font-size:13px;border:1px solid var(--warn);background:var(--warn);color:var(--bg);font-weight:700}
+.layout-card.con button.secondary{background:transparent;color:var(--fg);border-color:var(--line);font-weight:400}
+.layout-card.con hr{border-color:var(--line)}
+.layout-card.con .muted{color:var(--muted);font-size:12px}
+.layout-card.con td{border-color:var(--line)}
+@media (max-width:700px){.con .log .ln{grid-template-columns:60px 60px minmax(0,1fr) 64px}.con .log .ln>.args,.con .log .ln>.r{display:none}.con-tabs{overflow-x:auto}}
+.con section{overflow-x:auto}.con-body{grid-template-columns:minmax(0,1fr)}
