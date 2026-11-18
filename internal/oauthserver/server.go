@@ -1,7 +1,7 @@
 // Package oauthserver is a minimal OAuth 2.1 authorization server for MCP
 // clients: dynamic client registration, authorization code + PKCE (S256),
-// refresh-token rotation. Consent is gated by a single admin password, since
-// the only resource owner is the person running the gateway.
+// refresh-token rotation. Consent needs the owner to be signed in (passkey or
+// email link, see internal/login), or the admin password as a fallback.
 package oauthserver
 
 import (
@@ -13,7 +13,6 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"html/template"
 	"net/http"
@@ -39,9 +38,22 @@ type Server struct {
 	issuer        string // public base URL, no trailing slash
 	adminPassword string
 
+	login Authenticator // nil: password-only consent
+
 	mu       sync.Mutex
 	failures []time.Time
 }
+
+// Authenticator is the owner sign-in (internal/login).
+type Authenticator interface {
+	Authenticated(r *http.Request) bool
+	LoginURL(next string) string
+	// Usable reports whether sign-in can work without the admin password.
+	Usable() bool
+}
+
+// SetLogin lets a signed-in owner approve clients without typing the password.
+func (s *Server) SetLogin(a Authenticator) { s.login = a }
 
 const schema = `
 CREATE TABLE IF NOT EXISTS clients (
@@ -70,9 +82,6 @@ CREATE TABLE IF NOT EXISTS tokens (
 `
 
 func New(dbPath, issuer, adminPassword string) (*Server, error) {
-	if adminPassword == "" {
-		return nil, errors.New("oauthserver: admin password required")
-	}
 	db, err := sql.Open("sqlite", dbPath+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)")
 	if err != nil {
 		return nil, err
@@ -283,7 +292,9 @@ button.secondary{background:#fff;color:#222}
 {{if .Error}}<p class="err">{{.Error}}</p>{{end}}
 <form method="post" action="/authorize">
 {{range $k, $v := .Hidden}}<input type="hidden" name="{{$k}}" value="{{$v}}">{{end}}
-<label>Admin password<input type="password" name="password" autofocus autocomplete="current-password"></label>
+{{if .SignedIn}}<p class="muted">You're signed in.</p>
+{{else}}<label>Admin password<input type="password" name="password" autofocus autocomplete="current-password"></label>
+{{if .LoginURL}}<p class="muted"><a href="{{.LoginURL}}">Sign in with a passkey or email instead</a></p>{{end}}{{end}}
 <button name="decision" value="allow">Allow</button>
 <button class="secondary" name="decision" value="deny">Deny</button>
 </form></div></body></html>`))
@@ -303,10 +314,22 @@ func (s *Server) authorizeForm(w http.ResponseWriter, r *http.Request) {
 		s.redirectError(w, r, p, "invalid_request")
 		return
 	}
-	s.renderConsent(w, c, p, "")
+	signedIn := s.login != nil && s.login.Authenticated(r)
+	if !signedIn && s.login != nil && (s.login.Usable() || s.adminPassword == "") {
+		http.Redirect(w, r, s.login.LoginURL(r.URL.RequestURI()), http.StatusFound)
+		return
+	}
+	s.renderConsent(w, r, c, p, "")
 }
 
-func (s *Server) renderConsent(w http.ResponseWriter, c *Client, p *authzParams, errMsg string) {
+func (s *Server) renderConsent(w http.ResponseWriter, r *http.Request, c *Client, p *authzParams, errMsg string) {
+	signedIn := s.login != nil && s.login.Authenticated(r)
+	loginURL := ""
+	if s.login != nil {
+		q := url.Values{"response_type": {"code"}, "code_challenge_method": {"S256"}, "client_id": {p.ClientID},
+			"redirect_uri": {p.RedirectURI}, "state": {p.State}, "code_challenge": {p.Challenge}, "scope": {p.Scope}}
+		loginURL = s.login.LoginURL("/authorize?" + q.Encode())
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	// Consent must never be framed, or a page could clickjack the Allow button.
 	w.Header().Set("X-Frame-Options", "DENY")
@@ -315,6 +338,8 @@ func (s *Server) renderConsent(w http.ResponseWriter, c *Client, p *authzParams,
 		"Client":   c,
 		"Redirect": p.RedirectURI,
 		"Error":    errMsg,
+		"SignedIn": signedIn,
+		"LoginURL": loginURL,
 		"Hidden": map[string]string{
 			"client_id": p.ClientID, "redirect_uri": p.RedirectURI, "state": p.State,
 			"code_challenge": p.Challenge, "scope": p.Scope,
@@ -340,9 +365,14 @@ func (s *Server) authorizeSubmit(w http.ResponseWriter, r *http.Request) {
 		s.redirectError(w, r, p, "invalid_request")
 		return
 	}
-	if !s.CheckPassword(r.PostForm.Get("password")) {
+	if o := r.Header.Get("Origin"); o != "" && o != s.issuerOrigin() {
+		http.Error(w, "cross-origin request refused", http.StatusForbidden)
+		return
+	}
+	signedIn := s.login != nil && s.login.Authenticated(r)
+	if !signedIn && !s.CheckPassword(r.PostForm.Get("password")) {
 		w.WriteHeader(http.StatusUnauthorized)
-		s.renderConsent(w, c, p, "Wrong password, or too many attempts. Try again in a few minutes if this keeps failing.")
+		s.renderConsent(w, r, c, p, "Wrong password, or too many attempts. Try again in a few minutes if this keeps failing.")
 		return
 	}
 	code := randToken(32)
@@ -364,6 +394,9 @@ func (s *Server) authorizeSubmit(w http.ResponseWriter, r *http.Request) {
 // CheckPassword compares in constant time and locks out after repeated
 // failures, since this one password guards every upstream account.
 func (s *Server) CheckPassword(pw string) bool {
+	if s.adminPassword == "" {
+		return false
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	cutoff := time.Now().Add(-15 * time.Minute)
@@ -377,6 +410,17 @@ func (s *Server) CheckPassword(pw string) bool {
 	}
 	return ok
 }
+
+func (s *Server) issuerOrigin() string {
+	u, err := url.Parse(s.issuer)
+	if err != nil {
+		return s.issuer
+	}
+	return u.Scheme + "://" + u.Host
+}
+
+// HasPassword reports whether ADMIN_PASSWORD is set.
+func (s *Server) HasPassword() bool { return s.adminPassword != "" }
 
 func (s *Server) redirectError(w http.ResponseWriter, r *http.Request, p *authzParams, code string) {
 	u, _ := url.Parse(p.RedirectURI)

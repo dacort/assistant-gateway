@@ -1,5 +1,6 @@
-// Package admin serves the password-protected pages: audit view, client
-// list, and the one-time Google connection flow.
+// Package admin serves the owner's pages: audit view, client list, and
+// connected Google accounts. They need a sign-in session (internal/login) or
+// the admin password over HTTP Basic.
 package admin
 
 import (
@@ -12,6 +13,7 @@ import (
 	"github.com/dacort/assistant-gateway/internal/approval"
 	"github.com/dacort/assistant-gateway/internal/audit"
 	"github.com/dacort/assistant-gateway/internal/google"
+	"github.com/dacort/assistant-gateway/internal/login"
 	"github.com/dacort/assistant-gateway/internal/oauthserver"
 )
 
@@ -20,6 +22,7 @@ type Admin struct {
 	Audit     *audit.Log
 	Google    *google.Accounts // nil when Google isn't configured
 	Approvals *approval.Store
+	Login     *login.Server
 	Secure    bool // set cookies Secure (true when served over HTTPS)
 }
 
@@ -35,13 +38,29 @@ func (a *Admin) Routes(mux *http.ServeMux) {
 	mux.Handle("POST /admin/approvals/{id}", a.auth(http.HandlerFunc(a.approvalDecide)))
 }
 
+// Protect wraps a handler so only the signed-in owner reaches it.
+func (a *Admin) Protect(next http.Handler) http.Handler { return a.auth(next) }
+
 func (a *Admin) auth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, pw, ok := r.BasicAuth()
-		if !ok || !a.OAuth.CheckPassword(pw) {
-			w.Header().Set("WWW-Authenticate", `Basic realm="assistant-gateway admin"`)
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
-			return
+		signedIn := a.Login != nil && a.Login.Authenticated(r)
+		if !signedIn {
+			_, pw, ok := r.BasicAuth()
+			switch {
+			case ok && a.OAuth.CheckPassword(pw):
+				// Basic auth still works, for scripts and as a fallback.
+			case !ok && a.Login != nil && (a.Login.Usable() || !a.OAuth.HasPassword()):
+				next := r.URL.RequestURI()
+				if r.Method != http.MethodGet {
+					next = "/admin"
+				}
+				http.Redirect(w, r, a.Login.LoginURL(next), http.StatusSeeOther)
+				return
+			default:
+				w.Header().Set("WWW-Authenticate", `Basic realm="assistant-gateway admin"`)
+				http.Error(w, "unauthorized", http.StatusUnauthorized)
+				return
+			}
 		}
 		// Browsers replay Basic credentials on cross-site form posts, so
 		// state-changing requests must come from our own pages.
@@ -69,7 +88,8 @@ td.args{font-family:ui-monospace,monospace;max-width:28rem;overflow-wrap:anywher
 .deny,.error,.denied{color:var(--deny)}.withheld,.approval_required,.pending{color:var(--warn)}.allow,.approved{color:var(--ok)}
 button{font:inherit;padding:.4rem .9rem}dl{display:grid;grid-template-columns:max-content 1fr;gap:.3rem 1rem}dt{color:var(--muted)}dd{margin:0;overflow-wrap:anywhere}.muted{color:var(--muted)}
 .wrap{overflow-x:auto}
-</style></head><body><nav><a href="/admin">Overview</a><a href="/admin/audit">Audit log</a></nav>{{end}}
+nav form{display:inline}nav button{font:inherit;background:none;border:0;padding:0;color:inherit;text-decoration:underline;cursor:pointer}
+</style></head><body><nav><a href="/admin">Overview</a><a href="/admin/audit">Audit log</a><a href="/admin/passkeys">Passkeys</a><form method="post" action="/logout"><button>Sign out</button></form></nav>{{end}}
 
 {{define "home"}}{{template "head" .}}
 <h1>Assistant gateway</h1>
