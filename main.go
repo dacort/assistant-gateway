@@ -4,8 +4,6 @@ package main
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/base32"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -58,12 +56,9 @@ func run(log *slog.Logger) error {
 	adminPW := os.Getenv("ADMIN_PASSWORD")
 	ownerEmail := strings.TrimSpace(os.Getenv("OWNER_EMAIL"))
 	mailer := smtpFromEnv()
-	// Without an admin password, or OWNER_EMAIL with SMTP to prove the
-	// address, nothing would stop whoever finds a fresh gateway's URL first
-	// from claiming it at /setup. A one-time code in the server log does.
-	setupCode := ""
 	if adminPW == "" && (ownerEmail == "" || mailer == nil) {
-		setupCode = newSetupCode()
+		// Setup is then open: whoever reaches /setup first becomes the owner.
+		log.Warn("no ADMIN_PASSWORD, and no OWNER_EMAIL with SMTP: the first person to open /setup becomes the owner")
 	}
 	if fake := os.Getenv("FAKE_UPSTREAM_URL"); fake != "" {
 		// End-to-end tests only: Google and GitHub calls go to e2e/fakeupstream.
@@ -93,7 +88,7 @@ func run(log *slog.Logger) error {
 	if oauth.HasPassword() {
 		checkPW = oauth.CheckPassword
 	}
-	cfg := login.Config{PublicURL: publicURL, OwnerEmail: ownerEmail, CheckPassword: checkPW, SetupCode: setupCode}
+	cfg := login.Config{PublicURL: publicURL, OwnerEmail: ownerEmail, CheckPassword: checkPW}
 	if mailer != nil { // a nil *login.SMTP must not become a non-nil Mailer
 		cfg.Mailer = mailer
 	}
@@ -102,9 +97,6 @@ func run(log *slog.Logger) error {
 		return err
 	}
 	defer signin.Close()
-	if setupCode != "" && signin.OwnerID() == "" {
-		log.Warn("setup is waiting for an owner: open "+publicURL+"/setup and enter this setup code (or set ADMIN_PASSWORD)", "setup_code", setupCode)
-	}
 	oauth.SetLogin(signin)
 	conns, err := openConnections(log, dataDir)
 	if err != nil {
@@ -231,14 +223,6 @@ func defaultPublicURL() string {
 		return "https://" + app + ".fly.dev"
 	}
 	return "http://localhost:8080"
-}
-
-// newSetupCode is a one-time code for /setup, readable aloud from a log.
-func newSetupCode() string {
-	b := make([]byte, 10)
-	_, _ = rand.Read(b)
-	c := strings.ToLower(base32.StdEncoding.EncodeToString(b))
-	return c[:4] + "-" + c[4:8] + "-" + c[8:12] + "-" + c[12:]
 }
 
 // smtpFromEnv returns the mailer for sign-in links, or nil if SMTP isn't set.

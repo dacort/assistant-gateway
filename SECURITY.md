@@ -32,6 +32,5 @@ guarantee:
   the provider behind it receives those results.
 - Redaction misses. The masking rules are regular expressions; they catch common
   formats, not every secret that could be in an email.
-- Someone who can read the server log before setup is finished. Without
-  `ADMIN_PASSWORD`, or `OWNER_EMAIL` with SMTP, `/setup` is guarded only by a one-time
-  code printed to that log.
+- A gateway left without `ADMIN_PASSWORD` or `OWNER_EMAIL`. Then the first person to
+  open `/setup` becomes the owner, so finish setup before sharing the URL.

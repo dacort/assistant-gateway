@@ -56,7 +56,7 @@ on the code.
   Rows carry `user_id`; `Filter{Users}` scopes reads (nil = everyone, owner gets `[id, ""]`).
 - `internal/login`: users and sign-in, in `/data/login.db`. The first to finish `/setup`
   is the owner (admin password if set, else an email link to `OWNER_EMAIL` if SMTP, else
-  a one-time setup code that `main.go` logs at startup); the owner invites members at `/account/household` (7-day one-time links). Passkeys
+  open); the owner invites members at `/account/household` (7-day one-time links). Passkeys
   (WebAuthn via go-webauthn, discoverable, per-user handle; the owner keeps the legacy
   handle) and one-time email links to any user (POST to confirm, so mail scanners don't
   burn them; 15 min; 5 sends per 15 min). Sessions are 30-day cookies, hashed.
@@ -93,7 +93,7 @@ on the code.
 
 | Var | Purpose |
 |---|---|
-| `ADMIN_PASSWORD` | protects `/setup`; afterwards the owner's fallback sign-in. Without it and without OWNER_EMAIL + SMTP, `/setup` needs a one-time code from the startup log |
+| `ADMIN_PASSWORD` | protects `/setup`; afterwards the owner's fallback sign-in. Without it and without email, setup is open to the first visitor |
 | `OWNER_EMAIL` | if set, only this address can finish `/setup` |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM` | mail server for sign-in links (port 587 STARTTLS by default, 465 implicit TLS) |
 | `PUBLIC_URL` | external base URL, used as OAuth issuer and resource |

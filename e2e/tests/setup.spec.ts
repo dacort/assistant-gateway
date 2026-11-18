@@ -51,18 +51,10 @@ test.describe('first run', () => {
   test.describe('with no admin password and no email', () => {
     test.use({ gatewayEnv: { ADMIN_PASSWORD: undefined, SMTP_HOST: undefined } });
 
-    test('setup needs the one-time code from the server log', async ({ page, gw, browser }) => {
-      const line = gw.logs.find((l) => l.includes('"setup_code"'));
-      expect(line, 'the gateway logs a setup code').toBeTruthy();
-      const code: string = JSON.parse(line!).setup_code;
-
+    test('whoever finishes setup first is the owner', async ({ page, gw, browser }) => {
       await page.goto(gw.url + '/setup');
+      await expect(page.getByText('Anyone who reaches this page first becomes the owner')).toBeVisible();
       await page.getByLabel('Your email').fill(OWNER);
-      await page.getByLabel('Setup code').fill('wrong-code');
-      await page.getByRole('button', { name: 'Create owner account' }).click();
-      await expect(page.getByText('Wrong setup code')).toBeVisible();
-
-      await page.getByLabel('Setup code').fill(code);
       await page.getByRole('button', { name: 'Create owner account' }).click();
       await expect(page).toHaveURL(/\/account\/passkeys$/);
 

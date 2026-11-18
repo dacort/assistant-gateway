@@ -209,9 +209,8 @@ SMTP_PASSWORD=app-password
 SMTP_FROM=gateway@example.com
 ```
 
-If you set neither `ADMIN_PASSWORD` nor `OWNER_EMAIL` with SMTP, `/setup` asks for a
-one-time setup code instead. The gateway prints it to its log at startup until someone
-finishes setup (`fly logs` or `docker compose logs gateway`, look for `setup_code`).
+If you set neither `ADMIN_PASSWORD` nor `OWNER_EMAIL` with SMTP, whoever opens `/setup`
+first becomes the owner. The gateway logs a warning at startup when that's the case.
 
 ## The policy file
 

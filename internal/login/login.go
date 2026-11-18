@@ -38,11 +38,6 @@ type Config struct {
 	// CheckPassword verifies ADMIN_PASSWORD (with its lockout). Nil means
 	// there is no password fallback.
 	CheckPassword func(string) bool
-	// SetupCode, if set, must be typed at /setup. main sets it, and prints it
-	// to the server log, when nothing else proves who may claim the gateway
-	// (no admin password, and no OWNER_EMAIL with SMTP), so a freshly
-	// deployed gateway can't be claimed by whoever finds its URL first.
-	SetupCode string
 }
 
 type Server struct {

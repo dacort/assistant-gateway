@@ -321,18 +321,3 @@ func TestInviteMemberAndRemove(t *testing.T) {
 		t.Fatal("invite worked twice")
 	}
 }
-
-func TestSetupNeedsCodeWhenOpen(t *testing.T) {
-	s, ts := newServer(t, nil, "")
-	s.cfg.SetupCode = "abcd-efgh-ijkl-mnop"
-	if r := do(t, "POST", ts.URL+"/setup", url.Values{"email": {"me@example.com"}}); r.StatusCode != 400 || s.OwnerID() != "" {
-		t.Fatalf("setup without the code: %d, owner %q", r.StatusCode, s.OwnerID())
-	}
-	if r := do(t, "POST", ts.URL+"/setup", url.Values{"email": {"me@example.com"}, "setup_code": {"wrong"}}); r.StatusCode != 400 || s.OwnerID() != "" {
-		t.Fatalf("setup with a wrong code: %d, owner %q", r.StatusCode, s.OwnerID())
-	}
-	r := do(t, "POST", ts.URL+"/setup", url.Values{"email": {"me@example.com"}, "setup_code": {" ABCD-efgh-ijkl-mnop "}})
-	if r.StatusCode != http.StatusSeeOther || session(r) == nil || s.OwnerID() == "" {
-		t.Fatalf("setup with the code: %d, owner %q", r.StatusCode, s.OwnerID())
-	}
-}
