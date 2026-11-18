@@ -19,7 +19,6 @@ import (
 
 	"github.com/dacort/assistant-gateway/internal/connections"
 	"golang.org/x/oauth2"
-	"golang.org/x/oauth2/google"
 )
 
 const Provider = "google"
@@ -57,7 +56,7 @@ func New(clientID, clientSecret, redirectURL string, store *connections.Store) *
 	return &Accounts{
 		cfg: &oauth2.Config{
 			ClientID: clientID, ClientSecret: clientSecret, RedirectURL: redirectURL,
-			Scopes: Scopes, Endpoint: google.Endpoint,
+			Scopes: Scopes, Endpoint: endpoint,
 		},
 		store: store,
 		cache: map[string]*Account{},

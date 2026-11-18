@@ -1,0 +1,123 @@
+import { week } from '../lib/assistant';
+import { test, expect } from '../lib/gateway';
+import { Assistant } from '../lib/assistant';
+import { OWNER, setupOwner, signOut, connectGoogle } from '../lib/flows';
+
+test.describe('connecting an assistant', () => {
+  test('a signed-in user approves an assistant, which can then use the tools', async ({ page, gw }) => {
+    await setupOwner(page, gw);
+    const claude = new Assistant(gw, 'Claude');
+    await claude.connect(page);
+
+    const me = await claude.ok('whoami');
+    expect(me.client_name).toBe('Claude');
+    expect(me.profile).toBe('default');
+    expect(await claude.tools()).toContain('search_mail');
+
+    // Shows up on the account page.
+    await page.goto(gw.url + '/account');
+    await expect(page.getByRole('cell', { name: 'Claude', exact: true })).toBeVisible();
+  });
+
+  test('approving while signed out goes through sign-in and back to the consent page', async ({ page, gw }) => {
+    await setupOwner(page, gw);
+    await signOut(page);
+    const chatgpt = new Assistant(gw, 'ChatGPT');
+    await chatgpt.register();
+    // Start the flow signed out; the consent page offers sign-in.
+    const p = new URLSearchParams({ response_type: 'code', client_id: chatgpt.clientId, redirect_uri: chatgpt.redirect,
+      code_challenge: 'x'.repeat(43), code_challenge_method: 'S256' });
+    await page.goto(gw.url + '/authorize?' + p);
+    await expect(page).toHaveURL(/\/login\?next=%2Fauthorize/);
+    // Once signed in, the real flow completes.
+    const before = (await gw.mail(OWNER)).length;
+    await page.getByLabel('Or email me a sign-in link').fill(OWNER);
+    await page.getByRole('button', { name: 'Send link' }).click();
+    await page.goto(await gw.linkFrom(OWNER, before));
+    await page.getByRole('button', { name: 'Sign in' }).click();
+    await expect(page.getByRole('heading', { name: 'Connect “ChatGPT”?' })).toBeVisible();
+    await chatgpt.connect(page);
+    expect((await chatgpt.ok('whoami')).client_name).toBe('ChatGPT');
+  });
+
+  test('refresh tokens rotate, and disconnecting an assistant cuts it off', async ({ page, gw }) => {
+    await setupOwner(page, gw);
+    const claude = new Assistant(gw);
+    await claude.connect(page);
+    const oldRefresh = claude.refreshToken;
+    await claude.refresh();
+    expect(claude.refreshToken).not.toBe(oldRefresh);
+    expect(await claude.status()).toBe(200);
+
+    await page.goto(gw.url + '/account');
+    await page.getByRole('row', { name: /Claude/ }).getByRole('button', { name: 'Disconnect' }).click();
+    await expect(page.getByText('No assistants connected yet')).toBeVisible();
+    expect(await claude.status()).toBe(401);
+  });
+
+  test('a cross-site approval is refused', async ({ page, gw }) => {
+    await setupOwner(page, gw);
+    const claude = new Assistant(gw);
+    await claude.register();
+    const r = await page.request.post(gw.url + '/authorize', {
+      headers: { Origin: 'https://evil.example' },
+      form: { client_id: claude.clientId, redirect_uri: claude.redirect, code_challenge: 'x'.repeat(43), decision: 'allow' },
+      maxRedirects: 0,
+    });
+    expect(r.status()).toBe(403);
+  });
+});
+
+test.describe('what an assistant sees', () => {
+  test('mail is filtered by policy: sign-in codes dropped, card numbers redacted', async ({ page, gw }) => {
+    await setupOwner(page, gw);
+    await connectGoogle(page, gw, 'owner@gmail.example');
+    const claude = new Assistant(gw);
+    await claude.connect(page);
+
+    const res = await claude.ok('search_mail', { query: '' });
+    const subjects = res.items.map((t: { subject: string }) => t.subject);
+    expect(subjects).toContain('Lunch on Friday (owner@gmail.example)');
+    expect(subjects).not.toContain('Your verification code');
+
+    const receipt = await claude.ok('read_thread', { thread_id: 'owner-receipt' });
+    const body = JSON.stringify(receipt);
+    expect(body).not.toContain('4111 1111 1111 1111');
+    expect(body).not.toMatch(/PIN: 1234/);
+
+    const events = await claude.ok('list_events', week());
+    expect(events.items[0].summary).toBe('Standup (owner@gmail.example)');
+
+    // Every call is in the audit log, with what was redacted.
+    await page.goto(gw.url + '/account/audit');
+    await expect(page.getByRole('cell', { name: 'search_mail' })).toBeVisible();
+    await expect(page.getByRole('row', { name: /read_thread/ })).toContainText('card_number');
+  });
+
+  test('GitHub uses GITHUB_TOKEN for the owner until they save their own token', async ({ page, gw }) => {
+    await setupOwner(page, gw);
+    const claude = new Assistant(gw);
+    await claude.connect(page);
+    let prs = await claude.ok('list_prs', { repo: 'someone/demo' });
+    expect(prs.items[0].title).toBe('PR seen by owner-env-token');
+
+    await page.goto(gw.url + '/account');
+    await expect(page.getByText("Using the gateway's GITHUB_TOKEN")).toBeVisible();
+    await page.getByPlaceholder('github_pat_...').fill('not-a-real-token');
+    await page.getByRole('button', { name: 'Save token' }).click();
+    await expect(page.getByText("GitHub didn't accept that token")).toBeVisible();
+    await page.getByPlaceholder('github_pat_...').fill('ghp_e2e_owner-own');
+    await page.getByRole('button', { name: 'Save token' }).click();
+    await expect(page.getByText('Connected as owner-own.')).toBeVisible();
+    prs = await claude.ok('list_prs', { repo: 'someone/demo' });
+    expect(prs.items[0].title).toBe('PR seen by owner-own');
+  });
+
+  test('an unknown tool is refused', async ({ page, gw }) => {
+    await setupOwner(page, gw);
+    const claude = new Assistant(gw);
+    await claude.connect(page);
+    const r = await claude.call('no_such_tool');
+    expect(r.isError).toBe(true);
+  });
+});

@@ -60,6 +60,12 @@ func run(log *slog.Logger) error {
 		// Setup is then open: whoever reaches /setup first becomes the owner.
 		log.Warn("no ADMIN_PASSWORD, and no OWNER_EMAIL with SMTP: the first person to open /setup becomes the owner")
 	}
+	if fake := os.Getenv("FAKE_UPSTREAM_URL"); fake != "" {
+		// End-to-end tests only: Google and GitHub calls go to e2e/fakeupstream.
+		log.Warn("FAKE_UPSTREAM_URL is set: Google and GitHub calls go to a test server", "url", fake)
+		google.UseFakeUpstream(fake)
+		github.Base = fake + "/github"
+	}
 	if err := os.MkdirAll(dataDir, 0o700); err != nil {
 		return err
 	}

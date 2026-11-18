@@ -19,7 +19,8 @@ type Mailer interface {
 
 // SMTP sends through any SMTP server: port 465 uses TLS from the start,
 // anything else upgrades with STARTTLS (required, so credentials and links
-// never cross the network in the clear).
+// never cross the network in the clear). The one exception is a relay on
+// this machine (localhost), which may skip TLS, as net/smtp also allows.
 type SMTP struct {
 	Host, Port, Username, Password, From string
 }
@@ -44,11 +45,12 @@ func (m *SMTP) Send(ctx context.Context, to, subject, body string) error {
 	}
 	defer c.Close()
 	if m.Port != "465" {
-		if ok, _ := c.Extension("STARTTLS"); !ok {
+		if ok, _ := c.Extension("STARTTLS"); ok {
+			if err := c.StartTLS(&tls.Config{ServerName: m.Host}); err != nil {
+				return err
+			}
+		} else if !isLoopback(m.Host) {
 			return fmt.Errorf("smtp: %s does not offer STARTTLS", m.Host)
-		}
-		if err := c.StartTLS(&tls.Config{ServerName: m.Host}); err != nil {
-			return err
 		}
 	}
 	if m.Username != "" {
@@ -80,6 +82,14 @@ func (m *SMTP) Send(ctx context.Context, to, subject, body string) error {
 
 // allowSend limits sign-in emails to 5 per 15 minutes, so the form can't be
 // used to flood the owner's inbox.
+func isLoopback(host string) bool {
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
 func (s *Server) allowSend() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
