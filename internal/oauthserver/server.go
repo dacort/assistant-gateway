@@ -44,16 +44,40 @@ type Server struct {
 	failures []time.Time
 }
 
-// Authenticator is the owner sign-in (internal/login).
+// Authenticator is user sign-in (internal/login).
 type Authenticator interface {
-	Authenticated(r *http.Request) bool
+	// SessionUserID is the signed-in user on this request, if any.
+	SessionUserID(r *http.Request) (string, bool)
 	LoginURL(next string) string
-	// Usable reports whether sign-in can work without the admin password.
+	// Usable reports whether browser sign-in should be offered instead of
+	// asking for the admin password.
 	Usable() bool
+	// OwnerID is the owner's user ID ("" before setup). The admin password
+	// acts as the owner, and data from before users existed is the owner's.
+	OwnerID() string
+	// UserEmail is false once a user has been removed.
+	UserEmail(id string) (string, bool)
 }
 
-// SetLogin lets a signed-in owner approve clients without typing the password.
+// SetLogin turns on per-user consent: a signed-in user approves clients for
+// themselves, without typing the password.
 func (s *Server) SetLogin(a Authenticator) { s.login = a }
+
+func (s *Server) sessionUser(r *http.Request) (string, bool) {
+	if s.login == nil {
+		return "", false
+	}
+	return s.login.SessionUserID(r)
+}
+
+// userOf maps a stored user_id to a user, treating rows from before users
+// existed ("") as the owner's.
+func (s *Server) userOf(id string) string {
+	if id == "" && s.login != nil {
+		return s.login.OwnerID()
+	}
+	return id
+}
 
 const schema = `
 CREATE TABLE IF NOT EXISTS clients (
@@ -81,6 +105,11 @@ CREATE TABLE IF NOT EXISTS tokens (
 );
 `
 
+// Columns added once there were users. "" means the owner.
+var addedColumns = []struct{ table, column string }{
+	{"clients", "user_id"}, {"codes", "user_id"}, {"tokens", "user_id"},
+}
+
 func New(dbPath, issuer, adminPassword string) (*Server, error) {
 	db, err := sql.Open("sqlite", dbPath+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)")
 	if err != nil {
@@ -89,6 +118,17 @@ func New(dbPath, issuer, adminPassword string) (*Server, error) {
 	db.SetMaxOpenConns(1)
 	if _, err := db.Exec(schema); err != nil {
 		return nil, err
+	}
+	for _, c := range addedColumns {
+		var n int
+		if err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info(?) WHERE name = ?`, c.table, c.column).Scan(&n); err != nil {
+			return nil, err
+		}
+		if n == 0 {
+			if _, err := db.Exec(`ALTER TABLE ` + c.table + ` ADD COLUMN ` + c.column + ` TEXT NOT NULL DEFAULT ''`); err != nil {
+				return nil, err
+			}
+		}
 	}
 	return &Server{db: db, issuer: strings.TrimRight(issuer, "/"), adminPassword: adminPassword}, nil
 }
@@ -121,6 +161,7 @@ func (s *Server) metadata(w http.ResponseWriter, r *http.Request) {
 }
 
 type Client struct {
+	UserID       string // who approved it; "" until first approval
 	ID           string
 	SecretHash   string
 	Name         string
@@ -173,7 +214,7 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request) {
 	}
 	uris, _ := json.Marshal(req.RedirectURIs)
 	now := time.Now().UTC()
-	if _, err := s.db.Exec(`INSERT INTO clients VALUES (?,?,?,?,?,?)`, id, secretHash, name, string(uris), method, now.Format(time.RFC3339)); err != nil {
+	if _, err := s.db.Exec(`INSERT INTO clients (client_id, secret_hash, name, redirect_uris, auth_method, created_at) VALUES (?,?,?,?,?,?)`, id, secretHash, name, string(uris), method, now.Format(time.RFC3339)); err != nil {
 		oauthError(w, http.StatusInternalServerError, "server_error", "")
 		return
 	}
@@ -211,8 +252,8 @@ func validRedirect(raw string) bool {
 func (s *Server) GetClient(id string) (*Client, error) {
 	var c Client
 	var uris string
-	err := s.db.QueryRow(`SELECT client_id, secret_hash, name, redirect_uris, auth_method, created_at FROM clients WHERE client_id=?`, id).
-		Scan(&c.ID, &c.SecretHash, &c.Name, &uris, &c.AuthMethod, &c.CreatedAt)
+	err := s.db.QueryRow(`SELECT client_id, secret_hash, name, redirect_uris, auth_method, created_at, user_id FROM clients WHERE client_id=?`, id).
+		Scan(&c.ID, &c.SecretHash, &c.Name, &uris, &c.AuthMethod, &c.CreatedAt, &c.UserID)
 	if err != nil {
 		return nil, err
 	}
@@ -220,8 +261,12 @@ func (s *Server) GetClient(id string) (*Client, error) {
 	return &c, nil
 }
 
-func (s *Server) Clients() ([]Client, error) {
-	rows, err := s.db.Query(`SELECT client_id, name, auth_method, created_at FROM clients ORDER BY created_at DESC`)
+// Clients lists approved clients, for one user or ("" ) everyone.
+// Registered-but-never-approved clients are left out.
+func (s *Server) Clients(userID string) ([]Client, error) {
+	rows, err := s.db.Query(`SELECT client_id, name, auth_method, created_at, user_id FROM clients
+	  WHERE client_id IN (SELECT client_id FROM tokens UNION SELECT client_id FROM codes) OR user_id != ''
+	  ORDER BY created_at DESC`)
 	if err != nil {
 		return nil, err
 	}
@@ -229,12 +274,38 @@ func (s *Server) Clients() ([]Client, error) {
 	var out []Client
 	for rows.Next() {
 		var c Client
-		if err := rows.Scan(&c.ID, &c.Name, &c.AuthMethod, &c.CreatedAt); err != nil {
+		if err := rows.Scan(&c.ID, &c.Name, &c.AuthMethod, &c.CreatedAt, &c.UserID); err != nil {
 			return nil, err
 		}
-		out = append(out, c)
+		c.UserID = s.userOf(c.UserID)
+		if userID == "" || c.UserID == userID {
+			out = append(out, c)
+		}
 	}
 	return out, rows.Err()
+}
+
+// ClientOwner is the user a client belongs to ("" if not approved yet).
+func (s *Server) ClientOwner(clientID string) string {
+	c, err := s.GetClient(clientID)
+	if err != nil {
+		return ""
+	}
+	return s.userOf(c.UserID)
+}
+
+// RevokeUser deletes every client a removed user approved, and their tokens.
+func (s *Server) RevokeUser(userID string) error {
+	cs, err := s.Clients(userID)
+	if err != nil {
+		return err
+	}
+	for _, c := range cs {
+		if err := s.RevokeClient(c.ID); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // RevokeClient deletes the client and every token it holds.
@@ -314,7 +385,7 @@ func (s *Server) authorizeForm(w http.ResponseWriter, r *http.Request) {
 		s.redirectError(w, r, p, "invalid_request")
 		return
 	}
-	signedIn := s.login != nil && s.login.Authenticated(r)
+	_, signedIn := s.sessionUser(r)
 	if !signedIn && s.login != nil && (s.login.Usable() || s.adminPassword == "") {
 		http.Redirect(w, r, s.login.LoginURL(r.URL.RequestURI()), http.StatusFound)
 		return
@@ -323,7 +394,7 @@ func (s *Server) authorizeForm(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) renderConsent(w http.ResponseWriter, r *http.Request, c *Client, p *authzParams, errMsg string) {
-	signedIn := s.login != nil && s.login.Authenticated(r)
+	_, signedIn := s.sessionUser(r)
 	loginURL := ""
 	if s.login != nil {
 		q := url.Values{"response_type": {"code"}, "code_challenge_method": {"S256"}, "client_id": {p.ClientID},
@@ -369,14 +440,29 @@ func (s *Server) authorizeSubmit(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "cross-origin request refused", http.StatusForbidden)
 		return
 	}
-	signedIn := s.login != nil && s.login.Authenticated(r)
-	if !signedIn && !s.CheckPassword(r.PostForm.Get("password")) {
-		w.WriteHeader(http.StatusUnauthorized)
-		s.renderConsent(w, r, c, p, "Wrong password, or too many attempts. Try again in a few minutes if this keeps failing.")
+	userID, signedIn := s.sessionUser(r)
+	if !signedIn {
+		if !s.CheckPassword(r.PostForm.Get("password")) {
+			w.WriteHeader(http.StatusUnauthorized)
+			s.renderConsent(w, r, c, p, "Wrong password, or too many attempts. Try again in a few minutes if this keeps failing.")
+			return
+		}
+		userID = s.userOf("") // the password is the owner's
+	}
+	// A client belongs to the first user who approves it, so one person
+	// can't pick up a connection someone else made.
+	if owner := s.userOf(c.UserID); c.UserID != "" && owner != userID {
+		w.WriteHeader(http.StatusForbidden)
+		s.renderConsent(w, r, c, p, "This connection was set up by another user. Add the connector again from your own assistant.")
+		return
+	}
+	if _, err := s.db.Exec(`UPDATE clients SET user_id = ? WHERE client_id = ? AND user_id = ''`, userID, c.ID); err != nil {
+		http.Error(w, "server error", http.StatusInternalServerError)
 		return
 	}
 	code := randToken(32)
-	if _, err := s.db.Exec(`INSERT INTO codes VALUES (?,?,?,?,?,?)`, hash(code), p.ClientID, p.RedirectURI, p.Challenge, Scope, time.Now().Add(codeTTL).Unix()); err != nil {
+	if _, err := s.db.Exec(`INSERT INTO codes (code_hash, client_id, redirect_uri, challenge, scope, expires_at, user_id) VALUES (?,?,?,?,?,?,?)`,
+		hash(code), p.ClientID, p.RedirectURI, p.Challenge, Scope, time.Now().Add(codeTTL).Unix(), userID); err != nil {
 		http.Error(w, "server error", http.StatusInternalServerError)
 		return
 	}
@@ -475,11 +561,11 @@ func (s *Server) authenticateClient(r *http.Request) (*Client, bool) {
 
 func (s *Server) exchangeCode(w http.ResponseWriter, r *http.Request, c *Client) {
 	code := r.PostForm.Get("code")
-	var clientID, redirectURI, challenge, scope string
+	var clientID, redirectURI, challenge, scope, userID string
 	var exp int64
 	h := hash(code)
-	err := s.db.QueryRow(`SELECT client_id, redirect_uri, challenge, scope, expires_at FROM codes WHERE code_hash=?`, h).
-		Scan(&clientID, &redirectURI, &challenge, &scope, &exp)
+	err := s.db.QueryRow(`SELECT client_id, redirect_uri, challenge, scope, expires_at, user_id FROM codes WHERE code_hash=?`, h).
+		Scan(&clientID, &redirectURI, &challenge, &scope, &exp, &userID)
 	// Codes are single use: delete before validating so a replay always fails.
 	_, _ = s.db.Exec(`DELETE FROM codes WHERE code_hash=?`, h)
 	if err != nil || time.Now().Unix() > exp || clientID != c.ID {
@@ -494,29 +580,29 @@ func (s *Server) exchangeCode(w http.ResponseWriter, r *http.Request, c *Client)
 		oauthError(w, http.StatusBadRequest, "invalid_grant", "PKCE verification failed")
 		return
 	}
-	s.issueTokens(w, c.ID, scope)
+	s.issueTokens(w, c.ID, userID, scope)
 }
 
 func (s *Server) refresh(w http.ResponseWriter, r *http.Request, c *Client) {
 	h := hash(r.PostForm.Get("refresh_token"))
-	var clientID, scope string
+	var clientID, scope, userID string
 	var exp int64
-	err := s.db.QueryRow(`SELECT client_id, scope, expires_at FROM tokens WHERE token_hash=? AND kind='refresh'`, h).Scan(&clientID, &scope, &exp)
+	err := s.db.QueryRow(`SELECT client_id, scope, expires_at, user_id FROM tokens WHERE token_hash=? AND kind='refresh'`, h).Scan(&clientID, &scope, &exp, &userID)
 	_, _ = s.db.Exec(`DELETE FROM tokens WHERE token_hash=?`, h)
 	if err != nil || time.Now().Unix() > exp || clientID != c.ID {
 		oauthError(w, http.StatusBadRequest, "invalid_grant", "")
 		return
 	}
-	s.issueTokens(w, c.ID, scope)
+	s.issueTokens(w, c.ID, userID, scope)
 }
 
-func (s *Server) issueTokens(w http.ResponseWriter, clientID, scope string) {
+func (s *Server) issueTokens(w http.ResponseWriter, clientID, userID, scope string) {
 	access, refresh := randToken(32), randToken(32)
 	now := time.Now()
 	_, _ = s.db.Exec(`DELETE FROM tokens WHERE expires_at < ?`, now.Unix())
-	if _, err := s.db.Exec(`INSERT INTO tokens VALUES (?,?,?,?,?),(?,?,?,?,?)`,
-		hash(access), "access", clientID, scope, now.Add(accessTokenTTL).Unix(),
-		hash(refresh), "refresh", clientID, scope, now.Add(refreshTokenTTL).Unix()); err != nil {
+	if _, err := s.db.Exec(`INSERT INTO tokens (token_hash, kind, client_id, scope, expires_at, user_id) VALUES (?,?,?,?,?,?),(?,?,?,?,?,?)`,
+		hash(access), "access", clientID, scope, now.Add(accessTokenTTL).Unix(), userID,
+		hash(refresh), "refresh", clientID, scope, now.Add(refreshTokenTTL).Unix(), userID); err != nil {
 		oauthError(w, http.StatusInternalServerError, "server_error", "")
 		return
 	}
@@ -530,12 +616,14 @@ func (s *Server) issueTokens(w http.ResponseWriter, clientID, scope string) {
 	})
 }
 
-// VerifyToken is an auth.TokenVerifier for the MCP endpoint.
+// VerifyToken is an auth.TokenVerifier for the MCP endpoint. TokenInfo.UserID
+// is the gateway user; the client is in Extra["client_id"] and
+// Extra["client_name"], and the user's address in Extra["user_email"].
 func (s *Server) VerifyToken(ctx context.Context, token string, _ *http.Request) (*auth.TokenInfo, error) {
-	var clientID, scope string
+	var clientID, scope, userID string
 	var exp int64
-	err := s.db.QueryRowContext(ctx, `SELECT client_id, scope, expires_at FROM tokens WHERE token_hash=? AND kind='access'`, hash(token)).
-		Scan(&clientID, &scope, &exp)
+	err := s.db.QueryRowContext(ctx, `SELECT client_id, scope, expires_at, user_id FROM tokens WHERE token_hash=? AND kind='access'`, hash(token)).
+		Scan(&clientID, &scope, &exp, &userID)
 	if err != nil || time.Now().Unix() > exp {
 		return nil, fmt.Errorf("%w: unknown or expired token", auth.ErrInvalidToken)
 	}
@@ -543,11 +631,23 @@ func (s *Server) VerifyToken(ctx context.Context, token string, _ *http.Request)
 	if err != nil {
 		return nil, fmt.Errorf("%w: client revoked", auth.ErrInvalidToken)
 	}
+	extra := map[string]any{"client_id": clientID, "client_name": c.Name}
+	userID = s.userOf(userID)
+	// userID is still "" only before setup has created an owner: then the
+	// gateway runs single-owner, as before users existed, so existing
+	// assistant connections keep working across the upgrade.
+	if s.login != nil && userID != "" {
+		email, ok := s.login.UserEmail(userID)
+		if !ok {
+			return nil, fmt.Errorf("%w: user removed", auth.ErrInvalidToken)
+		}
+		extra["user_email"] = email
+	}
 	return &auth.TokenInfo{
 		Scopes:     strings.Fields(scope),
 		Expiration: time.Unix(exp, 0),
-		UserID:     clientID,
-		Extra:      map[string]any{"client_name": c.Name},
+		UserID:     userID,
+		Extra:      extra,
 	}, nil
 }
 

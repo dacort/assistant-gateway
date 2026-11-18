@@ -21,6 +21,7 @@ var ErrNotFound = errors.New("connection not found")
 
 type Connection struct {
 	ID        string
+	UserID    string // the gateway user it belongs to ("" = owner, before users existed)
 	Provider  string // "google"
 	Account   string // the upstream identity, e.g. an email address
 	Name      string // display name from the upstream, if it gave one
@@ -38,6 +39,7 @@ type Store struct {
 const schema = `
 CREATE TABLE IF NOT EXISTS connections (
   id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL DEFAULT '',
   provider TEXT NOT NULL,
   account TEXT NOT NULL COLLATE NOCASE,
   name TEXT NOT NULL DEFAULT '',
@@ -46,9 +48,49 @@ CREATE TABLE IF NOT EXISTS connections (
   secret BLOB NOT NULL,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
-  UNIQUE(provider, account)
+  UNIQUE(user_id, provider, account)
 );
 `
+
+// migrate rebuilds a single-user table (unique per provider and account)
+// into the per-user one; existing rows become the owner's.
+func migrate(db *sql.DB) error {
+	var n int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('connections') WHERE name = 'user_id'`).Scan(&n); err != nil {
+		return err
+	}
+	var exists int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'connections'`).Scan(&exists); err != nil {
+		return err
+	}
+	if exists == 1 {
+		// Before any rebuild, so the copy below can always carry names over.
+		if err := addColumn(db, "name", `ALTER TABLE connections ADD COLUMN name TEXT NOT NULL DEFAULT ''`); err != nil {
+			return err
+		}
+	}
+	if exists == 1 && n == 0 {
+		tx, err := db.Begin()
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		for _, q := range []string{
+			`ALTER TABLE connections RENAME TO connections_v1`,
+			schema,
+			`INSERT INTO connections (id, provider, account, name, scopes, is_default, secret, created_at, updated_at)
+			   SELECT id, provider, account, name, scopes, is_default, secret, created_at, updated_at FROM connections_v1`,
+			`DROP TABLE connections_v1`,
+		} {
+			if _, err := tx.Exec(q); err != nil {
+				return err
+			}
+		}
+		return tx.Commit()
+	}
+	_, err := db.Exec(schema)
+	return err
+}
 
 func Open(path string, keys *secrets.Keyring) (*Store, error) {
 	db, err := sql.Open("sqlite", path+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)")
@@ -56,11 +98,7 @@ func Open(path string, keys *secrets.Keyring) (*Store, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	if _, err := db.Exec(schema); err != nil {
-		db.Close()
-		return nil, err
-	}
-	if err := addColumn(db, "name", `ALTER TABLE connections ADD COLUMN name TEXT NOT NULL DEFAULT ''`); err != nil {
+	if err := migrate(db); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -77,9 +115,10 @@ func newID() string {
 	return "conn_" + hex.EncodeToString(b)
 }
 
-// Save connects an account, or replaces the credential of an account that is
-// already connected. The first account for a provider becomes its default.
-func (s *Store) Save(provider, account, scopes string, secret []byte) (*Connection, error) {
+// Save connects an account for a user, or replaces the credential of one
+// they already connected. A user's first account for a provider becomes
+// their default.
+func (s *Store) Save(userID, provider, account, scopes string, secret []byte) (*Connection, error) {
 	account = strings.TrimSpace(account)
 	if provider == "" || account == "" {
 		return nil, errors.New("connections: provider and account are required")
@@ -91,20 +130,20 @@ func (s *Store) Save(provider, account, scopes string, secret []byte) (*Connecti
 	defer tx.Rollback()
 
 	var id string
-	err = tx.QueryRow(`SELECT id FROM connections WHERE provider = ? AND account = ?`, provider, account).Scan(&id)
+	err = tx.QueryRow(`SELECT id FROM connections WHERE user_id = ? AND provider = ? AND account = ?`, userID, provider, account).Scan(&id)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		id = newID()
 		var n int
-		if err := tx.QueryRow(`SELECT COUNT(*) FROM connections WHERE provider = ?`, provider).Scan(&n); err != nil {
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM connections WHERE user_id = ? AND provider = ?`, userID, provider).Scan(&n); err != nil {
 			return nil, err
 		}
 		sealed, err := s.keys.Seal(secret, []byte(id))
 		if err != nil {
 			return nil, err
 		}
-		if _, err := tx.Exec(`INSERT INTO connections (id, provider, account, scopes, is_default, secret, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, id, provider, account, scopes, n == 0, sealed, now(), now()); err != nil {
+		if _, err := tx.Exec(`INSERT INTO connections (id, user_id, provider, account, scopes, is_default, secret, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, id, userID, provider, account, scopes, n == 0, sealed, now(), now()); err != nil {
 			return nil, err
 		}
 	case err != nil:
@@ -152,12 +191,12 @@ func (s *Store) Secret(id string) ([]byte, error) {
 	return s.keys.Open(sealed, []byte(id))
 }
 
-const cols = `id, provider, account, name, scopes, is_default, created_at, updated_at`
+const cols = `id, user_id, provider, account, name, scopes, is_default, created_at, updated_at`
 
 func scan(row interface{ Scan(...any) error }) (*Connection, error) {
 	var c Connection
 	var created, updated string
-	if err := row.Scan(&c.ID, &c.Provider, &c.Account, &c.Name, &c.Scopes, &c.Default, &created, &updated); err != nil {
+	if err := row.Scan(&c.ID, &c.UserID, &c.Provider, &c.Account, &c.Name, &c.Scopes, &c.Default, &created, &updated); err != nil {
 		return nil, err
 	}
 	c.CreatedAt, _ = time.Parse(time.RFC3339, created)
@@ -173,9 +212,9 @@ func (s *Store) Get(id string) (*Connection, error) {
 	return c, err
 }
 
-// List returns a provider's connections, default first, then oldest first.
-func (s *Store) List(provider string) ([]Connection, error) {
-	rows, err := s.db.Query(`SELECT `+cols+` FROM connections WHERE provider = ? ORDER BY is_default DESC, created_at, account`, provider)
+// List returns a user's connections for a provider, default first, then oldest first.
+func (s *Store) List(userID, provider string) ([]Connection, error) {
+	rows, err := s.db.Query(`SELECT `+cols+` FROM connections WHERE user_id = ? AND provider = ? ORDER BY is_default DESC, created_at, account`, userID, provider)
 	if err != nil {
 		return nil, err
 	}
@@ -196,7 +235,19 @@ func (s *Store) SetDefault(id string) error {
 	if err != nil {
 		return err
 	}
-	_, err = s.db.Exec(`UPDATE connections SET is_default = (id = ?) WHERE provider = ?`, id, c.Provider)
+	_, err = s.db.Exec(`UPDATE connections SET is_default = (id = ?) WHERE user_id = ? AND provider = ?`, id, c.UserID, c.Provider)
+	return err
+}
+
+// Adopt gives rows from before users existed to the owner.
+func (s *Store) Adopt(ownerID string) error {
+	_, err := s.db.Exec(`UPDATE connections SET user_id = ? WHERE user_id = ''`, ownerID)
+	return err
+}
+
+// DeleteUser removes every connection a user made.
+func (s *Store) DeleteUser(userID string) error {
+	_, err := s.db.Exec(`DELETE FROM connections WHERE user_id = ?`, userID)
 	return err
 }
 
@@ -217,7 +268,7 @@ func (s *Store) Delete(id string) error {
 	}
 	if c.Default {
 		if _, err := tx.Exec(`UPDATE connections SET is_default = 1 WHERE id =
-			(SELECT id FROM connections WHERE provider = ? ORDER BY created_at, account LIMIT 1)`, c.Provider); err != nil {
+			(SELECT id FROM connections WHERE user_id = ? AND provider = ? ORDER BY created_at, account LIMIT 1)`, c.UserID, c.Provider); err != nil {
 			return err
 		}
 	}

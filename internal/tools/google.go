@@ -77,7 +77,7 @@ func allowedAccounts(ctx context.Context, d *Deps, c caller) ([]*google.Account,
 	if d.Google == nil {
 		return nil, errors.New("google is not configured on this gateway")
 	}
-	conns, err := d.Google.List(ctx)
+	conns, err := d.Google.List(ctx, c.UserID)
 	if err != nil {
 		return nil, err
 	}
@@ -89,7 +89,7 @@ func allowedAccounts(ctx context.Context, d *Deps, c caller) ([]*google.Account,
 		if !c.Profile.GoogleAccountAllowed(conn.Account) {
 			continue
 		}
-		a, err := d.Google.Account(ctx, conn.Account)
+		a, err := d.Google.Account(ctx, c.UserID, conn.Account)
 		if err != nil {
 			return nil, err
 		}

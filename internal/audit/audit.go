@@ -4,6 +4,7 @@ package audit
 import (
 	"database/sql"
 	"encoding/json"
+	"strings"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -12,6 +13,7 @@ import (
 type Entry struct {
 	ID         int64
 	Time       time.Time
+	UserID     string // "" for calls from before users existed (the owner's)
 	ClientID   string
 	ClientName string
 	Profile    string
@@ -61,6 +63,19 @@ func Open(path string) (*Log, error) {
 	if _, err := db.Exec(schema); err != nil {
 		return nil, err
 	}
+	// Added with users. Old rows keep "" and are shown as the owner's.
+	var n int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('calls') WHERE name = 'user_id'`).Scan(&n); err != nil {
+		return nil, err
+	}
+	if n == 0 {
+		if _, err := db.Exec(`ALTER TABLE calls ADD COLUMN user_id TEXT NOT NULL DEFAULT ''`); err != nil {
+			return nil, err
+		}
+	}
+	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS calls_user ON calls(user_id, id)`); err != nil {
+		return nil, err
+	}
 	return &Log{db: db}, nil
 }
 
@@ -71,22 +86,49 @@ func (l *Log) Record(e Entry) error {
 		e.Time = time.Now()
 	}
 	_, err := l.db.Exec(`INSERT INTO calls
-	  (ts, client_id, client_name, profile, tool, args, decision, reason, result_count, result_bytes, redactions, duration_ms)
-	  VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
-		e.Time.UTC().Format(time.RFC3339Nano), e.ClientID, e.ClientName, e.Profile, e.Tool, e.Args,
+	  (ts, user_id, client_id, client_name, profile, tool, args, decision, reason, result_count, result_bytes, redactions, duration_ms)
+	  VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		e.Time.UTC().Format(time.RFC3339Nano), e.UserID, e.ClientID, e.ClientName, e.Profile, e.Tool, e.Args,
 		e.Decision, e.Reason, e.ResultN, e.ResultB, e.Redactions, e.DurationMS)
 	return err
 }
 
-// Recent returns the newest entries first, optionally for one client ID.
-func (l *Log) Recent(clientID string, limit int) ([]Entry, error) {
-	q := `SELECT id, ts, client_id, client_name, profile, tool, args, decision, reason,
-	  result_count, result_bytes, redactions, duration_ms FROM calls`
+// Filter narrows Recent and Clients. Users lists the user IDs to include
+// (nil means everyone); pass "" alongside the owner's ID to include calls
+// from before users existed.
+type Filter struct {
+	Users    []string
+	ClientID string
+}
+
+func (f Filter) where() (string, []any) {
+	var conds []string
 	var args []any
-	if clientID != "" {
-		q += ` WHERE client_id = ?`
-		args = append(args, clientID)
+	if f.Users != nil {
+		if len(f.Users) == 0 {
+			return " WHERE 0", nil
+		}
+		conds = append(conds, "user_id IN (?"+strings.Repeat(",?", len(f.Users)-1)+")")
+		for _, u := range f.Users {
+			args = append(args, u)
+		}
 	}
+	if f.ClientID != "" {
+		conds = append(conds, "client_id = ?")
+		args = append(args, f.ClientID)
+	}
+	if len(conds) == 0 {
+		return "", nil
+	}
+	return " WHERE " + strings.Join(conds, " AND "), args
+}
+
+// Recent returns the newest entries first.
+func (l *Log) Recent(f Filter, limit int) ([]Entry, error) {
+	q := `SELECT id, ts, user_id, client_id, client_name, profile, tool, args, decision, reason,
+	  result_count, result_bytes, redactions, duration_ms FROM calls`
+	where, args := f.where()
+	q += where
 	q += ` ORDER BY id DESC LIMIT ?`
 	args = append(args, limit)
 	rows, err := l.db.Query(q, args...)
@@ -98,7 +140,7 @@ func (l *Log) Recent(clientID string, limit int) ([]Entry, error) {
 	for rows.Next() {
 		var e Entry
 		var ts string
-		if err := rows.Scan(&e.ID, &ts, &e.ClientID, &e.ClientName, &e.Profile, &e.Tool, &e.Args,
+		if err := rows.Scan(&e.ID, &ts, &e.UserID, &e.ClientID, &e.ClientName, &e.Profile, &e.Tool, &e.Args,
 			&e.Decision, &e.Reason, &e.ResultN, &e.ResultB, &e.Redactions, &e.DurationMS); err != nil {
 			return nil, err
 		}
@@ -115,8 +157,9 @@ type ClientSummary struct {
 	Last       string
 }
 
-func (l *Log) Clients() ([]ClientSummary, error) {
-	rows, err := l.db.Query(`SELECT client_id, MAX(client_name), COUNT(*), MAX(ts) FROM calls GROUP BY client_id ORDER BY MAX(ts) DESC`)
+func (l *Log) Clients(f Filter) ([]ClientSummary, error) {
+	where, args := f.where()
+	rows, err := l.db.Query(`SELECT client_id, MAX(client_name), COUNT(*), MAX(ts) FROM calls`+where+` GROUP BY client_id ORDER BY MAX(ts) DESC`, args...)
 	if err != nil {
 		return nil, err
 	}

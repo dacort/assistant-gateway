@@ -30,17 +30,28 @@ func newServer(t *testing.T, m Mailer, pw string) (*Server, *httptest.Server) {
 	}
 	t.Cleanup(func() { s.Close() })
 	mux := http.NewServeMux()
-	protect := func(h http.Handler) http.Handler {
+	member := func(h http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if !s.Authenticated(r) {
+			u := s.SessionUser(r)
+			if u == nil {
 				http.Error(w, "no", http.StatusUnauthorized)
 				return
 			}
-			h.ServeHTTP(w, r)
+			h.ServeHTTP(w, r.WithContext(WithUser(r.Context(), u)))
 		})
 	}
-	s.Routes(mux, protect)
-	mux.Handle("GET /admin", protect(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("admin")) })))
+	owner := func(h http.Handler) http.Handler {
+		return member(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if !UserFrom(r.Context()).IsOwner() {
+				http.Error(w, "owner only", http.StatusForbidden)
+				return
+			}
+			h.ServeHTTP(w, r)
+		}))
+	}
+	s.Routes(mux, member, owner)
+	mux.Handle("GET /account", member(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(UserFrom(r.Context()).Email)) })))
+	mux.Handle("GET /admin", owner(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("admin")) })))
 	ts := httptest.NewServer(mux)
 	t.Cleanup(ts.Close)
 	return s, ts
@@ -80,9 +91,20 @@ func session(resp *http.Response) *http.Cookie {
 
 var linkRe = regexp.MustCompile(`token=([A-Za-z0-9_-]+)`)
 
+// withOwner creates the owner directly, as setup would.
+func withOwner(t *testing.T, s *Server, email string) *User {
+	t.Helper()
+	u, err := s.createUser(email, RoleOwner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return u
+}
+
 func TestEmailLink(t *testing.T) {
 	m := &fakeMailer{}
-	_, ts := newServer(t, m, "")
+	s, ts := newServer(t, m, "")
+	withOwner(t, s, "Me@Example.com")
 
 	// A stranger's address gets the same reply and no email.
 	if r := do(t, "POST", ts.URL+"/login/email", url.Values{"email": {"someone@else.com"}}); r.StatusCode != 200 || len(m.sent) != 0 {
@@ -112,7 +134,8 @@ func TestEmailLink(t *testing.T) {
 
 func TestEmailRateLimit(t *testing.T) {
 	m := &fakeMailer{}
-	_, ts := newServer(t, m, "")
+	s, ts := newServer(t, m, "")
+	withOwner(t, s, "me@example.com")
 	for i := 0; i < 5; i++ {
 		do(t, "POST", ts.URL+"/login/email", url.Values{"email": {"me@example.com"}})
 	}
@@ -122,7 +145,8 @@ func TestEmailRateLimit(t *testing.T) {
 }
 
 func TestLogoutAndCrossOrigin(t *testing.T) {
-	_, ts := newServer(t, nil, "pw")
+	s, ts := newServer(t, nil, "pw")
+	withOwner(t, s, "me@example.com")
 	req, _ := http.NewRequest("GET", ts.URL+"/login/password?next=/admin", nil)
 	req.SetBasicAuth("", "pw")
 	resp, err := (&http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}).Do(req)
@@ -149,8 +173,12 @@ func TestLogoutAndCrossOrigin(t *testing.T) {
 
 func TestEmailDisabledWithoutMailer(t *testing.T) {
 	s, ts := newServer(t, nil, "")
+	if !s.Usable() {
+		t.Fatal("before setup, the browser flow (/setup) is the way in")
+	}
+	withOwner(t, s, "me@example.com")
 	if s.EmailEnabled() || s.Usable() {
-		t.Fatal("no mailer and no passkeys should not be usable")
+		t.Fatal("an owner with no mailer and no passkeys should fall back to the password prompt")
 	}
 	if r := do(t, "POST", ts.URL+"/login/email", url.Values{"email": {"me@example.com"}}); r.StatusCode != 404 {
 		t.Fatalf("status %d", r.StatusCode)
@@ -159,16 +187,137 @@ func TestEmailDisabledWithoutMailer(t *testing.T) {
 
 func TestSafeNext(t *testing.T) {
 	for in, want := range map[string]string{
-		"":                     "/admin",
+		"":                     "/account",
 		"/admin/audit?client=": "/admin/audit?client=",
 		"/authorize?a=1&b=2":   "/authorize?a=1&b=2",
-		"//evil.com":           "/admin",
-		"/\\evil.com":          "/admin",
-		"https://evil.com/":    "/admin",
-		"javascript:alert(1)":  "/admin",
+		"//evil.com":           "/account",
+		"/\\evil.com":          "/account",
+		"https://evil.com/":    "/account",
+		"javascript:alert(1)":  "/account",
 	} {
 		if got := safeNext(in); got != want {
 			t.Errorf("safeNext(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestSetupWithPassword(t *testing.T) {
+	s, ts := newServer(t, nil, "pw")
+	var adopted string
+	s.OnOwnerCreated = func(id string) { adopted = id }
+	if r := do(t, "GET", ts.URL+"/login", nil); r.StatusCode != http.StatusSeeOther || r.Header.Get("Location") != "/setup" {
+		t.Fatalf("login before setup: %d %s", r.StatusCode, r.Header.Get("Location"))
+	}
+	if r := do(t, "POST", ts.URL+"/setup", url.Values{"email": {"me@example.com"}, "password": {"nope"}}); r.StatusCode != 400 || s.OwnerID() != "" {
+		t.Fatalf("wrong password: %d", r.StatusCode)
+	}
+	if r := do(t, "POST", ts.URL+"/setup", url.Values{"email": {"other@example.com"}, "password": {"pw"}}); r.StatusCode != 400 {
+		t.Fatalf("address other than OWNER_EMAIL: %d", r.StatusCode)
+	}
+	r := do(t, "POST", ts.URL+"/setup", url.Values{"email": {"me@example.com"}, "password": {"pw"}})
+	if r.StatusCode != http.StatusSeeOther || session(r) == nil || s.OwnerID() == "" || adopted != s.OwnerID() {
+		t.Fatalf("setup: %d, owner %q, adopted %q", r.StatusCode, s.OwnerID(), adopted)
+	}
+	if r := do(t, "GET", ts.URL+"/admin", nil, session(r)); r.StatusCode != 200 {
+		t.Fatalf("owner can't reach admin: %d", r.StatusCode)
+	}
+	// Setup only happens once.
+	if r := do(t, "POST", ts.URL+"/setup", url.Values{"email": {"me@example.com"}, "password": {"pw"}}); session(r) != nil {
+		t.Fatal("second setup signed someone in")
+	}
+}
+
+func TestSetupByEmail(t *testing.T) {
+	m := &fakeMailer{}
+	s, ts := newServer(t, m, "")
+	do(t, "POST", ts.URL+"/setup", url.Values{"email": {"me@example.com"}})
+	if len(m.sent) != 1 || s.OwnerID() != "" {
+		t.Fatalf("setup should email a link first: sent %d, owner %q", len(m.sent), s.OwnerID())
+	}
+	tok := linkRe.FindStringSubmatch(m.sent[0])[1]
+	r := do(t, "POST", ts.URL+"/login/email/confirm", url.Values{"token": {tok}})
+	if session(r) == nil || s.OwnerID() == "" {
+		t.Fatalf("confirming the setup link: %d", r.StatusCode)
+	}
+}
+
+func TestOpenSetupFirstComeIsOwner(t *testing.T) {
+	cfg := Config{PublicURL: "http://gw.test"}
+	s, err := New(filepath.Join(t.TempDir(), "login.db"), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	mux := http.NewServeMux()
+	pass := func(h http.Handler) http.Handler { return h }
+	s.Routes(mux, pass, pass)
+	ts := httptest.NewServer(mux)
+	defer ts.Close()
+	if r := do(t, "POST", ts.URL+"/setup", url.Values{"email": {"first@example.com"}}); session(r) == nil {
+		t.Fatalf("open setup: %d", r.StatusCode)
+	}
+	if r := do(t, "POST", ts.URL+"/setup", url.Values{"email": {"second@example.com"}}); session(r) != nil {
+		t.Fatal("second person also became owner")
+	}
+	if o, _ := s.Owner(); o == nil || o.Email != "first@example.com" {
+		t.Fatalf("owner = %+v", o)
+	}
+}
+
+func TestInviteMemberAndRemove(t *testing.T) {
+	m := &fakeMailer{}
+	s, ts := newServer(t, m, "pw")
+	owner := withOwner(t, s, "me@example.com")
+	var removed string
+	s.OnRemoveUser = func(id string) { removed = id }
+	do(t, "POST", ts.URL+"/login/email", url.Values{"email": {"me@example.com"}})
+	tok := linkRe.FindStringSubmatch(m.sent[0])[1]
+	ownerSess := session(do(t, "POST", ts.URL+"/login/email/confirm", url.Values{"token": {tok}}))
+
+	if r := do(t, "POST", ts.URL+"/admin/users/invite", url.Values{"email": {"spouse@example.com"}}, ownerSess); r.StatusCode != 200 || len(m.sent) != 2 {
+		t.Fatalf("invite: %d, sent %d", r.StatusCode, len(m.sent))
+	}
+	inv := regexp.MustCompile(`/invite\?token=([A-Za-z0-9_-]+)`).FindStringSubmatch(m.sent[1])[1]
+	if r := do(t, "POST", ts.URL+"/invite", url.Values{"token": {inv}}, ownerSess); r.StatusCode == 400 {
+		t.Fatal("unexpected 400 before accepting")
+	} else if session(r) == nil {
+		t.Fatalf("accepting invite: %d", r.StatusCode)
+	} else {
+		memberSess := session(r)
+		if r := do(t, "GET", ts.URL+"/account", nil, memberSess); r.StatusCode != 200 {
+			t.Fatalf("member account: %d", r.StatusCode)
+		}
+		for _, p := range []string{"/admin", "/admin/users"} {
+			if r := do(t, "GET", ts.URL+p, nil, memberSess); r.StatusCode != http.StatusForbidden {
+				t.Fatalf("member reached %s: %d", p, r.StatusCode)
+			}
+		}
+		if r := do(t, "POST", ts.URL+"/admin/users/invite", url.Values{"email": {"x@example.com"}}, memberSess); r.StatusCode != http.StatusForbidden {
+			t.Fatalf("member invited someone: %d", r.StatusCode)
+		}
+		// Members sign in by email like the owner.
+		do(t, "POST", ts.URL+"/login/email", url.Values{"email": {"spouse@example.com"}})
+		if len(m.sent) != 3 || !strings.HasPrefix(m.sent[2], "spouse@example.com\n") {
+			t.Fatalf("member email sign-in: %v", m.sent)
+		}
+		staleLink := linkRe.FindStringSubmatch(m.sent[2])[1]
+
+		member, _ := s.userByEmail("spouse@example.com")
+		if r := do(t, "POST", ts.URL+"/admin/users/remove", url.Values{"id": {owner.ID}}, ownerSess); r.StatusCode != 400 {
+			t.Fatalf("removing the owner: %d", r.StatusCode)
+		}
+		if r := do(t, "POST", ts.URL+"/admin/users/remove", url.Values{"id": {member.ID}}, ownerSess); r.StatusCode != http.StatusSeeOther || removed != member.ID {
+			t.Fatalf("remove member: %d, hook %q", r.StatusCode, removed)
+		}
+		if r := do(t, "GET", ts.URL+"/account", nil, memberSess); r.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("removed member's session still works: %d", r.StatusCode)
+		}
+		if r := do(t, "POST", ts.URL+"/login/email/confirm", url.Values{"token": {staleLink}}); session(r) != nil {
+			t.Fatal("removed member signed in with an old link")
+		}
+	}
+	// The invite works once.
+	if r := do(t, "POST", ts.URL+"/invite", url.Values{"token": {inv}}); session(r) != nil {
+		t.Fatal("invite worked twice")
 	}
 }

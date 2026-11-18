@@ -21,7 +21,7 @@ func loadRepoPolicy(t *testing.T) *File {
 
 func TestRepoPolicyParses(t *testing.T) {
 	f := loadRepoPolicy(t)
-	p := f.ProfileFor("anything", "anything")
+	p := f.ProfileFor("anything", "anything", "")
 	if p.Name != "default" {
 		t.Fatalf("got profile %q", p.Name)
 	}
@@ -135,10 +135,10 @@ client_profiles:
 	if err != nil {
 		t.Fatal(err)
 	}
-	if f.ProfileFor("x", "Muse").Name != "strict" || f.ProfileFor("abc123", "Duet").Name != "strict" {
+	if f.ProfileFor("x", "Muse", "").Name != "strict" || f.ProfileFor("abc123", "Duet", "").Name != "strict" {
 		t.Fatal("client mapping not applied")
 	}
-	if f.ProfileFor("x", "Duet").Name != "default" {
+	if f.ProfileFor("x", "Duet", "").Name != "default" {
 		t.Fatal("fallback not applied")
 	}
 }
@@ -231,5 +231,33 @@ profiles:
 	}
 	if lift := p.Lift("code"); !lift["code"] || lift["reset"] {
 		t.Fatalf("lift: %v", lift)
+	}
+}
+
+func TestUserProfiles(t *testing.T) {
+	f, err := Parse([]byte(`
+default_profile: default
+profiles:
+  default: {tools: {whoami: {allow: true}}}
+  family: {tools: {search_mail: {allow: true}}}
+client_profiles:
+  Muse: default
+user_profiles:
+  Partner@Example.com: family
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.ProfileFor("x", "Claude", "partner@example.com").Name != "family" {
+		t.Fatal("user mapping should apply, ignoring case")
+	}
+	if f.ProfileFor("x", "Muse", "partner@example.com").Name != "default" {
+		t.Fatal("a client mapping wins over a user mapping")
+	}
+	if f.ProfileFor("x", "Claude", "").Name != "default" {
+		t.Fatal("no user falls back to default")
+	}
+	if _, err := Parse([]byte("default_profile: d\nprofiles: {d: {}}\nuser_profiles: {a@b: nope}\n")); err == nil {
+		t.Fatal("unknown profile in user_profiles should fail")
 	}
 }

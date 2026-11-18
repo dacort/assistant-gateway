@@ -2,7 +2,6 @@ package login
 
 import (
 	"context"
-	"crypto/subtle"
 	"crypto/tls"
 	"fmt"
 	"net"
@@ -104,33 +103,47 @@ func (s *Server) sendLink(w http.ResponseWriter, r *http.Request) {
 	}
 	email := strings.TrimSpace(r.FormValue("email"))
 	next := safeNext(r.FormValue("next"))
-	// Same answer whether or not the address matched, so the form doesn't
-	// confirm who owns the gateway.
-	if subtle.ConstantTimeCompare([]byte(strings.ToLower(email)), []byte(strings.ToLower(s.cfg.OwnerEmail))) == 1 {
-		if !s.allowSend() {
-			s.render(w, http.StatusTooManyRequests, "message", map[string]any{"Title": "Slow down",
-				"Message": "Too many sign-in emails in the last 15 minutes. Use the last one, or try again later."})
-			return
-		}
-		tok := randToken()
-		if _, err := s.db.Exec(`INSERT INTO email_links VALUES (?, ?, ?)`, hash(tok), next, time.Now().Add(linkTTL).Unix()); err != nil {
-			http.Error(w, "server error", http.StatusInternalServerError)
-			return
-		}
-		link := s.origin + "/login/email?token=" + tok
-		body := "Someone (hopefully you) asked to sign in to your assistant gateway.\n\n" +
-			"Sign in: " + link + "\n\nThe link works once and expires in 15 minutes. " +
-			"If you didn't ask for it, ignore this email."
-		ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
-		defer cancel()
-		if err := s.cfg.Mailer.Send(ctx, s.cfg.OwnerEmail, "Sign in to your assistant gateway", body); err != nil {
-			s.render(w, http.StatusBadGateway, "message", map[string]any{"Title": "Couldn't send the email",
-				"Message": "The mail server refused the message: " + err.Error()})
-			return
-		}
+	// Same answer whether or not the address has an account, so the form
+	// doesn't reveal who uses the gateway.
+	u, err := s.userByEmail(email)
+	if err != nil {
+		s.checkEmail(w)
+		return
 	}
+	s.emailLink(w, r, u.Email, u.ID, next)
+}
+
+func (s *Server) checkEmail(w http.ResponseWriter) {
 	s.render(w, http.StatusOK, "message", map[string]any{"Title": "Check your email",
-		"Message": "If that's the owner's address, a sign-in link is on its way. It works once and expires in 15 minutes."})
+		"Message": "If that address has an account here, a sign-in link is on its way. It works once and expires in 15 minutes."})
+}
+
+// emailLink sends a one-time sign-in link. An empty userID means the link
+// finishes /setup, creating the owner with this address.
+func (s *Server) emailLink(w http.ResponseWriter, r *http.Request, email, userID, next string) {
+	if !s.allowSend() {
+		s.render(w, http.StatusTooManyRequests, "message", map[string]any{"Title": "Slow down",
+			"Message": "Too many sign-in emails in the last 15 minutes. Use the last one, or try again later."})
+		return
+	}
+	tok := randToken()
+	if _, err := s.db.Exec(`INSERT INTO email_links (token_hash, next, expires_at, user_id, email) VALUES (?, ?, ?, ?, ?)`,
+		hash(tok), next, time.Now().Add(linkTTL).Unix(), userID, email); err != nil {
+		http.Error(w, "server error", http.StatusInternalServerError)
+		return
+	}
+	link := s.origin + "/login/email?token=" + tok
+	body := "Someone (hopefully you) asked to sign in to your assistant gateway.\n\n" +
+		"Sign in: " + link + "\n\nThe link works once and expires in 15 minutes. " +
+		"If you didn't ask for it, ignore this email."
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+	if err := s.cfg.Mailer.Send(ctx, email, "Sign in to your assistant gateway", body); err != nil {
+		s.render(w, http.StatusBadGateway, "message", map[string]any{"Title": "Couldn't send the email",
+			"Message": "The mail server refused the message: " + err.Error()})
+		return
+	}
+	s.checkEmail(w)
 }
 
 // confirmLink shows a button instead of signing in on GET, because mail
@@ -145,16 +158,28 @@ func (s *Server) useLink(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h := hash(r.FormValue("token"))
-	var next string
+	var next, userID, email string
 	var exp int64
-	err := s.db.QueryRow(`DELETE FROM email_links WHERE token_hash = ? RETURNING next, expires_at`, h).Scan(&next, &exp)
+	err := s.db.QueryRow(`DELETE FROM email_links WHERE token_hash = ? RETURNING next, expires_at, user_id, email`, h).Scan(&next, &exp, &userID, &email)
 	_, _ = s.db.Exec(`DELETE FROM email_links WHERE expires_at < ?`, time.Now().Unix())
 	if err != nil || time.Now().Unix() >= exp {
 		s.render(w, http.StatusBadRequest, "message", map[string]any{"Title": "Link expired",
 			"Message": "That sign-in link was already used or has expired. Ask for a new one.", "Retry": true})
 		return
 	}
-	if err := s.startSession(w, "email"); err != nil {
+	if userID == "" { // finishing /setup
+		u, err := s.createUser(email, RoleOwner)
+		if err != nil {
+			s.render(w, http.StatusBadRequest, "message", map[string]any{"Title": "Setup failed", "Message": err.Error()})
+			return
+		}
+		userID = u.ID
+	} else if _, err := s.User(userID); err != nil {
+		s.render(w, http.StatusBadRequest, "message", map[string]any{"Title": "Account removed",
+			"Message": "That account no longer exists.", "Retry": true})
+		return
+	}
+	if err := s.startSession(w, userID, "email"); err != nil {
 		http.Error(w, "server error", http.StatusInternalServerError)
 		return
 	}

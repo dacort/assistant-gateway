@@ -23,7 +23,7 @@ func depsWithAccounts(t *testing.T, emails ...string) *Deps {
 	}
 	t.Cleanup(func() { st.Close() })
 	for _, e := range emails {
-		if _, err := st.Save(google.Provider, e, "", []byte(`{"access_token":"x","refresh_token":"y"}`)); err != nil {
+		if _, err := st.Save("u", google.Provider, e, "", []byte(`{"access_token":"x","refresh_token":"y"}`)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -33,8 +33,8 @@ func depsWithAccounts(t *testing.T, emails ...string) *Deps {
 func TestGoogleAccountPolicy(t *testing.T) {
 	ctx := context.Background()
 	d := depsWithAccounts(t, "me@gmail.com", "work@example.com")
-	open := caller{Profile: &policy.Profile{}}
-	workOnly := caller{Profile: &policy.Profile{GoogleAccounts: []string{"work@example.com"}}}
+	open := caller{UserID: "u", Profile: &policy.Profile{}}
+	workOnly := caller{UserID: "u", Profile: &policy.Profile{GoogleAccounts: []string{"work@example.com"}}}
 
 	if accts, err := pickAccounts(ctx, d, open, ""); err != nil || emails(accts) != "me@gmail.com, work@example.com" {
 		t.Fatalf("no account means every allowed one, default first: %v, %v", emails(accts), err)
@@ -53,7 +53,11 @@ func TestGoogleAccountPolicy(t *testing.T) {
 			t.Fatalf("%s: err = %v", name, err)
 		}
 	}
-	none := caller{Profile: &policy.Profile{GoogleAccounts: []string{"other@x"}}}
+	none := caller{UserID: "u", Profile: &policy.Profile{GoogleAccounts: []string{"other@x"}}}
+	stranger := caller{UserID: "someone-else", Profile: &policy.Profile{}}
+	if _, err := pickAccounts(ctx, d, stranger, ""); err != google.ErrNotConnected {
+		t.Fatalf("another user reached u's accounts: %v", err)
+	}
 	if _, err := pickAccounts(ctx, d, none, ""); !errors.Is(err, errDenied) {
 		t.Fatalf("no allowed accounts: err = %v, want denied", err)
 	}

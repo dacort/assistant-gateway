@@ -24,11 +24,11 @@ func TestSaveUsesUserinfoName(t *testing.T) {
 	t.Cleanup(func() { userinfoURL = old })
 
 	g := newAccounts(t)
-	c, err := g.save(context.Background(), tok("a"))
+	c, err := g.save(context.Background(), "u", tok("a"))
 	if err != nil || c.Account != "me@gmail.com" || c.Name != "Me Myself" {
 		t.Fatalf("save = %+v, %v", c, err)
 	}
-	if a, _ := g.Account(context.Background(), ""); a.Name != "Me Myself" {
+	if a, _ := g.Account(context.Background(), "u", ""); a.Name != "Me Myself" {
 		t.Fatalf("account name = %q", a.Name)
 	}
 }
@@ -46,17 +46,17 @@ func TestDisconnectRevokes(t *testing.T) {
 	t.Cleanup(func() { revokeURL = old })
 
 	g := newAccounts(t)
-	c, err := g.save(context.Background(), tok("a"))
+	c, err := g.save(context.Background(), "u", tok("a"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := g.Disconnect(c.ID); err != nil {
+	if err := g.Disconnect("u", c.ID); err != nil {
 		t.Fatal(err)
 	}
 	if len(revoked) != 1 || revoked[0] != "r-a" {
 		t.Fatalf("revoked %v", revoked)
 	}
-	if list, _ := g.List(context.Background()); len(list) != 0 {
+	if list, _ := g.List(context.Background(), "u"); len(list) != 0 {
 		t.Fatalf("still connected: %v", list)
 	}
 }
@@ -86,8 +86,9 @@ func TestImportDir(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "junk.enc"), []byte("nope"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	// Reconnected since: its newer token must win.
-	if _, err := g.save(ctx, tok("x")); err != nil {
+	// Reconnected since by the owner ("u" in newAccounts): its newer token
+	// must win, and imports belong to the owner too.
+	if _, err := g.save(ctx, "u", tok("x")); err != nil {
 		t.Fatal(err)
 	}
 
@@ -95,14 +96,14 @@ func TestImportDir(t *testing.T) {
 	if n != 1 || err == nil {
 		t.Fatalf("imported %d, err %v (want 1 and an error for junk.enc)", n, err)
 	}
-	me, err := g.Account(ctx, "me@gmail.com")
+	me, err := g.Account(ctx, "u", "me@gmail.com")
 	if err != nil || me.Name != "Me" {
 		t.Fatalf("imported account = %+v, %v", me, err)
 	}
 	if got, _ := me.ts.Token(); got.AccessToken != "deployed-me" {
 		t.Fatalf("token = %q", got.AccessToken)
 	}
-	work, _ := g.Account(ctx, "dpc@example.com")
+	work, _ := g.Account(ctx, "u", "dpc@example.com")
 	if got, _ := work.ts.Token(); got.AccessToken != "x" {
 		t.Fatal("an import must not overwrite an account connected since")
 	}
