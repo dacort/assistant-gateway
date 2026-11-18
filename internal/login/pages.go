@@ -75,9 +75,11 @@ document.getElementById('pk').onclick = async () => {
 <label>Your email<input type="email" name="email" value="{{.Email}}" autocomplete="email" required></label>
 {{if .Password}}<label>Admin password<input type="password" name="password" autocomplete="current-password" required style="width:100%;padding:.6rem;font-size:1rem;box-sizing:border-box;margin:.5rem 0 1rem"></label>
 <button>Create owner account</button>
+{{else if .Code}}<label>Setup code<input type="text" name="setup_code" autocomplete="off" required></label>
+<p class="muted">The code is in the gateway's server log (for example <code>fly logs</code> or <code>docker compose logs</code>). Set ADMIN_PASSWORD to use that instead.</p>
+<button>{{if .Mail}}Email me a link to finish{{else}}Create owner account{{end}}</button>
 {{else if .Mail}}<button>Email me a link to finish</button>
-{{else}}<p class="muted">Anyone who reaches this page first becomes the owner. Set ADMIN_PASSWORD to require it here.</p>
-<button>Create owner account</button>{{end}}
+{{else}}<button>Create owner account</button>{{end}}
 </form>
 {{template "foot" .}}{{end}}
 

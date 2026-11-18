@@ -169,10 +169,11 @@ func threads(acct string) []fakeThread {
 
 func listThreads(w http.ResponseWriter, r *http.Request, acct string) {
 	var ids []map[string]string
-	// Words must all appear; Gmail operators such as after:2026/01/01 are ignored.
+	// Words must all appear; Gmail operators such as after:2026/01/01 and the
+	// gateway's grouping parentheses are ignored.
 	var words []string
 	for _, w := range strings.Fields(strings.ToLower(r.URL.Query().Get("q"))) {
-		if !strings.Contains(w, ":") {
+		if w = strings.Trim(w, "()"); w != "" && !strings.Contains(w, ":") {
 			words = append(words, w)
 		}
 	}

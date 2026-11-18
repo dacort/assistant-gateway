@@ -264,6 +264,43 @@ func findByID[T any](ctx context.Context, accts []*google.Account, get func(cont
 	return zero, fmt.Errorf("not found in %s", emails(accts))
 }
 
+// limitLookback ANDs the profile's lookback onto a Gmail query. The query is
+// wrapped in parentheses so an OR in it can't escape the limit, and queries
+// whose parentheses, braces or quotes don't balance are refused, since those
+// could close the group early or swallow the limit into a phrase.
+func limitLookback(q string, days int) (string, error) {
+	if days <= 0 {
+		return q, nil
+	}
+	if q == "" {
+		return fmt.Sprintf("newer_than:%dd", days), nil
+	}
+	var stack []rune
+	quoted := false
+	for _, r := range q {
+		switch {
+		case r == '"':
+			quoted = !quoted
+		case quoted:
+		case r == '(' || r == '{':
+			stack = append(stack, r)
+		case r == ')' || r == '}':
+			open := '('
+			if r == '}' {
+				open = '{'
+			}
+			if len(stack) == 0 || stack[len(stack)-1] != open {
+				return "", errors.New("query has unbalanced parentheses or braces")
+			}
+			stack = stack[:len(stack)-1]
+		}
+	}
+	if quoted || len(stack) > 0 {
+		return "", errors.New("query has an unclosed quote, parenthesis or brace")
+	}
+	return fmt.Sprintf("(%s) newer_than:%dd", q, days), nil
+}
+
 func registerMail(s *mcp.Server, d *Deps) {
 	add(s, d, "search_mail", "Search Gmail across the connected Google accounts (or one, with account) and return thread summaries (account, from, subject, date, snippet, link to open it in Gmail), newest first. Snippets are short; read_thread has the text. Sensitive mail is filtered by the gateway: sign-in codes and security alerts appear as withheld stubs, and _gateway.withheld counts what was left out entirely.",
 		func(ctx context.Context, c caller, in searchMailIn) (any, error) {
@@ -282,10 +319,10 @@ func registerMail(s *mcp.Server, d *Deps) {
 				}
 				q += fmt.Sprintf(" %s:%s", part.op, t.Format("2006/01/02"))
 			}
-			if days := c.Profile.Rule("search_mail").MaxLookbackDays; days > 0 {
-				q += fmt.Sprintf(" newer_than:%dd", days)
+			q, err = limitLookback(strings.TrimSpace(q), c.Profile.Rule("search_mail").MaxLookbackDays)
+			if err != nil {
+				return nil, err
 			}
-			q = strings.TrimSpace(q)
 			threads, next, failed, err := fanOut(ctx, accts, c.Profile.Limit("search_mail", in.Limit, 10), in.Cursor,
 				func(ctx context.Context, a *google.Account, limit int, token string) ([]google.ThreadSummary, string, error) {
 					return a.SearchMail(ctx, q, limit, token)

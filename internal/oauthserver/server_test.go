@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func newTestServer(t *testing.T) (*Server, *httptest.Server) {
@@ -247,4 +248,30 @@ func TestConsentWithSignIn(t *testing.T) {
 func pkce(verifier string) string {
 	sum := sha256.Sum256([]byte(verifier))
 	return base64.RawURLEncoding.EncodeToString(sum[:])
+}
+
+func TestRegisterLimitsAndSweepsUnapprovedClients(t *testing.T) {
+	s, ts := newTestServer(t)
+	// A day-old client nobody approved is swept on the next registration.
+	old := time.Now().Add(-25 * time.Hour).UTC().Format(time.RFC3339)
+	if _, err := s.db.Exec(`INSERT INTO clients (client_id, secret_hash, name, redirect_uris, auth_method, created_at) VALUES ('stale', '', 'x', '[]', 'none', ?)`, old); err != nil {
+		t.Fatal(err)
+	}
+	for i := range maxRegistrationsPerHour + 1 {
+		resp, err := http.Post(ts.URL+"/register", "application/json", strings.NewReader(`{"redirect_uris":["https://a.example/cb"]}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		want := http.StatusCreated
+		if i == maxRegistrationsPerHour {
+			want = http.StatusTooManyRequests
+		}
+		if resp.StatusCode != want {
+			t.Fatalf("registration %d: %d, want %d", i+1, resp.StatusCode, want)
+		}
+	}
+	if _, err := s.GetClient("stale"); err == nil {
+		t.Fatal("unapproved day-old client was not swept")
+	}
 }

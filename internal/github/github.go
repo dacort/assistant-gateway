@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -51,9 +52,30 @@ func (c *Client) get(ctx context.Context, path string, accept string, out any) e
 	return json.NewDecoder(resp.Body).Decode(out)
 }
 
+// repoRE is GitHub's own shape for owner/name: owners are letters, digits and
+// hyphens; names add dots and underscores.
+var repoRE = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?/[A-Za-z0-9._-]+$`)
+
+// ValidRepo accepts only owner/name. Anything looser could carry "." or ".."
+// segments into the API path and reach a repo outside the profile's
+// github_owners.
 func ValidRepo(repo string) bool {
-	owner, name, ok := strings.Cut(repo, "/")
-	return ok && owner != "" && name != "" && !strings.ContainsAny(repo, " ?#") && !strings.Contains(name, "/")
+	if !repoRE.MatchString(repo) {
+		return false
+	}
+	_, name, _ := strings.Cut(repo, "/")
+	return name != "." && name != ".."
+}
+
+// validPath rejects repo paths with "." or ".." segments, which would move
+// the request out of the repo it names.
+func validPath(p string) bool {
+	for _, seg := range strings.Split(p, "/") {
+		if seg == "." || seg == ".." || strings.ContainsAny(seg, "\\?#") {
+			return false
+		}
+	}
+	return true
 }
 
 type Repo struct {
@@ -323,6 +345,9 @@ type File struct {
 
 // ReadFile returns a directory listing, or lines [startLine, startLine+maxLines) of a file.
 func (c *Client) ReadFile(ctx context.Context, repo, path, ref string, startLine, maxLines int) (*File, error) {
+	if !validPath(path) {
+		return nil, fmt.Errorf("invalid path %q", path)
+	}
 	p := "/repos/" + repo + "/contents/" + strings.TrimLeft(url.PathEscape(path), "/")
 	p = strings.ReplaceAll(p, "%2F", "/")
 	if ref != "" {

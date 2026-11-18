@@ -15,8 +15,9 @@ on the code.
   Tokens are stored as SHA-256 hashes in `/data/gateway.db`. A client belongs to the first
   user who approves it. On the MCP request `TokenInfo.UserID` is the gateway user and
   `Extra` has `client_id`, `client_name`, `user_email`; tokens of removed users fail.
-- `internal/policy`: `policy.yaml` loader. Profile by `client_profiles`, then
-  `user_profiles` (email), then default. Per-profile tool allow list, `max_results`,
+- `internal/policy`: `policy.yaml` loader. Profile by `client_profiles` client ID, then
+  `user_profiles` (email), then `client_profiles` client name (self-chosen, so never a
+  restriction), then default. Per-profile tool allow list, `max_results`,
   `max_lookback_days`, `github_owners`, `drop` rules (whole objects removed by field
   regex) and `redact` rules (regex masks on every string). Unlisted tools are denied.
 - `internal/tools`: MCP tools. One wrapper (`add`) does caller lookup, policy check,
@@ -55,7 +56,7 @@ on the code.
   Rows carry `user_id`; `Filter{Users}` scopes reads (nil = everyone, owner gets `[id, ""]`).
 - `internal/login`: users and sign-in, in `/data/login.db`. The first to finish `/setup`
   is the owner (admin password if set, else an email link to `OWNER_EMAIL` if SMTP, else
-  open); the owner invites members at `/account/household` (7-day one-time links). Passkeys
+  a one-time setup code that `main.go` logs at startup); the owner invites members at `/account/household` (7-day one-time links). Passkeys
   (WebAuthn via go-webauthn, discoverable, per-user handle; the owner keeps the legacy
   handle) and one-time email links to any user (POST to confirm, so mail scanners don't
   burn them; 15 min; 5 sends per 15 min). Sessions are 30-day cookies, hashed.
@@ -92,7 +93,7 @@ on the code.
 
 | Var | Purpose |
 |---|---|
-| `ADMIN_PASSWORD` | protects `/setup`; afterwards the owner's fallback sign-in. Without it and without email, setup is open to the first visitor |
+| `ADMIN_PASSWORD` | protects `/setup`; afterwards the owner's fallback sign-in. Without it and without OWNER_EMAIL + SMTP, `/setup` needs a one-time code from the startup log |
 | `OWNER_EMAIL` | if set, only this address can finish `/setup` |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM` | mail server for sign-in links (port 587 STARTTLS by default, 465 implicit TLS) |
 | `PUBLIC_URL` | external base URL, used as OAuth issuer and resource |

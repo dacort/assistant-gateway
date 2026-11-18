@@ -4,6 +4,8 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/base32"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -56,9 +58,12 @@ func run(log *slog.Logger) error {
 	adminPW := os.Getenv("ADMIN_PASSWORD")
 	ownerEmail := strings.TrimSpace(os.Getenv("OWNER_EMAIL"))
 	mailer := smtpFromEnv()
+	// Without an admin password, or OWNER_EMAIL with SMTP to prove the
+	// address, nothing would stop whoever finds a fresh gateway's URL first
+	// from claiming it at /setup. A one-time code in the server log does.
+	setupCode := ""
 	if adminPW == "" && (ownerEmail == "" || mailer == nil) {
-		// Setup is then open: whoever reaches /setup first becomes the owner.
-		log.Warn("no ADMIN_PASSWORD, and no OWNER_EMAIL with SMTP: the first person to open /setup becomes the owner")
+		setupCode = newSetupCode()
 	}
 	if fake := os.Getenv("FAKE_UPSTREAM_URL"); fake != "" {
 		// End-to-end tests only: Google and GitHub calls go to e2e/fakeupstream.
@@ -88,7 +93,7 @@ func run(log *slog.Logger) error {
 	if oauth.HasPassword() {
 		checkPW = oauth.CheckPassword
 	}
-	cfg := login.Config{PublicURL: publicURL, OwnerEmail: ownerEmail, CheckPassword: checkPW}
+	cfg := login.Config{PublicURL: publicURL, OwnerEmail: ownerEmail, CheckPassword: checkPW, SetupCode: setupCode}
 	if mailer != nil { // a nil *login.SMTP must not become a non-nil Mailer
 		cfg.Mailer = mailer
 	}
@@ -97,6 +102,9 @@ func run(log *slog.Logger) error {
 		return err
 	}
 	defer signin.Close()
+	if setupCode != "" && signin.OwnerID() == "" {
+		log.Warn("setup is waiting for an owner: open "+publicURL+"/setup and enter this setup code (or set ADMIN_PASSWORD)", "setup_code", setupCode)
+	}
 	oauth.SetLogin(signin)
 	conns, err := openConnections(log, dataDir)
 	if err != nil {
@@ -196,7 +204,11 @@ func run(log *slog.Logger) error {
 		w.Write([]byte("assistant-gateway: MCP endpoint at " + mcpURL + "\n"))
 	})
 
-	srv := &http.Server{Addr: addr, Handler: logRequests(log, mux), ReadHeaderTimeout: 10 * time.Second}
+	var handler http.Handler = mux
+	if strings.HasPrefix(publicURL, "https://") {
+		handler = hsts(handler)
+	}
+	srv := &http.Server{Addr: addr, Handler: logRequests(log, handler), ReadHeaderTimeout: 10 * time.Second}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	go func() {
@@ -219,6 +231,14 @@ func defaultPublicURL() string {
 		return "https://" + app + ".fly.dev"
 	}
 	return "http://localhost:8080"
+}
+
+// newSetupCode is a one-time code for /setup, readable aloud from a log.
+func newSetupCode() string {
+	b := make([]byte, 10)
+	_, _ = rand.Read(b)
+	c := strings.ToLower(base32.StdEncoding.EncodeToString(b))
+	return c[:4] + "-" + c[4:8] + "-" + c[8:12] + "-" + c[12:]
 }
 
 // smtpFromEnv returns the mailer for sign-in links, or nil if SMTP isn't set.
@@ -266,6 +286,15 @@ func openGoogle(publicURL string, conns *connections.Store) (*google.Accounts, e
 		return nil, errors.New("GATEWAY_ENCRYPTION_KEY must be set to store Google tokens")
 	}
 	return google.New(id, secret, publicURL+admin.GoogleCallbackPath, conns), nil
+}
+
+// hsts tells browsers to use HTTPS only, so session cookies and sign-in
+// links never go over plain HTTP after the first visit.
+func hsts(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Strict-Transport-Security", "max-age=31536000")
+		next.ServeHTTP(w, r)
+	})
 }
 
 func logRequests(log *slog.Logger, next http.Handler) http.Handler {

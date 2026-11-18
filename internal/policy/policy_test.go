@@ -255,8 +255,8 @@ user_profiles:
 	if f.ProfileFor("x", "Claude", "partner@example.com").Name != "family" {
 		t.Fatal("user mapping should apply, ignoring case")
 	}
-	if f.ProfileFor("x", "Muse", "partner@example.com").Name != "default" {
-		t.Fatal("a client mapping wins over a user mapping")
+	if f.ProfileFor("x", "Muse", "partner@example.com").Name != "family" {
+		t.Fatal("a user mapping wins over a client name, which the client chooses itself")
 	}
 	if f.ProfileFor("x", "Claude", "").Name != "default" {
 		t.Fatal("no user falls back to default")

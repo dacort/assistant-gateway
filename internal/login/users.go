@@ -3,6 +3,7 @@ package login
 import (
 	"context"
 	"crypto/rand"
+	"crypto/subtle"
 	"database/sql"
 	"encoding/hex"
 	"errors"
@@ -213,7 +214,7 @@ func (s *Server) setupPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.render(w, http.StatusOK, "setup", map[string]any{"Title": "Set up your gateway", "Next": setupNext(r.URL.Query().Get("next")),
-		"Email": s.cfg.OwnerEmail, "Password": s.cfg.CheckPassword != nil, "Mail": s.EmailEnabled()})
+		"Email": s.cfg.OwnerEmail, "Password": s.cfg.CheckPassword != nil, "Code": s.needsSetupCode(), "Mail": s.EmailEnabled()})
 }
 
 // setupNext is where setup lands: back where sign-in was asked for (such as
@@ -223,6 +224,12 @@ func setupNext(next string) string {
 		return ""
 	}
 	return safeNext(next)
+}
+
+// needsSetupCode: with no admin password, the setup code from the server log
+// proves the person at /setup runs the gateway.
+func (s *Server) needsSetupCode() bool {
+	return s.cfg.CheckPassword == nil && s.cfg.SetupCode != ""
 }
 
 // setup creates the owner. What proves you may claim the gateway depends on
@@ -246,7 +253,7 @@ func (s *Server) setup(w http.ResponseWriter, r *http.Request) {
 	}
 	fail := func(msg string) {
 		s.render(w, http.StatusBadRequest, "setup", map[string]any{"Title": "Set up your gateway", "Error": msg, "Next": next,
-			"Email": email, "Password": s.cfg.CheckPassword != nil, "Mail": s.EmailEnabled()})
+			"Email": email, "Password": s.cfg.CheckPassword != nil, "Code": s.needsSetupCode(), "Mail": s.EmailEnabled()})
 	}
 	if !validEmail(email) {
 		fail("Enter a valid email address.")
@@ -260,6 +267,16 @@ func (s *Server) setup(w http.ResponseWriter, r *http.Request) {
 	case s.cfg.CheckPassword != nil:
 		if !s.cfg.CheckPassword(r.FormValue("password")) {
 			fail("Wrong admin password, or too many attempts.")
+			return
+		}
+	case s.needsSetupCode():
+		code := strings.ToLower(strings.TrimSpace(r.FormValue("setup_code")))
+		if subtle.ConstantTimeCompare([]byte(code), []byte(s.cfg.SetupCode)) != 1 {
+			fail("Wrong setup code. It's in the gateway's server log.")
+			return
+		}
+		if s.EmailEnabled() {
+			s.emailLink(w, r, email, "", dest)
 			return
 		}
 	case s.EmailEnabled():

@@ -91,7 +91,13 @@ func credID(c *webauthn.Credential) string { return base64.RawURLEncoding.Encode
 
 // ---- WebAuthn challenge bookkeeping ----
 
-func (s *Server) holdCeremony(w http.ResponseWriter, data *webauthn.SessionData) {
+// maxCeremonies bounds the challenges held in memory, since anyone can start
+// a passkey sign-in.
+const maxCeremonies = 1000
+
+var errBusy = errors.New("too many passkey requests in progress; try again in a few minutes")
+
+func (s *Server) holdCeremony(w http.ResponseWriter, data *webauthn.SessionData) error {
 	id := randToken()
 	s.mu.Lock()
 	now := time.Now()
@@ -100,10 +106,15 @@ func (s *Server) holdCeremony(w http.ResponseWriter, data *webauthn.SessionData)
 			delete(s.ceremonies, k)
 		}
 	}
+	if len(s.ceremonies) >= maxCeremonies {
+		s.mu.Unlock()
+		return errBusy
+	}
 	s.ceremonies[id] = ceremony{data: *data, expires: now.Add(ceremonyTTL)}
 	s.mu.Unlock()
 	http.SetCookie(w, &http.Cookie{Name: ceremonyCookie, Value: id, Path: "/", MaxAge: int(ceremonyTTL.Seconds()),
 		HttpOnly: true, Secure: s.secure, SameSite: http.SameSiteStrictMode})
+	return nil
 }
 
 // takeCeremony returns the challenge issued to this browser, once.
@@ -145,7 +156,10 @@ func (s *Server) passkeyLoginBegin(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	s.holdCeremony(w, data)
+	if err := s.holdCeremony(w, data); err != nil {
+		jsonErr(w, http.StatusTooManyRequests, err.Error())
+		return
+	}
 	writeJSON(w, http.StatusOK, opts)
 }
 
@@ -210,7 +224,10 @@ func (s *Server) registerBegin(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	s.holdCeremony(w, data)
+	if err := s.holdCeremony(w, data); err != nil {
+		jsonErr(w, http.StatusTooManyRequests, err.Error())
+		return
+	}
 	writeJSON(w, http.StatusOK, opts)
 }
 
