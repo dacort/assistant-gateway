@@ -1,0 +1,11 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "assistant-gateway-site",
+  "compatibility_date": "2026-11-01",
+  // Same pattern as 1dot21.com and oontz: Cloudflare creates the DNS record and
+  // certificate for the custom domain on the first deploy.
+  "workers_dev": true,
+  "preview_urls": true,
+  "routes": [{ "pattern": "assistant-gateway.1dot21.com", "custom_domain": true }],
+  "assets": { "directory": "./dist", "not_found_handling": "404-page" }
+}

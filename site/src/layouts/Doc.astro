@@ -1,0 +1,33 @@
+---
+import Base from './Base.astro';
+import { chapters } from '../chapters';
+const { frontmatter } = Astro.props;
+const path = Astro.url.pathname.replace(/\/?$/, '/');
+const i = chapters.findIndex((c) => c.href === path);
+const ch = chapters[i];
+const prev = chapters[i - 1];
+const next = chapters[i + 1];
+const num = (n: number) => String(n).padStart(2, '0');
+---
+<Base title={`${frontmatter.title} · assistant-gateway`} description={frontmatter.lede} current="/docs/">
+  <div class="wrap docs">
+    <nav class="toc" aria-label="Chapters">
+      <p class="label">Manual</p>
+      <ol>
+        {chapters.map((c, n) => (
+          <li><a href={c.href} aria-current={n === i ? 'page' : undefined}><b>{num(n)}</b>{c.title}</a></li>
+        ))}
+      </ol>
+    </nav>
+    <article style={`--chap: "${num(i)}"`}>
+      <p class="eyebrow">Chapter {num(i)}</p>
+      <h1>{frontmatter.title}</h1>
+      {frontmatter.lede && <p class="lede">{frontmatter.lede}</p>}
+      <slot />
+      <nav class="pager" aria-label="Previous and next">
+        {prev ? <a href={prev.href}><span>Previous</span>{num(i - 1)} {prev.title}</a> : <span />}
+        {next ? <a href={next.href} style="text-align:right"><span>Next</span>{num(i + 1)} {next.title}</a> : <span />}
+      </nav>
+    </article>
+  </div>
+</Base>

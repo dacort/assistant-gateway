@@ -1,0 +1,39 @@
+---
+import '../styles/site.css';
+interface Props { title: string; description?: string; current?: string }
+const { title, description = 'A private, read-only MCP gateway between AI assistants and your Gmail, Calendar and GitHub.', current } = Astro.props;
+const nav = [
+  ['/', 'Home'],
+  ['/docs/', 'Docs'],
+  ['/docs/deploy/', 'Deploy'],
+  ['https://github.com/dacort/assistant-gateway', 'Source'],
+];
+---
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>{title}</title>
+  <meta name="description" content={description} />
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <link rel="canonical" href={new URL(Astro.url.pathname, Astro.site)} />
+</head>
+<body>
+  <header class="mast">
+    <div class="mast-in">
+      <a class="mark" href="/">assistant<span>/</span>gateway</a>
+      <nav aria-label="Site">
+        {nav.map(([href, label]) => <a href={href} aria-current={current === href ? 'page' : undefined}>{label}</a>)}
+      </nav>
+    </div>
+  </header>
+  <slot />
+  <footer class="foot">
+    <div class="wrap">
+      <span>Read-only. Self-hosted. Every call logged.</span>
+      <span><a href="https://1dot21.com">1dot21.com</a></span>
+    </div>
+  </footer>
+</body>
+</html>
