@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dacort/assistant-gateway/internal/approval"
 	"github.com/dacort/assistant-gateway/internal/audit"
 	"github.com/dacort/assistant-gateway/internal/github"
 	"github.com/dacort/assistant-gateway/internal/google"
@@ -26,12 +27,18 @@ type Deps struct {
 	Google *google.Accounts // nil when Google isn't configured
 	GitHub *github.Client
 	Logger *slog.Logger
+	// Approvals releases withheld items on the owner's say-so; nil disables it.
+	Approvals *approval.Store
+	PublicURL string
 }
 
 type caller struct {
 	ClientID   string
 	ClientName string
 	Profile    *policy.Profile
+	// Protocol and Elicitation are what the client declared, for whoami.
+	Protocol    string
+	Elicitation []string
 }
 
 // List-shaped results use {"items": [...]} so policy truncation and the
@@ -55,6 +62,8 @@ func add[In any](s *mcp.Server, d *Deps, name, desc string, h handler[In]) {
 				c.ClientName = n
 			}
 		}
+		c.Protocol = req.ProtocolVersion()
+		c.Elicitation = elicitationModes(req.ClientCapabilities())
 		c.Profile = d.Policy.ProfileFor(c.ClientID, c.ClientName)
 		e := audit.Entry{ClientID: c.ClientID, ClientName: c.ClientName, Profile: c.Profile.Name, Tool: name, Args: audit.JSON(in)}
 		record := func() {
@@ -82,7 +91,29 @@ func add[In any](s *mcp.Server, d *Deps, name, desc string, h handler[In]) {
 			return nil, nil, err
 		}
 
-		cleaned, rep, err := c.Profile.Apply(raw, c.Profile.Rule(name).MaxResults)
+		maxItems := c.Profile.Rule(name).MaxResults
+		cleaned, rep, err := c.Profile.Apply(raw, maxItems, nil)
+		released := ""
+		if err == nil && rep.RootDropped != "" && rep.RootApprovable && d.Approvals != nil {
+			if item := itemKey(rep.Root); item != "" {
+				cur, ok := d.Approvals.Current(c.ClientID, item)
+				switch {
+				case ok && cur.Status == approval.Approved:
+					cleaned, rep, err = c.Profile.Apply(raw, maxItems, cur.Lift)
+					released = cur.ID
+				case ok && cur.Status == approval.Denied:
+					cleaned["reason"] = "the owner declined to release this item; don't ask again"
+				default:
+					r, created := d.Approvals.Open(approval.Request{
+						ClientID: c.ClientID, ClientName: c.ClientName, Tool: name, Item: item,
+						Rule: rep.RootDropped, Lift: c.Profile.Lift(rep.RootDropped), Summary: rep.Root,
+					})
+					e.Decision, e.Reason = "approval_required", rep.RootDropped+" (request "+r.ID+")"
+					record()
+					return d.askApproval(req, c, r, created)
+				}
+			}
+		}
 		if err != nil {
 			e.Decision, e.Reason = "error", "policy apply: "+err.Error()
 			record()
@@ -99,6 +130,9 @@ func add[In any](s *mcp.Server, d *Deps, name, desc string, h handler[In]) {
 			e.Reason = fmt.Sprintf("budget: %d fields shortened, %d items omitted", fit.Shortened, fit.Omitted)
 		}
 		e.Decision = "allow"
+		if released != "" {
+			e.Reason = strings.TrimPrefix(e.Reason+"; released by owner approval "+released, "; ")
+		}
 		if rep.RootDropped != "" {
 			e.Decision, e.Reason = "withheld", rep.RootDropped
 		}
@@ -144,6 +178,7 @@ func Register(s *mcp.Server, d *Deps) {
 			return map[string]any{
 				"client_id": c.ClientID, "client_name": c.ClientName, "profile": c.Profile.Name,
 				"allowed_tools": allowed, "connectors": status,
+				"protocol_version": c.Protocol, "elicitation": c.Elicitation,
 			}, nil
 		})
 	for _, k := range Connectors() {

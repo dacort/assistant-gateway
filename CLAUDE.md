@@ -35,15 +35,28 @@ Plan doc: https://claude.ai/artifact/WoYqsWQw6JBBcnsXUXseQi
   unknown methods before middleware. Server `instructions` also point at the skill URIs
   for hosts without the extension. Long workflow guidance belongs in skills, not tool
   descriptions. Tool-level disclosure (lazy tool schemas) is still a WG topic, not spec.
+- `internal/approval`: owner approvals for withheld items (in memory, 10-minute TTLs). Drop rules
+  with `approvable: true` leave stubs in lists; reading the item opens a request keyed by
+  client + `account:id`, and `/admin/approvals/{id}` approves or denies it. Approval lifts that
+  rule plus approvable redactions for that client and item. Delivery in `tools/approval.go`:
+  URL-mode elicitation as an input request (protocol >= 2026-07-28), else
+  `URLElicitationRequiredError` + `elicitation/complete` on decision, else a result carrying
+  `approval.url`. Form-mode elicitation is deliberately not used: the client would answer
+  it, so a misbehaving client could approve itself. Each request elicits once; retries while
+  pending get the link result.
 - `internal/audit`: append-only SQLite (`/data/audit.db`); UPDATE/DELETE blocked by triggers.
 - `internal/admin`: Basic-auth pages: `/admin` (clients, Google accounts, revoke),
   `/admin/audit?client=`, `/admin/google` (connect another account, or reconnect one),
   make-default and disconnect per account.
 - `internal/google`: Gmail + Calendar over REST with `golang.org/x/oauth2`, one `Account` per
-  connected Google account (identified by Gmail address). Mail and calendar tools take an
-  optional `account`; empty means the default, or the first one the profile allows.
-  `google_accounts` in a profile limits which accounts a client can reach. The old
-  single-account `/data/google-token.enc` is imported on first use and renamed `*.imported`.
+  connected Google account (identified by address; name via `openid email profile`, with the
+  Gmail profile as fallback for older grants). Without `account`, `search_mail` and
+  `list_events` fan out to every account the profile allows (`google_accounts`), split
+  `limit`, merge by time, and page with a cursor of base64 JSON per-account page tokens; a
+  failing account lands in `account_errors`. `read_thread`/`get_event` without `account` try
+  each allowed account, default first (`google.IsNotFound`: 400/404). Disconnect revokes at
+  Google. Imports at startup: `/data/google-token.enc` (single-account era, on first use)
+  and `/data/google/*.enc` (the interim build deployed 2026-11-17), renamed `*.imported`.
 - `internal/connections`: connected upstream accounts in `/data/connections.db`. Secrets are
   sealed by `internal/secrets` (AES-GCM, key from `GATEWAY_ENCRYPTION_KEY` via HKDF, key ID in
   each ciphertext, connection ID as associated data so a secret can't move between rows).
@@ -86,7 +99,7 @@ fly deploy
 
 - V1 remaining: deploy, connect Google, add as connector in Claude and ChatGPT, watch audit.
 - V2: Drive (`search_files`, `read_file` text export), browser adapter (LinkedIn,
-  read-only, allowlisted), approval flow for writes, daily digest of unusual calls.
+  read-only, allowlisted), approval flow for writes (reuse `internal/approval`), daily digest of unusual calls.
 - V3/V4: local agent on goat reached by outbound tunnel.
 - Self-host and multi-user plan: https://claude.ai/artifact/SDiGziqAqhQyJSgzzUuLzi. Phase 1
   (connectors, connected accounts, multiple Gmail accounts) is done; GitHub App instead of

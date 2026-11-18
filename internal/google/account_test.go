@@ -35,6 +35,10 @@ func fakeGmail(t *testing.T, emails map[string]string) {
 	old := gmailBase
 	gmailBase = srv.URL
 	t.Cleanup(func() { gmailBase = old })
+	// Unknown path, so userinfo fails like a grant without identity scopes.
+	oldU := userinfoURL
+	userinfoURL = srv.URL + "/userinfo"
+	t.Cleanup(func() { userinfoURL = oldU })
 }
 
 func newAccounts(t *testing.T) *Accounts {

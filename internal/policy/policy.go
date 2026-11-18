@@ -44,7 +44,12 @@ type RedactRule struct {
 	Name        string `yaml:"name"`
 	Pattern     string `yaml:"pattern"`
 	Replacement string `yaml:"replacement"`
-	re          *regexp.Regexp
+	// Check, if set, must also pass for a match to be masked. "luhn" keeps
+	// meeting IDs and order numbers that merely look like card numbers.
+	Check string `yaml:"check"`
+	// Approvable lets an owner approval lift this rule for one released item.
+	Approvable bool `yaml:"approvable"`
+	re         *regexp.Regexp
 }
 
 // DropRule removes a whole object (a mail thread, an event) when any listed
@@ -53,7 +58,10 @@ type RedactRule struct {
 type DropRule struct {
 	Name   string            `yaml:"name"`
 	Fields map[string]string `yaml:"fields"`
-	res    map[string]*regexp.Regexp
+	// Approvable items are replaced by a stub naming the rule instead of
+	// vanishing, and the owner can release one on request.
+	Approvable bool `yaml:"approvable"`
+	res        map[string]*regexp.Regexp
 }
 
 func Load(path string) (*File, error) {
@@ -87,6 +95,9 @@ func Parse(b []byte) (*File, error) {
 				return nil, fmt.Errorf("policy: profile %s redact %s: %w", name, r.Name, err)
 			}
 			r.re = re
+			if r.Check != "" && checks[r.Check] == nil {
+				return nil, fmt.Errorf("policy: profile %s redact %s: unknown check %q", name, r.Name, r.Check)
+			}
 			if r.Replacement == "" {
 				r.Replacement = "[redacted:" + r.Name + "]"
 			}
@@ -166,17 +177,33 @@ func (p *Profile) GoogleAccountAllowed(email string) bool {
 type Report struct {
 	Redactions map[string]int `json:"redactions,omitempty"`
 	Dropped    map[string]int `json:"dropped,omitempty"`
+	// Withheld counts approvable list items replaced by a stub.
+	Withheld map[string]int `json:"withheld,omitempty"`
 	// RootDropped means the whole result matched a drop rule and was withheld.
 	RootDropped string `json:"root_dropped,omitempty"`
+	// RootApprovable says the owner may release RootDropped.
+	RootApprovable bool `json:"-"`
+	// Root holds identifying fields of a withheld result, for the approval
+	// page. It never goes to the client.
+	Root map[string]string `json:"-"`
 }
 
 func (r *Report) Empty() bool {
-	return len(r.Redactions) == 0 && len(r.Dropped) == 0 && r.RootDropped == ""
+	return len(r.Redactions) == 0 && len(r.Dropped) == 0 && len(r.Withheld) == 0 && r.RootDropped == ""
 }
+
+// stubFields survive in the stub that replaces an approvable item, so the
+// assistant can tell the user what exists and ask for it by ID.
+var stubFields = []string{"account", "thread_id", "id", "from", "date", "start", "end"}
+
+// rootFields describe a withheld result to the owner on the approval page.
+var rootFields = []string{"account", "thread_id", "id", "subject", "summary", "from", "organizer", "date", "start"}
 
 // Apply round-trips v through JSON so rules see exactly what the client
 // would, then drops and redacts. maxItems truncates any top-level "items".
-func (p *Profile) Apply(v any, maxItems int) (map[string]any, *Report, error) {
+// Rules named in lift are skipped; that is how an owner approval releases
+// one withheld item.
+func (p *Profile) Apply(v any, maxItems int, lift map[string]bool) (map[string]any, *Report, error) {
 	b, err := json.Marshal(v)
 	if err != nil {
 		return nil, nil, err
@@ -185,42 +212,82 @@ func (p *Profile) Apply(v any, maxItems int) (map[string]any, *Report, error) {
 	if err := json.Unmarshal(b, &root); err != nil {
 		return nil, nil, err
 	}
-	rep := &Report{Redactions: map[string]int{}, Dropped: map[string]int{}}
+	w := &walker{p: p, lift: lift, rep: &Report{Redactions: map[string]int{}, Dropped: map[string]int{}, Withheld: map[string]int{}}}
 
 	obj, ok := root.(map[string]any)
 	if !ok {
 		obj = map[string]any{"result": root}
 	}
-	if rule := p.matchDrop(obj); rule != "" {
-		rep.RootDropped = rule
-		return map[string]any{"withheld": true, "reason": "blocked by gateway policy: " + rule}, rep, nil
+	if d := w.matchDrop(obj); d != nil {
+		w.rep.RootDropped, w.rep.RootApprovable = d.Name, d.Approvable
+		w.rep.Root = pick(obj, rootFields)
+		return map[string]any{"withheld": true, "reason": "blocked by gateway policy: " + d.Name}, w.rep, nil
 	}
-	cleaned := p.walk(obj, rep).(map[string]any)
+	cleaned := w.walk(obj).(map[string]any)
 	if items, ok := cleaned["items"].([]any); ok && maxItems > 0 && len(items) > maxItems {
 		cleaned["items"] = items[:maxItems]
 	}
-	return cleaned, rep, nil
+	return cleaned, w.rep, nil
 }
 
-func (p *Profile) walk(v any, rep *Report) any {
+// Lift lists the rules an approval of a result withheld by drop rule name
+// releases: that rule plus every approvable redaction, since a sign-in code
+// email is useless with the code still masked. Rules not marked approvable
+// (magic links, card numbers) stay in force.
+func (p *Profile) Lift(name string) map[string]bool {
+	lift := map[string]bool{name: true}
+	for _, r := range p.Redact {
+		if r.Approvable {
+			lift[r.Name] = true
+		}
+	}
+	return lift
+}
+
+func pick(m map[string]any, fields []string) map[string]string {
+	out := map[string]string{}
+	for _, f := range fields {
+		if s, ok := m[f].(string); ok && s != "" {
+			out[f] = s
+		}
+	}
+	return out
+}
+
+type walker struct {
+	p    *Profile
+	lift map[string]bool
+	rep  *Report
+}
+
+func (w *walker) walk(v any) any {
 	switch t := v.(type) {
 	case string:
-		return p.RedactString(t, rep)
+		return w.redact(t)
 	case []any:
 		out := make([]any, 0, len(t))
 		for _, e := range t {
 			if m, ok := e.(map[string]any); ok {
-				if rule := p.matchDrop(m); rule != "" {
-					rep.Dropped[rule]++
+				if d := w.matchDrop(m); d != nil {
+					if !d.Approvable {
+						w.rep.Dropped[d.Name]++
+						continue
+					}
+					w.rep.Withheld[d.Name]++
+					stub := map[string]any{"withheld": d.Name}
+					for k, s := range pick(m, stubFields) {
+						stub[k] = w.redact(s)
+					}
+					out = append(out, stub)
 					continue
 				}
 			}
-			out = append(out, p.walk(e, rep))
+			out = append(out, w.walk(e))
 		}
 		return out
 	case map[string]any:
 		for k, e := range t {
-			t[k] = p.walk(e, rep)
+			t[k] = w.walk(e)
 		}
 		return t
 	default:
@@ -228,24 +295,72 @@ func (p *Profile) walk(v any, rep *Report) any {
 	}
 }
 
-func (p *Profile) matchDrop(m map[string]any) string {
-	for _, d := range p.Drop {
+func (w *walker) matchDrop(m map[string]any) *DropRule {
+	for i := range w.p.Drop {
+		d := &w.p.Drop[i]
+		if w.lift[d.Name] {
+			continue
+		}
 		for field, re := range d.res {
 			if s, ok := m[field].(string); ok && re.MatchString(s) {
-				return d.Name
+				return d
 			}
 		}
 	}
-	return ""
+	return nil
 }
 
-func (p *Profile) RedactString(s string, rep *Report) string {
-	for _, r := range p.Redact {
+func (w *walker) redact(s string) string {
+	for _, r := range w.p.Redact {
+		if w.lift[r.Name] {
+			continue
+		}
 		n := 0
-		s = r.re.ReplaceAllStringFunc(s, func(string) string { n++; return r.Replacement })
-		if n > 0 && rep != nil {
-			rep.Redactions[r.Name] += n
+		s = r.re.ReplaceAllStringFunc(s, func(m string) string {
+			if r.Check != "" && !checks[r.Check](m) {
+				return m
+			}
+			n++
+			return r.Replacement
+		})
+		if n > 0 {
+			w.rep.Redactions[r.Name] += n
 		}
 	}
 	return s
+}
+
+// RedactString applies every redact rule to s.
+func (p *Profile) RedactString(s string, rep *Report) string {
+	w := &walker{p: p, rep: &Report{Redactions: map[string]int{}}}
+	out := w.redact(s)
+	if rep != nil {
+		for k, n := range w.rep.Redactions {
+			rep.Redactions[k] += n
+		}
+	}
+	return out
+}
+
+var checks = map[string]func(string) bool{"luhn": luhn}
+
+// luhn reports whether the digits in s pass the checksum every real card
+// number carries; separators are ignored.
+func luhn(s string) bool {
+	sum, n := 0, 0
+	for i := len(s) - 1; i >= 0; i-- {
+		c := s[i]
+		if c < '0' || c > '9' {
+			continue
+		}
+		d := int(c - '0')
+		if n%2 == 1 {
+			if d *= 2; d > 9 {
+				d -= 9
+			}
+		}
+		sum += d
+		n++
+	}
+	return n > 0 && sum%10 == 0
 }

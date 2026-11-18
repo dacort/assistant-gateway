@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/dacort/assistant-gateway/internal/admin"
+	"github.com/dacort/assistant-gateway/internal/approval"
 	"github.com/dacort/assistant-gateway/internal/audit"
 	"github.com/dacort/assistant-gateway/internal/connections"
 	"github.com/dacort/assistant-gateway/internal/github"
@@ -91,7 +92,8 @@ func run(log *slog.Logger) error {
 			Instructions: "Read-only access to the owner's mail, calendar and GitHub, filtered by policy. Every call is logged. The owner may have several Google accounts connected; whoami lists them, and mail and calendar tools take an optional account.\n\n" + catalog.Instructions(),
 			Capabilities: skills.Capabilities(),
 		})
-	deps := &tools.Deps{Policy: pol, Audit: auditLog, Google: gclient, GitHub: gh, Logger: log}
+	approvals := approval.NewStore()
+	deps := &tools.Deps{Policy: pol, Audit: auditLog, Google: gclient, GitHub: gh, Logger: log, Approvals: approvals, PublicURL: publicURL}
 	tools.Register(server, deps)
 	catalog.Register(server)
 
@@ -133,7 +135,7 @@ func run(log *slog.Logger) error {
 	mux.Handle("/.well-known/oauth-protected-resource", prm)
 	mux.Handle("/.well-known/oauth-protected-resource/mcp", prm)
 	oauth.Routes(mux)
-	(&admin.Admin{OAuth: oauth, Audit: auditLog, Google: gclient, Secure: strings.HasPrefix(publicURL, "https://")}).Routes(mux)
+	(&admin.Admin{OAuth: oauth, Audit: auditLog, Google: gclient, Approvals: approvals, Secure: strings.HasPrefix(publicURL, "https://")}).Routes(mux)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok\n")) })
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain")
@@ -185,6 +187,14 @@ func openGoogle(log *slog.Logger, dataDir, publicURL string) (*google.Accounts, 
 	// Single-account token file from before connections existed.
 	if err := g.ImportLegacy(filepath.Join(dataDir, "google-token.enc"), key); err != nil {
 		log.Error("cannot import old Google token; reconnect at /admin", "err", err)
+	}
+	// Per-account token files from the interim multi-account build.
+	n, err := g.ImportDir(filepath.Join(dataDir, "google"), key)
+	if err != nil {
+		log.Error("some Google token files were not imported; reconnect those accounts at /admin", "err", err)
+	}
+	if n > 0 {
+		log.Info("imported Google accounts", "count", n)
 	}
 	return g, conns, nil
 }
