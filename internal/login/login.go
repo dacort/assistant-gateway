@@ -184,10 +184,10 @@ func (s *Server) Routes(mux *http.ServeMux, member, owner func(http.Handler) htt
 	mux.Handle("POST /account/passkeys/begin", member(http.HandlerFunc(s.registerBegin)))
 	mux.Handle("POST /account/passkeys/finish", member(http.HandlerFunc(s.registerFinish)))
 	mux.Handle("POST /account/passkeys/delete", member(http.HandlerFunc(s.deletePasskey)))
-	mux.Handle("GET /admin/users", owner(http.HandlerFunc(s.usersPage)))
-	mux.Handle("POST /admin/users/invite", owner(http.HandlerFunc(s.invite)))
-	mux.Handle("POST /admin/users/invite/revoke", owner(http.HandlerFunc(s.revokeInvite)))
-	mux.Handle("POST /admin/users/remove", owner(http.HandlerFunc(s.removeUser)))
+	mux.Handle("GET /account/household", owner(http.HandlerFunc(s.usersPage)))
+	mux.Handle("POST /account/household/invite", owner(http.HandlerFunc(s.invite)))
+	mux.Handle("POST /account/household/invite/revoke", owner(http.HandlerFunc(s.revokeInvite)))
+	mux.Handle("POST /account/household/remove", owner(http.HandlerFunc(s.removeUser)))
 }
 
 // SessionUser returns the user signed in on this request, if any.

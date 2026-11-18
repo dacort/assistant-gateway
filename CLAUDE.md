@@ -56,16 +56,19 @@ Plan doc: https://claude.ai/artifact/WoYqsWQw6JBBcnsXUXseQi
   Rows carry `user_id`; `Filter{Users}` scopes reads (nil = everyone, owner gets `[id, ""]`).
 - `internal/login`: users and sign-in, in `/data/login.db`. The first to finish `/setup`
   is the owner (admin password if set, else an email link to `OWNER_EMAIL` if SMTP, else
-  open); the owner invites members at `/admin/users` (7-day one-time links). Passkeys
+  open); the owner invites members at `/account/household` (7-day one-time links). Passkeys
   (WebAuthn via go-webauthn, discoverable, per-user handle; the owner keeps the legacy
   handle) and one-time email links to any user (POST to confirm, so mail scanners don't
   burn them; 15 min; 5 sends per 15 min). Sessions are 30-day cookies, hashed.
   `/login/password` trades the admin password (Basic) for an owner session. Passkeys at
   `/account/passkeys`. `OnRemoveUser`/`OnOwnerCreated` hooks are wired in `main.go`.
 - `internal/admin`: `Member` and `Owner` middleware (session, or Basic admin password as
-  the owner; Origin checked on POST). Member pages: `/account` (own assistants, Google
-  accounts, GitHub token), `/account/audit`, `/admin/google` + callback (path kept because
-  it's registered with Google). Owner-only: `/admin` (all assistants), `/admin/audit?user=&client=`.
+  the owner; Origin checked on POST). Pages: `/account` (own assistants, Google accounts,
+  GitHub token, pending approvals), `/account/audit`, `/account/google`, and the Google
+  callback at `/admin/google/callback` (the only `/admin` path left, because it's
+  registered with Google). There is no everyone-view: no user, the owner included, sees
+  another's assistants or calls, since audit args hold things like mail searches. The
+  owner's only extra page is `/account/household` (members, invites).
 - `internal/google`: Gmail + Calendar over REST with `golang.org/x/oauth2`, one `Account` per
   connected Google account (identified by address; name via `openid email profile`, with the
   Gmail profile as fallback for older grants). Without `account`, `search_mail` and

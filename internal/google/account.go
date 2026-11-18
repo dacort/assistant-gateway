@@ -31,7 +31,7 @@ var Scopes = []string{
 	"https://www.googleapis.com/auth/calendar.readonly",
 }
 
-var ErrNotConnected = errors.New("no Google account connected; connect one at /admin")
+var ErrNotConnected = errors.New("no Google account connected; connect one at /account")
 
 // Accounts holds the gateway's Google OAuth client and hands out one Account
 // per connected Google account.

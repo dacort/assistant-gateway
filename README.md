@@ -7,7 +7,7 @@ and GitHub credentials, strips what they shouldn't see, and logs every call.
 ```
 Claude / ChatGPT / Muse ──OAuth 2.1──▶ /mcp ──policy──▶ Gmail · Calendar · GitHub
                                          │
-                                         └──▶ audit.db  (/admin/audit)
+                                         └──▶ audit.db  (/account/audit)
 ```
 
 ## Tools (all read-only)
@@ -52,7 +52,8 @@ go run ./cmd/smoke -url http://localhost:8080 -password dev -calls '[{"name":"li
 ```
 
 Open http://localhost:8080/ in a browser: the first visit goes to `/setup`, where the admin
-password makes you the owner. Your pages are at `/account`; owner pages at `/admin`.
+password makes you the owner. Your pages are at `/account`; the owner also gets
+`/account/household` for members and invites.
 
 Before shipping a change, run the browser end-to-end suite (`e2e/run.sh`, see
 [e2e/README.md](e2e/README.md)). It runs every user flow against a fake Google, GitHub
@@ -103,11 +104,12 @@ What setup asks for depends on configuration: the admin password if `ADMIN_PASSW
 set; otherwise an emailed link to `OWNER_EMAIL` (if SMTP is set up); otherwise nothing,
 so finish setup before sharing the URL.
 
-The owner invites people from `/admin/users`. An invite is a one-time link (7 days),
+The owner invites people from `/account/household`. An invite is a one-time link (7 days),
 emailed if SMTP is set up and always shown on the page. Each user has their own
-assistants, Google accounts, GitHub token, passkeys and audit log under `/account`.
-Only the owner sees `/admin`: every user's assistants, everyone's audit log, users and
-invites. Removing a user deletes their connected accounts and cuts off their assistants.
+assistants, Google accounts, GitHub token, passkeys and audit log under `/account`, and
+nobody sees anyone else's, the owner included: audit rows hold each call's arguments,
+such as mail searches. Removing a user deletes their connected accounts and cuts off
+their assistants.
 `user_profiles` in `policy.yaml` gives a user a different policy profile by email.
 
 Signing in:
@@ -146,8 +148,7 @@ gateway's consent page. It then shows up under Plugins.
 consent page.
 
 Each assistant registers as its own OAuth client and belongs to the user who approved it,
-so the audit log shows them separately. Disconnect any of them from `/account` (the owner
-can also do it from `/admin`).
+so the audit log shows them separately. Disconnect any of them from `/account`.
 
 ## MCP Inspector
 

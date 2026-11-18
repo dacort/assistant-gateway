@@ -256,7 +256,7 @@ func openGoogle(log *slog.Logger, dataDir, publicURL string, conns *connections.
 	if conns == nil {
 		return nil, errors.New("GATEWAY_ENCRYPTION_KEY must be set to store Google tokens")
 	}
-	g := google.New(id, secret, publicURL+"/admin/google/callback", conns)
+	g := google.New(id, secret, publicURL+admin.GoogleCallbackPath, conns)
 	g.OwnerID = ownerID
 	// Single-account token file from before connections existed.
 	if err := g.ImportLegacy(filepath.Join(dataDir, "google-token.enc"), os.Getenv("GATEWAY_ENCRYPTION_KEY")); err != nil {

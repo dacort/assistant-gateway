@@ -13,7 +13,7 @@ test.describe('first run', () => {
 
     await signInWithPasskey(page, gw);
     await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible();
-    await expect(page.getByRole('link', { name: 'Admin' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Household' })).toBeVisible();
   });
 
   test('setup refuses a wrong admin password and only happens once', async ({ page, gw }) => {
@@ -70,7 +70,7 @@ test('the admin password still signs the owner in', async ({ page, gw, browser }
   await setupOwner(page, gw);
   const ctx = await browser.newContext({ httpCredentials: { username: 'admin', password: ADMIN_PASSWORD } });
   const p = await ctx.newPage();
-  await p.goto(gw.url + '/login/password?next=/admin');
-  await expect(p.getByRole('heading', { name: 'Admin' })).toBeVisible();
+  await p.goto(gw.url + '/login/password?next=/account/household');
+  await expect(p.getByRole('heading', { name: 'Household' })).toBeVisible();
   await ctx.close();
 });

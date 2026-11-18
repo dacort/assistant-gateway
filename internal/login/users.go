@@ -365,7 +365,7 @@ func (s *Server) revokeInvite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_, _ = s.db.Exec(`DELETE FROM invites WHERE token_hash = ?`, r.FormValue("hash"))
-	http.Redirect(w, r, "/admin/users", http.StatusSeeOther)
+	http.Redirect(w, r, "/account/household", http.StatusSeeOther)
 }
 
 func (s *Server) removeUser(w http.ResponseWriter, r *http.Request) {
@@ -377,7 +377,7 @@ func (s *Server) removeUser(w http.ResponseWriter, r *http.Request) {
 		s.renderUsers(w, http.StatusBadRequest, "", err.Error())
 		return
 	}
-	http.Redirect(w, r, "/admin/users", http.StatusSeeOther)
+	http.Redirect(w, r, "/account/household", http.StatusSeeOther)
 }
 
 func (s *Server) invitePage(w http.ResponseWriter, r *http.Request) {

@@ -20,21 +20,18 @@ test.describe('a household member', () => {
     await member.goto(link);
     await expect(member.getByRole('heading', { name: 'Invite expired' })).toBeVisible();
 
-    await page.goto(gw.url + '/admin/users');
+    await page.goto(gw.url + '/account/household');
     await expect(page.getByRole('cell', { name: new RegExp(PARTNER + '.*member') })).toBeVisible();
   });
 
-  test('cannot reach the admin pages', async ({ page, gw, browser }) => {
+  test('cannot manage the household', async ({ page, gw, browser }) => {
     await setupOwner(page, gw);
     const member = await browser.newPage();
     await acceptInvite(member, await invite(page, gw, PARTNER), PARTNER);
     await member.goto(gw.url + '/account');
-    await expect(member.getByRole('link', { name: 'Admin' })).toHaveCount(0);
-    for (const path of ['/admin', '/admin/users', '/admin/audit']) {
-      const r = await member.goto(gw.url + path);
-      expect(r?.status(), path).toBe(403);
-    }
-    const r = await member.request.post(gw.url + '/admin/users/invite', { form: { email: 'x@e2e.test' } });
+    await expect(member.getByRole('link', { name: 'Household' })).toHaveCount(0);
+    expect((await member.goto(gw.url + '/account/household'))?.status()).toBe(403);
+    const r = await member.request.post(gw.url + '/account/household/invite', { form: { email: 'x@e2e.test' } });
     expect(r.status()).toBe(403);
   });
 
@@ -76,17 +73,19 @@ test.describe('a household member', () => {
     expect((await memberClaude.ok('list_prs', { repo: 'someone/demo' })).items[0].title).toBe('PR seen by partner');
     expect((await ownerClaude.ok('list_prs', { repo: 'someone/demo' })).items[0].title).toBe('PR seen by owner-env-token');
 
-    // Each user sees only their own calls; the owner sees everyone's in admin.
+    // Each user sees only their own calls and assistants, the owner included.
     await member.goto(gw.url + '/account/audit');
     await expect(member.getByRole('link', { name: 'Partner Claude' }).first()).toBeVisible();
     await expect(member.getByRole('link', { name: 'Owner Claude' })).toHaveCount(0);
     await page.goto(gw.url + '/account/audit');
-    await expect(page.getByRole('link', { name: 'Partner Claude' })).toHaveCount(0);
-    await page.goto(gw.url + '/admin/audit');
-    await expect(page.getByRole('link', { name: 'Partner Claude' }).first()).toBeVisible();
     await expect(page.getByRole('link', { name: 'Owner Claude' }).first()).toBeVisible();
-    await page.goto(gw.url + '/admin');
-    await expect(page.getByRole('row', { name: new RegExp(PARTNER + '.*Partner Claude') })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Partner Claude' })).toHaveCount(0);
+    await page.goto(gw.url + '/account');
+    await expect(page.getByRole('cell', { name: 'Partner Claude' })).toHaveCount(0);
+    // There is no everyone-view to fall back on.
+    for (const path of ['/admin', '/admin/audit']) {
+      expect((await page.goto(gw.url + path))?.status(), path).toBe(404);
+    }
   });
 
   test("can't approve an assistant someone else already connected", async ({ page, gw, browser }) => {
@@ -112,7 +111,7 @@ test.describe('a household member', () => {
     await memberClaude.connect(member);
     expect(await memberClaude.status()).toBe(200);
 
-    await page.goto(gw.url + '/admin/users');
+    await page.goto(gw.url + '/account/household');
     await page.getByRole('row', { name: new RegExp(PARTNER) }).getByRole('button', { name: 'Remove' }).click();
     await expect(page.getByRole('cell', { name: new RegExp(PARTNER) })).toHaveCount(0);
 
@@ -130,6 +129,6 @@ test.describe('a household member', () => {
 
 test('the owner cannot be removed', async ({ page, gw }) => {
   await setupOwner(page, gw);
-  await page.goto(gw.url + '/admin/users');
+  await page.goto(gw.url + '/account/household');
   await expect(page.getByRole('row', { name: new RegExp(OWNER) }).getByRole('button', { name: 'Remove' })).toHaveCount(0);
 });
