@@ -1,0 +1,33 @@
+{{define "page"}}{{template "app" .}}{{end}}
+{{define "content"}}{{with .Data}}
+<header class="ph"><h1>{{label "nav.passkeys"}}</h1><p class="sub">Signed in as {{.Email}}. Each passkey can sign in to this gateway: add one per device or password manager.</p></header>
+<section class="panel">
+<div class="wrap"><table class="list">
+{{range .Passkeys}}<tr><td><div class="who"><span class="grow"><b>{{.Name}}</b><small>added {{date .Created}}{{if not .LastUsed.IsZero}}, last used {{date .LastUsed}}{{end}}</small></span></div></td>
+<td class="acts"><form method="post" action="/account/passkeys/delete" onsubmit="return confirm('Remove {{.Name}}?')"><input type="hidden" name="id" value="{{.ID}}"><button class="btn sm">Remove</button></form></td></tr>
+{{else}}<tr><td class="empty">No passkeys yet.</td></tr>{{end}}
+</table></div>
+<div class="panel-f">
+<p id="err" class="err" role="alert"></p>
+<div class="inline"><label class="field grow">Name<input type="text" id="name" placeholder="e.g. MacBook, iPhone, 1Password" maxlength="80"></label>
+<button id="add" type="button" class="btn primary">Add a passkey</button></div>
+</div>
+</section>
+{{end}}{{end}}
+{{define "page-script"}}<script>
+document.getElementById('add').onclick = async () => {
+  show('');
+  try {
+    const opts = (await post('/account/passkeys/begin')).publicKey;
+    opts.challenge = dec(opts.challenge);
+    opts.user.id = dec(opts.user.id);
+    (opts.excludeCredentials || []).forEach(c => c.id = dec(c.id));
+    const c = await navigator.credentials.create({publicKey: opts});
+    const name = encodeURIComponent(document.getElementById('name').value);
+    await post('/account/passkeys/finish?name=' + name, {id: c.id, rawId: enc(c.rawId), type: c.type, response: {
+      clientDataJSON: enc(c.response.clientDataJSON), attestationObject: enc(c.response.attestationObject),
+      transports: c.response.getTransports ? c.response.getTransports() : []}});
+    location.reload();
+  } catch (e) { show(e.name === 'InvalidStateError' ? 'That device already has a passkey here.' : e.name === 'NotAllowedError' ? 'Cancelled.' : e.message); }
+};
+</script>{{end}}

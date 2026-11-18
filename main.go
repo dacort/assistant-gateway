@@ -27,6 +27,7 @@ import (
 	"github.com/dacort/assistant-gateway/internal/secrets"
 	"github.com/dacort/assistant-gateway/internal/skills"
 	"github.com/dacort/assistant-gateway/internal/tools"
+	"github.com/dacort/assistant-gateway/internal/web"
 	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/modelcontextprotocol/go-sdk/oauthex"
@@ -88,7 +89,12 @@ func run(log *slog.Logger) error {
 	if oauth.HasPassword() {
 		checkPW = oauth.CheckPassword
 	}
-	cfg := login.Config{PublicURL: publicURL, OwnerEmail: ownerEmail, CheckPassword: checkPW}
+	views, err := web.FromEnv()
+	if err != nil {
+		return err
+	}
+	oauth.SetWeb(views)
+	cfg := login.Config{PublicURL: publicURL, OwnerEmail: ownerEmail, CheckPassword: checkPW, Web: views}
 	if mailer != nil { // a nil *login.SMTP must not become a non-nil Mailer
 		cfg.Mailer = mailer
 	}
@@ -187,9 +193,10 @@ func run(log *slog.Logger) error {
 	mux.Handle("/.well-known/oauth-protected-resource", prm)
 	mux.Handle("/.well-known/oauth-protected-resource/mcp", prm)
 	oauth.Routes(mux)
-	adm := &admin.Admin{OAuth: oauth, Audit: auditLog, Google: gclient, GitHub: gh, Approvals: approvals, Login: signin, Secure: strings.HasPrefix(publicURL, "https://")}
+	adm := &admin.Admin{OAuth: oauth, Audit: auditLog, Google: gclient, GitHub: gh, Approvals: approvals, Login: signin, Secure: strings.HasPrefix(publicURL, "https://"), Web: views}
 	adm.Routes(mux)
 	signin.Routes(mux, adm.Member, adm.Owner)
+	views.Routes(mux)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok\n")) })
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain")

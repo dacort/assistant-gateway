@@ -16,7 +16,7 @@ test.describe('connecting an assistant', () => {
 
     // Shows up on the account page.
     await page.goto(gw.url + '/account');
-    await expect(page.getByRole('cell', { name: 'Claude', exact: true })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Claude', exact: true })).toBeVisible();
   });
 
   test('approving while signed out goes through sign-in and back to the consent page', async ({ page, gw }) => {

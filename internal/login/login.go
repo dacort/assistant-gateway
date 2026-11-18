@@ -21,6 +21,8 @@ import (
 
 	"github.com/dacort/assistant-gateway/internal/sqlitedb"
 	"github.com/go-webauthn/webauthn/webauthn"
+
+	"github.com/dacort/assistant-gateway/internal/web"
 )
 
 const (
@@ -38,6 +40,7 @@ type Config struct {
 	// CheckPassword verifies ADMIN_PASSWORD (with its lockout). Nil means
 	// there is no password fallback.
 	CheckPassword func(string) bool
+	Web           *web.Renderer // nil means the base theme
 }
 
 type Server struct {

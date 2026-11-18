@@ -1,0 +1,60 @@
+{{/* Shared pieces. A theme overrides any of these by defining the same name. */}}
+
+{{define "head"}}<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>{{.Title}} · {{label "site.name"}}</title>
+{{range .Theme.Stylesheets}}<link rel="stylesheet" href="{{.}}">
+{{end}}{{block "extra-head" .}}{{end}}</head>{{end}}
+
+{{define "logo"}}<svg class="logo" viewBox="0 0 24 24" aria-hidden="true"><path class="fill" d="M12 2 2 7l10 5 10-5-10-5Z"/><path d="m2 12 10 5 10-5M2 17l10 5 10-5"/></svg>{{end}}
+{{define "i-home"}}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11 12 4l9 7v9h-6v-6H9v6H3Z"/></svg>{{end}}
+{{define "i-activity"}}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg>{{end}}
+{{define "i-key"}}<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="8" r="4"/><path d="m11 11 9 9m-3-3 2-2"/></svg>{{end}}
+{{define "i-people"}}<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2 20c1-4 4-6 7-6s6 2 7 6M16 4.5a3.5 3.5 0 0 1 0 7M18 14c2 .7 3.5 2.6 4 6"/></svg>{{end}}
+{{define "i-check"}}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4 4 10-10"/></svg>{{end}}
+{{define "i-mail"}}<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="14" rx="2"/><path d="m4 7 8 6 8-6"/></svg>{{end}}
+{{define "i-chart"}}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 18V9m6 9V5m6 13v-6m4 6H2"/></svg>{{end}}
+{{define "i-alert"}}<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 8v5m0 3v.01"/></svg>{{end}}
+{{define "i-signout"}}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 5H5v14h5M14 8l4 4-4 4M18 12H9"/></svg>{{end}}
+
+{{define "brand"}}<a class="brand" href="/account">{{template "logo"}}<span><b>{{label "site.name"}}</b><small>{{label "site.tagline"}}</small></span></a>{{end}}
+
+{{/* "app": signed-in pages: sidebar on wide screens, tab bar on phones. */}}
+{{define "app"}}{{template "head" .}}<body class="layout-app page-{{.Name}}">
+<aside class="side">
+  {{template "brand" .}}
+  {{template "nav" .}}
+  {{with .Me}}<div class="me"><span class="me-email">{{.Email}}</span><form method="post" action="/logout"><button class="link">{{template "i-signout"}}{{label "nav.signout"}}</button></form></div>{{end}}
+</aside>
+<main class="main">{{template "content" .}}</main>
+{{template "card-script" .}}
+</body></html>{{end}}
+
+{{define "nav"}}<nav class="nav">
+<a href="/account"{{if eq .Path "/account"}} class="on" aria-current="page"{{end}}>{{template "i-home"}}<span>{{label "nav.account"}}</span></a>
+<a href="/account/audit"{{if active .Path "/account/audit"}} class="on" aria-current="page"{{end}}>{{template "i-activity"}}<span>{{label "nav.audit"}}</span></a>
+<a href="/account/passkeys"{{if eq .Path "/account/passkeys"}} class="on" aria-current="page"{{end}}>{{template "i-key"}}<span>{{label "nav.passkeys"}}</span></a>
+{{if .Me}}{{if .Me.IsOwner}}<div class="nav-h">{{label "nav.owner"}}</div>
+<a href="/account/household"{{if active .Path "/account/household"}} class="on" aria-current="page"{{end}}>{{template "i-people"}}<span>{{label "nav.household"}}</span></a>{{end}}{{end}}
+</nav>{{end}}
+
+{{/* "card": sign-in, setup and consent: one narrow card. */}}
+{{define "card"}}{{template "head" .}}<body class="layout-card page-{{.Name}}">
+{{template "brand" .}}
+<div class="card">
+{{template "content" .}}
+</div>
+{{template "card-script" .}}
+</body></html>{{end}}
+
+{{/* Helpers for the passkey pages. Themes that override a layout must keep this. */}}
+{{define "card-script"}}<script>
+const dec = s => Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/') + '==='.slice((s.length+3)%4)), c => c.charCodeAt(0));
+const enc = b => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+async function post(url, body) {
+  const r = await fetch(url, {method:'POST', headers:{'Content-Type':'application/json'}, body: body ? JSON.stringify(body) : null});
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status));
+  return j;
+}
+function show(msg) { const e = document.getElementById('err'); if (e) e.textContent = msg; }
+</script>{{block "page-script" .}}{{end}}{{end}}

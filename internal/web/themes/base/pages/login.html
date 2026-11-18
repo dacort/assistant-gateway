@@ -1,0 +1,29 @@
+{{define "page"}}{{template "card" .}}{{end}}
+{{define "content"}}{{with .Data}}
+<h2>Sign in</h2>
+<p class="sub">to your assistant gateway</p>
+<p id="err" class="err" role="alert">{{$.Error}}</p>
+<button id="pk" type="button" class="btn primary block">Sign in with a passkey</button>
+{{if .Email}}<hr>
+<form method="post" action="/login/email">
+<input type="hidden" name="next" value="{{.Next}}">
+<label class="field">Or email me a sign-in link<input type="email" name="email" autocomplete="email" required></label>
+<button class="btn block">Send link</button>
+</form>{{end}}
+{{if .Password}}<hr><p class="sub">Owner? <a href="/login/password?next={{.Next}}">Use the admin password</a></p>{{end}}
+{{end}}{{end}}
+{{define "page-script"}}<script>
+document.getElementById('pk').onclick = async () => {
+  show('');
+  try {
+    const opts = (await post('/login/passkey/begin')).publicKey;
+    opts.challenge = dec(opts.challenge);
+    (opts.allowCredentials || []).forEach(c => c.id = dec(c.id));
+    const c = await navigator.credentials.get({publicKey: opts});
+    await post('/login/passkey/finish', {id: c.id, rawId: enc(c.rawId), type: c.type, response: {
+      clientDataJSON: enc(c.response.clientDataJSON), authenticatorData: enc(c.response.authenticatorData),
+      signature: enc(c.response.signature), userHandle: c.response.userHandle ? enc(c.response.userHandle) : null}});
+    location.href = {{.Data.Next}};
+  } catch (e) { show(e.name === 'NotAllowedError' ? 'Passkey sign-in was cancelled.' : e.message); }
+};
+</script>{{end}}

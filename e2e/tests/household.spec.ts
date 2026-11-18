@@ -29,7 +29,7 @@ test.describe('a household member', () => {
     const member = await browser.newPage();
     await acceptInvite(member, await invite(page, gw, PARTNER), PARTNER);
     await member.goto(gw.url + '/account');
-    await expect(member.getByRole('link', { name: 'Household' })).toHaveCount(0);
+    await expect(member.getByRole('link', { name: 'People' })).toHaveCount(0);
     expect((await member.goto(gw.url + '/account/household'))?.status()).toBe(403);
     const r = await member.request.post(gw.url + '/account/household/invite', { form: { email: 'x@e2e.test' } });
     expect(r.status()).toBe(403);
@@ -46,7 +46,7 @@ test.describe('a household member', () => {
     member.on('dialog', (d) => d.accept());
     await acceptInvite(member, await invite(page, gw, PARTNER), PARTNER);
     await member.goto(gw.url + '/account');
-    await expect(member.getByText('No accounts connected.')).toBeVisible();
+    await expect(member.getByText('No Google accounts connected.')).toBeVisible();
     await expect(member.getByText('No assistants connected yet')).toBeVisible();
     await connectGoogle(member, gw, 'partner@gmail.example');
 
@@ -81,7 +81,7 @@ test.describe('a household member', () => {
     await expect(page.getByRole('link', { name: 'Owner Claude' }).first()).toBeVisible();
     await expect(page.getByRole('link', { name: 'Partner Claude' })).toHaveCount(0);
     await page.goto(gw.url + '/account');
-    await expect(page.getByRole('cell', { name: 'Partner Claude' })).toHaveCount(0);
+    await expect(page.getByRole('link', { name: 'Partner Claude' })).toHaveCount(0);
     // There is no everyone-view to fall back on.
     for (const path of ['/admin', '/admin/audit']) {
       expect((await page.goto(gw.url + path))?.status(), path).toBe(404);
@@ -123,7 +123,7 @@ test.describe('a household member', () => {
     const again = await browser.newPage();
     await acceptInvite(again, await invite(page, gw, PARTNER), PARTNER);
     await again.goto(gw.url + '/account');
-    await expect(again.getByText('No accounts connected.')).toBeVisible();
+    await expect(again.getByText('No Google accounts connected.')).toBeVisible();
   });
 });
 

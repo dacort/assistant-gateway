@@ -14,7 +14,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"html/template"
 	"net/http"
 	"net/url"
 	"slices"
@@ -24,6 +23,8 @@ import (
 
 	"github.com/dacort/assistant-gateway/internal/sqlitedb"
 	"github.com/modelcontextprotocol/go-sdk/auth"
+
+	"github.com/dacort/assistant-gateway/internal/web"
 )
 
 const (
@@ -42,6 +43,7 @@ type Server struct {
 	adminPassword string
 
 	login Authenticator // nil: password-only consent
+	web   *web.Renderer // nil: the base theme
 
 	mu       sync.Mutex
 	failures []time.Time
@@ -65,6 +67,9 @@ type Authenticator interface {
 // SetLogin turns on per-user consent: a signed-in user approves clients for
 // themselves, without typing the password.
 func (s *Server) SetLogin(a Authenticator) { s.login = a }
+
+// SetWeb sets the theme renderer for the consent page.
+func (s *Server) SetWeb(v *web.Renderer) { s.web = v }
 
 func (s *Server) sessionUser(r *http.Request) (string, bool) {
 	if s.login == nil {
@@ -346,31 +351,6 @@ func (s *Server) validateAuthz(v url.Values) (*authzParams, *Client, string) {
 	return p, c, ""
 }
 
-var consentTmpl = template.Must(template.New("consent").Parse(`<!doctype html>
-<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Authorize {{.Client.Name}}</title>
-<style>
-body{font:16px/1.5 system-ui,sans-serif;max-width:28rem;margin:4rem auto;padding:0 1rem;color:#222}
-.card{border:1px solid #ddd;border-radius:10px;padding:1.5rem}
-input[type=password]{width:100%;padding:.6rem;font-size:1rem;box-sizing:border-box;margin:.5rem 0 1rem}
-button{padding:.6rem 1.2rem;font-size:1rem;border-radius:6px;border:1px solid #333;background:#222;color:#fff;cursor:pointer}
-button.secondary{background:#fff;color:#222}
-.err{color:#b00020}.muted{color:#666;font-size:.9rem}
-@media (prefers-color-scheme: dark){body{background:#111;color:#eee}.card{border-color:#333}button.secondary{background:#111;color:#eee;border-color:#666}.muted{color:#999}}
-</style></head><body><div class="card">
-<h2>Connect “{{.Client.Name}}”?</h2>
-<p>This client wants read-only access to your private assistant gateway. Every call it makes will be logged and filtered by policy.</p>
-<p class="muted">Client ID: {{.Client.ID}}<br>Redirects to: {{.Redirect}}</p>
-{{if .Error}}<p class="err">{{.Error}}</p>{{end}}
-<form method="post" action="/authorize">
-{{range $k, $v := .Hidden}}<input type="hidden" name="{{$k}}" value="{{$v}}">{{end}}
-{{if .SignedIn}}<p class="muted">You're signed in.</p>
-{{else}}<label>Admin password<input type="password" name="password" autofocus autocomplete="current-password"></label>
-{{if .LoginURL}}<p class="muted"><a href="{{.LoginURL}}">Sign in with a passkey or email instead</a></p>{{end}}{{end}}
-<button name="decision" value="allow">Allow</button>
-<button class="secondary" name="decision" value="deny">Deny</button>
-</form></div></body></html>`))
-
 func (s *Server) authorizeForm(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	p, c, msg := s.validateAuthz(q)
@@ -402,21 +382,20 @@ func (s *Server) renderConsent(w http.ResponseWriter, r *http.Request, c *Client
 			"redirect_uri": {p.RedirectURI}, "state": {p.State}, "code_challenge": {p.Challenge}, "scope": {p.Scope}}
 		loginURL = s.login.LoginURL("/authorize?" + q.Encode())
 	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	// Consent must never be framed, or a page could clickjack the Allow button.
 	w.Header().Set("X-Frame-Options", "DENY")
 	w.Header().Set("Content-Security-Policy", "frame-ancestors 'none'")
-	_ = consentTmpl.Execute(w, map[string]any{
-		"Client":   c,
-		"Redirect": p.RedirectURI,
-		"Error":    errMsg,
-		"SignedIn": signedIn,
-		"LoginURL": loginURL,
-		"Hidden": map[string]string{
+	v := s.web
+	if v == nil {
+		v = web.Default()
+	}
+	v.Render(w, r, http.StatusOK, "consent", web.Page{Title: "Authorize " + c.Name, Error: errMsg, Data: web.ConsentView{
+		ClientName: c.Name, ClientID: c.ID, Redirect: p.RedirectURI, SignedIn: signedIn, LoginURL: loginURL,
+		Hidden: map[string]string{
 			"client_id": p.ClientID, "redirect_uri": p.RedirectURI, "state": p.State,
 			"code_challenge": p.Challenge, "scope": p.Scope,
 		},
-	})
+	}})
 }
 
 func (s *Server) authorizeSubmit(w http.ResponseWriter, r *http.Request) {

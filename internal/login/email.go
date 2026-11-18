@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/dacort/assistant-gateway/internal/web"
 )
 
 // Mailer sends the sign-in email.
@@ -117,23 +119,21 @@ func (s *Server) sendLink(w http.ResponseWriter, r *http.Request) {
 	// doesn't reveal who uses the gateway.
 	u, err := s.userByEmail(email)
 	if err != nil {
-		s.checkEmail(w)
+		s.checkEmail(w, r)
 		return
 	}
 	s.emailLink(w, r, u.Email, u.ID, next)
 }
 
-func (s *Server) checkEmail(w http.ResponseWriter) {
-	s.render(w, http.StatusOK, "message", map[string]any{"Title": "Check your email",
-		"Message": "If that address has an account here, a sign-in link is on its way. It works once and expires in 15 minutes."})
+func (s *Server) checkEmail(w http.ResponseWriter, r *http.Request) {
+	s.render(w, r, http.StatusOK, "message", "Check your email", "", web.MessageView{Message: "If that address has an account here, a sign-in link is on its way. It works once and expires in 15 minutes."})
 }
 
 // emailLink sends a one-time sign-in link. An empty userID means the link
 // finishes /setup, creating the owner with this address.
 func (s *Server) emailLink(w http.ResponseWriter, r *http.Request, email, userID, next string) {
 	if !s.allowSend() {
-		s.render(w, http.StatusTooManyRequests, "message", map[string]any{"Title": "Slow down",
-			"Message": "Too many sign-in emails in the last 15 minutes. Use the last one, or try again later."})
+		s.render(w, r, http.StatusTooManyRequests, "message", "Slow down", "", web.MessageView{Message: "Too many sign-in emails in the last 15 minutes. Use the last one, or try again later."})
 		return
 	}
 	tok := randToken()
@@ -149,17 +149,16 @@ func (s *Server) emailLink(w http.ResponseWriter, r *http.Request, email, userID
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
 	if err := s.cfg.Mailer.Send(ctx, email, "Sign in to your assistant gateway", body); err != nil {
-		s.render(w, http.StatusBadGateway, "message", map[string]any{"Title": "Couldn't send the email",
-			"Message": "The mail server refused the message: " + err.Error()})
+		s.render(w, r, http.StatusBadGateway, "message", "Couldn't send the email", "", web.MessageView{Message: "The mail server refused the message: " + err.Error()})
 		return
 	}
-	s.checkEmail(w)
+	s.checkEmail(w, r)
 }
 
 // confirmLink shows a button instead of signing in on GET, because mail
 // scanners open links in emails and would otherwise use them up.
 func (s *Server) confirmLink(w http.ResponseWriter, r *http.Request) {
-	s.render(w, http.StatusOK, "confirm", map[string]any{"Title": "Sign in", "Token": r.URL.Query().Get("token")})
+	s.render(w, r, http.StatusOK, "confirm", "Sign in", "", web.ConfirmView{Token: r.URL.Query().Get("token")})
 }
 
 func (s *Server) useLink(w http.ResponseWriter, r *http.Request) {
@@ -173,20 +172,18 @@ func (s *Server) useLink(w http.ResponseWriter, r *http.Request) {
 	err := s.db.QueryRow(`DELETE FROM email_links WHERE token_hash = ? RETURNING next, expires_at, user_id, email`, h).Scan(&next, &exp, &userID, &email)
 	_, _ = s.db.Exec(`DELETE FROM email_links WHERE expires_at < ?`, time.Now().Unix())
 	if err != nil || time.Now().Unix() >= exp {
-		s.render(w, http.StatusBadRequest, "message", map[string]any{"Title": "Link expired",
-			"Message": "That sign-in link was already used or has expired. Ask for a new one.", "Retry": true})
+		s.render(w, r, http.StatusBadRequest, "message", "Link expired", "", web.MessageView{Message: "That sign-in link was already used or has expired. Ask for a new one.", Retry: true})
 		return
 	}
 	if userID == "" { // finishing /setup
 		u, err := s.createUser(email, RoleOwner)
 		if err != nil {
-			s.render(w, http.StatusBadRequest, "message", map[string]any{"Title": "Setup failed", "Message": err.Error()})
+			s.render(w, r, http.StatusBadRequest, "message", "Setup failed", "", web.MessageView{Message: err.Error()})
 			return
 		}
 		userID = u.ID
 	} else if _, err := s.User(userID); err != nil {
-		s.render(w, http.StatusBadRequest, "message", map[string]any{"Title": "Account removed",
-			"Message": "That account no longer exists.", "Retry": true})
+		s.render(w, r, http.StatusBadRequest, "message", "Account removed", "", web.MessageView{Message: "That account no longer exists.", Retry: true})
 		return
 	}
 	if err := s.startSession(w, userID, "email"); err != nil {

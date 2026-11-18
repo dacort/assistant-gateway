@@ -1,0 +1,15 @@
+{{define "page"}}{{template "card" .}}{{end}}
+{{define "content"}}{{with .Data}}
+<h2>Set up your gateway</h2>
+<p class="sub">The first account is the owner. The owner manages the gateway and invites everyone else.</p>
+{{if $.Error}}<p class="err" role="alert">{{$.Error}}</p>{{end}}
+<form method="post" action="/setup">
+{{if .Next}}<input type="hidden" name="next" value="{{.Next}}">{{end}}
+<label class="field">Your email<input type="email" name="email" value="{{.Email}}" autocomplete="email" required></label>
+{{if .Password}}<label class="field">Admin password<input type="password" name="password" autocomplete="current-password" required></label>
+<button class="btn primary block">Create owner account</button>
+{{else if .Mail}}<button class="btn primary block">Email me a link to finish</button>
+{{else}}<p class="sub">Anyone who reaches this page first becomes the owner. Set ADMIN_PASSWORD to require it here.</p>
+<button class="btn primary block">Create owner account</button>{{end}}
+</form>
+{{end}}{{end}}

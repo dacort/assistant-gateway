@@ -1,0 +1,19 @@
+{{define "page"}}{{template "app" .}}{{end}}
+{{define "content"}}{{with .Data}}
+<header class="ph"><h1>{{label "nav.household"}}</h1><p class="sub">Everyone who can sign in to this gateway. Each person sees only their own accounts, assistants and activity.</p></header>
+{{if $.Error}}<div class="alert bad" role="alert">{{template "i-alert"}}<span class="grow">{{$.Error}}</span></div>{{end}}
+{{if .Link}}<div class="alert ok"><span class="grow"><b>Invite link</b> (works once, expires in 7 days){{if .Mail}}, also emailed{{end}}:
+<input type="text" readonly value="{{.Link}}" onclick="this.select()" aria-label="Invite link"></span></div>{{end}}
+<section class="panel">
+<div class="wrap"><table class="list">
+{{range .Members}}<tr><td><div class="who"><span class="chip" aria-hidden="true">{{slice .Email 0 1}}</span><span class="grow"><b>{{.Email}}</b><small>{{.Role}} · joined {{date .Joined}}</small></span></div></td>
+<td class="acts">{{if ne .Role "owner"}}<form method="post" action="/account/household/remove" onsubmit="return confirm('Remove {{.Email}}? Their connected accounts and assistant connections are deleted too.')"><input type="hidden" name="id" value="{{.ID}}"><button class="btn sm">Remove</button></form>{{end}}</td></tr>{{end}}
+{{range .Invites}}<tr><td><div class="who"><span class="chip dim" aria-hidden="true">{{slice .Email 0 1}}</span><span class="grow"><b>{{.Email}}</b><small>invited · expires {{date .Expires}}</small></span></div></td>
+<td class="acts"><form method="post" action="/account/household/invite/revoke"><input type="hidden" name="hash" value="{{.Hash}}"><button class="btn sm">Cancel</button></form></td></tr>{{end}}
+</table></div>
+<form class="panel-f inline" method="post" action="/account/household/invite">
+<label class="field grow">Invite someone by email<input type="email" name="email" required></label>
+<button class="btn primary">Create invite</button>
+</form>
+</section>
+{{end}}{{end}}

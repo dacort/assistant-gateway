@@ -10,6 +10,8 @@ import (
 	"net/mail"
 	"strings"
 	"time"
+
+	"github.com/dacort/assistant-gateway/internal/web"
 )
 
 const (
@@ -212,8 +214,8 @@ func (s *Server) setupPage(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/login", http.StatusSeeOther)
 		return
 	}
-	s.render(w, http.StatusOK, "setup", map[string]any{"Title": "Set up your gateway", "Next": setupNext(r.URL.Query().Get("next")),
-		"Email": s.cfg.OwnerEmail, "Password": s.cfg.CheckPassword != nil, "Mail": s.EmailEnabled()})
+	s.render(w, r, http.StatusOK, "setup", "Set up your gateway", "", web.SetupView{Next: setupNext(r.URL.Query().Get("next")),
+		Email: s.cfg.OwnerEmail, Password: s.cfg.CheckPassword != nil, Mail: s.EmailEnabled()})
 }
 
 // setupNext is where setup lands: back where sign-in was asked for (such as
@@ -245,8 +247,8 @@ func (s *Server) setup(w http.ResponseWriter, r *http.Request) {
 		dest = "/account/passkeys"
 	}
 	fail := func(msg string) {
-		s.render(w, http.StatusBadRequest, "setup", map[string]any{"Title": "Set up your gateway", "Error": msg, "Next": next,
-			"Email": email, "Password": s.cfg.CheckPassword != nil, "Mail": s.EmailEnabled()})
+		s.render(w, r, http.StatusBadRequest, "setup", "Set up your gateway", msg, web.SetupView{Next: next,
+			Email: email, Password: s.cfg.CheckPassword != nil, Mail: s.EmailEnabled()})
 	}
 	if !validEmail(email) {
 		fail("Enter a valid email address.")
@@ -307,18 +309,24 @@ func (s *Server) Invites() ([]Invite, error) {
 }
 
 func (s *Server) usersPage(w http.ResponseWriter, r *http.Request) {
-	s.renderUsers(w, http.StatusOK, "", "")
+	s.renderUsers(w, r, http.StatusOK, "", "")
 }
 
-func (s *Server) renderUsers(w http.ResponseWriter, status int, link, errMsg string) {
+func (s *Server) renderUsers(w http.ResponseWriter, r *http.Request, status int, link, errMsg string) {
 	users, err := s.Users()
 	if err != nil {
 		http.Error(w, "server error", http.StatusInternalServerError)
 		return
 	}
 	invites, _ := s.Invites()
-	s.render(w, status, "users", map[string]any{"Title": "Users", "Users": users, "Invites": invites,
-		"Link": link, "Error": errMsg, "Mail": s.EmailEnabled()})
+	v := web.HouseholdView{Link: link, Mail: s.EmailEnabled()}
+	for _, u := range users {
+		v.Members = append(v.Members, web.Member{ID: u.ID, Email: u.Email, Role: u.Role, Joined: u.Created})
+	}
+	for _, i := range invites {
+		v.Invites = append(v.Invites, web.Invite{Email: i.Email, Expires: i.Expires, Hash: i.Hash})
+	}
+	s.render(w, r, status, "household", "Users", errMsg, v)
 }
 
 func (s *Server) invite(w http.ResponseWriter, r *http.Request) {
@@ -328,11 +336,11 @@ func (s *Server) invite(w http.ResponseWriter, r *http.Request) {
 	}
 	email := strings.TrimSpace(r.FormValue("email"))
 	if !validEmail(email) {
-		s.renderUsers(w, http.StatusBadRequest, "", "Enter a valid email address.")
+		s.renderUsers(w, r, http.StatusBadRequest, "", "Enter a valid email address.")
 		return
 	}
 	if _, err := s.userByEmail(email); err == nil {
-		s.renderUsers(w, http.StatusBadRequest, "", email+" already has an account.")
+		s.renderUsers(w, r, http.StatusBadRequest, "", email+" already has an account.")
 		return
 	}
 	tok := randToken()
@@ -352,11 +360,11 @@ func (s *Server) invite(w http.ResponseWriter, r *http.Request) {
 		body := inviter + " to their private assistant gateway, which lets AI assistants like Claude and ChatGPT read your mail and calendar under rules you can see.\n\n" +
 			"Accept: " + link + "\n\nThe link works once and expires in 7 days."
 		if err := s.cfg.Mailer.Send(r.Context(), email, "You're invited to an assistant gateway", body); err != nil {
-			s.renderUsers(w, http.StatusOK, link, "The invite was created but the email failed ("+err.Error()+"). Send the link yourself.")
+			s.renderUsers(w, r, http.StatusOK, link, "The invite was created but the email failed ("+err.Error()+"). Send the link yourself.")
 			return
 		}
 	}
-	s.renderUsers(w, http.StatusOK, link, "")
+	s.renderUsers(w, r, http.StatusOK, link, "")
 }
 
 func (s *Server) revokeInvite(w http.ResponseWriter, r *http.Request) {
@@ -374,7 +382,7 @@ func (s *Server) removeUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.RemoveUser(r.FormValue("id")); err != nil {
-		s.renderUsers(w, http.StatusBadRequest, "", err.Error())
+		s.renderUsers(w, r, http.StatusBadRequest, "", err.Error())
 		return
 	}
 	http.Redirect(w, r, "/account/household", http.StatusSeeOther)
@@ -386,11 +394,10 @@ func (s *Server) invitePage(w http.ResponseWriter, r *http.Request) {
 	var exp int64
 	err := s.db.QueryRow(`SELECT email, expires_at FROM invites WHERE token_hash = ?`, hash(tok)).Scan(&email, &exp)
 	if err != nil || time.Now().Unix() >= exp {
-		s.render(w, http.StatusBadRequest, "message", map[string]any{"Title": "Invite expired",
-			"Message": "That invite was already used or has expired. Ask for a new one."})
+		s.render(w, r, http.StatusBadRequest, "message", "Invite expired", "", web.MessageView{Message: "That invite was already used or has expired. Ask for a new one."})
 		return
 	}
-	s.render(w, http.StatusOK, "invite", map[string]any{"Title": "Join", "Email": email, "Token": tok})
+	s.render(w, r, http.StatusOK, "invite", "Join", "", web.InviteView{Email: email, Token: tok})
 }
 
 // acceptInvite creates the account and signs it in; the next stop is adding
@@ -404,13 +411,12 @@ func (s *Server) acceptInvite(w http.ResponseWriter, r *http.Request) {
 	var exp int64
 	err := s.db.QueryRow(`DELETE FROM invites WHERE token_hash = ? RETURNING email, expires_at`, hash(r.FormValue("token"))).Scan(&email, &exp)
 	if err != nil || time.Now().Unix() >= exp {
-		s.render(w, http.StatusBadRequest, "message", map[string]any{"Title": "Invite expired",
-			"Message": "That invite was already used or has expired. Ask for a new one."})
+		s.render(w, r, http.StatusBadRequest, "message", "Invite expired", "", web.MessageView{Message: "That invite was already used or has expired. Ask for a new one."})
 		return
 	}
 	u, err := s.createUser(email, RoleMember)
 	if err != nil {
-		s.render(w, http.StatusBadRequest, "message", map[string]any{"Title": "Couldn't create the account", "Message": err.Error()})
+		s.render(w, r, http.StatusBadRequest, "message", "Couldn't create the account", "", web.MessageView{Message: err.Error()})
 		return
 	}
 	if err := s.startSession(w, u.ID, "invite"); err != nil {

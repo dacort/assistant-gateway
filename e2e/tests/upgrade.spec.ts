@@ -18,7 +18,7 @@ test('assistants approved before setup keep working and become the owner\'s', as
   expect((await claude.ok('whoami')).user).not.toBe('');
 
   await page.goto(gw.url + '/account');
-  await expect(page.getByRole('cell', { name: 'Old Claude', exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Old Claude', exact: true })).toBeVisible();
   await page.goto(gw.url + '/account/audit');
   await expect(page.getByRole('link', { name: 'Old Claude' }).first()).toBeVisible();
 

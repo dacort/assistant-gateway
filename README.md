@@ -254,6 +254,7 @@ run `docker compose restart`.
 | `DATA_DIR` | no | Where data is stored. Default `./data`; `/data` in the Docker image |
 | `POLICY_PATH` | no | Default `policy.yaml` |
 | `LISTEN_ADDR` | no | Default `:8080` |
+| `GATEWAY_THEME`, `GATEWAY_THEME_DIR` | no | Pick a custom theme for the web pages (see [docs/themes.md](docs/themes.md)) |
 
 ## Keeping it running
 
@@ -294,6 +295,9 @@ See [e2e/README.md](e2e/README.md). CI runs both on every pull request.
 
 To poke at the MCP side by hand, run `npx @modelcontextprotocol/inspector`, choose
 Streamable HTTP, paste the `/mcp` URL, and use Open Auth Settings → Quick OAuth Flow.
+
+The look of every page comes from a theme you can replace or write yourself: see
+[docs/themes.md](docs/themes.md).
 
 [CLAUDE.md](CLAUDE.md) describes how the code is organized.
 

@@ -1,0 +1,18 @@
+{{define "page"}}{{template "app" .}}{{end}}
+{{define "content"}}{{with .Data}}
+<header class="ph"><h1>{{label "nav.audit"}}</h1><p class="sub">Every call your assistants made, newest first.{{if .Client}} Showing one assistant. <a href="{{.AuditPath}}">Show all</a>{{end}}</p></header>
+<section class="panel flush">
+<div class="wrap"><table class="grid">
+<thead><tr><th>Time (UTC)</th><th class="hide-sm">Assistant</th><th>Request</th><th>Result</th><th class="r hide-sm">Items</th></tr></thead>
+<tbody>
+{{range .Entries}}<tr><td class="nowrap sub">{{.Time.UTC.Format "Jan 2, 15:04"}}<small class="only-sm">{{.ClientName}}</small></td>
+<td class="nowrap hide-sm"><span class="who"><span class="chip xs" aria-hidden="true">{{if .ClientName}}{{slice .ClientName 0 1}}{{else}}?{{end}}</span><a class="name" href="{{$.Data.AuditPath}}?client={{.ClientID}}">{{.ClientName}}</a></span></td>
+<td class="req"><b class="mono tool">{{.Tool}}</b>{{if and .Args (ne .Args "{}")}}<span class="mono args" title="{{.Args}}">{{.Args}}</span>{{end}}</td>
+<td>{{if eq .Decision "allow"}}<span class="pill ok">Allowed</span>{{else if eq .Decision "approved"}}<span class="pill ok">Approved</span>{{else if eq .Decision "withheld" "approval_required" "pending"}}<span class="pill warn">{{if eq .Decision "withheld"}}Withheld{{else}}Waiting{{end}}</span>{{else if eq .Decision "deny"}}<span class="pill bad">Denied</span>{{else}}<span class="pill bad">{{.Decision}}</span>{{end}}
+{{with .Reason}}<small>{{.}}</small>{{end}}{{with .Redactions}}<small class="warn">Masked {{.}}</small>{{end}}</td>
+<td class="r hide-sm">{{.Items}}</td></tr>
+{{else}}<tr><td colspan="5" class="empty">No calls yet.</td></tr>{{end}}
+</tbody></table></div>
+<div class="panel-f sub">Latest {{len .Entries}} calls</div>
+</section>
+{{end}}{{end}}

@@ -84,6 +84,13 @@ on the code.
 - `internal/github`: read-only REST client. `Accounts` gives each user a client from their
   stored fine-grained PAT; `GITHUB_TOKEN` is the owner's only. A GitHub App will replace PATs
   behind `Accounts.Client`/`Status`.
+- `internal/web`: renders every HTML page through a theme (see `docs/themes.md`). Templates
+  are embedded under `themes/base/`; `views.go` is the typed data contract themes are
+  written against (`Page` + one view per page), so add fields there rather than passing maps.
+  Themes from `GATEWAY_THEME_DIR` stack on base via `extends`; `consent` and `approval`
+  bodies are always base's. Callers set security headers before `Render`. Base is the
+  "Gateway Plain" design system (https://claude.ai/artifact/6zSimoKau26GmpG7SWRtVQ): keep its
+  tokens and voice rules in step with `themes/base/static/theme.css`.
 - `cmd/smoke`: end-to-end client (401 → discovery → DCR → consent → PKCE → MCP calls).
 - `e2e/`: Playwright regression suite (see `e2e/README.md`). Per-test gateway + `fakeupstream`
   (Google, GitHub, SMTP) via `FAKE_UPSTREAM_URL`; virtual passkeys. Add a test for any
@@ -101,6 +108,7 @@ on the code.
 | `GATEWAY_ENCRYPTION_KEY_PREVIOUS` | old key during rotation; startup re-seals everything, then remove it |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Google OAuth web client; redirect `${PUBLIC_URL}/admin/google/callback` |
 | `GITHUB_TOKEN` | the owner's fine-grained PAT, read-only (users can also save their own) |
+| `GATEWAY_THEME`, `GATEWAY_THEME_DIR`, `GATEWAY_THEME_DEV` | UI theme name, folder of user themes, live reload + `?view=json` (see `docs/themes.md`) |
 | `DATA_DIR`, `POLICY_PATH`, `LISTEN_ADDR` | defaults `./data`, `policy.yaml`, `:8080` |
 | `FLY_APP_NAME` | set by Fly.io; `PUBLIC_URL` then defaults to `https://<app>.fly.dev` |
 
