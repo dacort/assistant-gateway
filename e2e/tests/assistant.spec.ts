@@ -94,8 +94,48 @@ test.describe('what an assistant sees', () => {
 
     // Every call is in the audit log, with what was redacted.
     await page.goto(gw.url + '/account/audit');
-    await expect(page.getByRole('cell', { name: 'search_mail' })).toBeVisible();
-    await expect(page.getByRole('row', { name: /read_thread/ })).toContainText('card_number');
+    const search = page.getByRole('row', { name: /search_mail/ });
+    await expect(search).toContainText('removed');
+    const read = page.getByRole('row', { name: /read_thread/ });
+    await expect(read).toContainText('masked');
+    // Opening the row shows the request, the policy applied and the response.
+    await read.getByRole('button', { name: 'read_thread' }).click();
+    await expect(read.getByRole('button', { name: 'read_thread' })).toHaveAttribute('aria-expanded', 'true');
+    const details = page.locator('tr.detail:not([hidden])');
+    await expect(details).toContainText('thread_id: owner-receipt');
+    await expect(details).toContainText(/Masked: card_number ×\d/);
+    await expect(details).toContainText('of 24 KB limit');
+  });
+
+  test('activity can be searched, filtered and exported', async ({ page, gw }) => {
+    await setupOwner(page, gw);
+    const claude = new Assistant(gw, 'Claude');
+    await claude.connect(page);
+    await claude.ok('whoami');
+    await claude.ok('list_prs', { repo: 'someone/demo' });
+    await claude.call('no_such_tool');
+
+    await page.goto(gw.url + '/account/audit');
+    await expect(page.getByText('1–2 of 2')).toBeVisible();
+    await expect(page.getByRole('region', { name: /Calls per/ })).toBeVisible();
+
+    await page.getByLabel('Search tool or arguments').fill('someone/demo');
+    await page.getByLabel('Search tool or arguments').press('Enter');
+    await expect(page).toHaveURL(/q=someone%2Fdemo/);
+    await expect(page.getByRole('row', { name: /list_prs/ })).toBeVisible();
+    await expect(page.getByRole('row', { name: /whoami/ })).toHaveCount(0);
+
+    await page.getByLabel('Search tool or arguments').fill('');
+    await page.getByLabel('Result').selectOption({ label: 'Allowed' });
+    await expect(page).toHaveURL(/result=allowed/);
+    await expect(page.getByText('1–2 of 2')).toBeVisible();
+
+    const download = page.waitForEvent('download');
+    await page.getByRole('link', { name: 'Export JSONL' }).click();
+    const file = await (await download).path();
+    const lines = require('fs').readFileSync(file, 'utf8').trim().split('\n').map((l: string) => JSON.parse(l));
+    expect(lines.map((l: { tool: string }) => l.tool).sort()).toEqual(['list_prs', 'whoami']);
+    expect(lines[0].assistant).toBe('Claude');
   });
 
   test('each thread links to Gmail, and whole messages can be read by paging', async ({ page, gw }) => {
