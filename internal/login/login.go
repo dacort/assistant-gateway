@@ -19,8 +19,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/dacort/assistant-gateway/internal/sqlitedb"
 	"github.com/go-webauthn/webauthn/webauthn"
-	_ "modernc.org/sqlite"
 )
 
 const (
@@ -95,31 +95,11 @@ CREATE TABLE IF NOT EXISTS passkeys (
 
 // Columns added after the first release of these tables. An empty user_id
 // belongs to the owner (single-owner data from before users existed).
-var addedColumns = []struct{ table, column, def string }{
-	{"sessions", "user_id", "TEXT NOT NULL DEFAULT ''"},
-	{"email_links", "user_id", "TEXT NOT NULL DEFAULT ''"},
-	{"email_links", "email", "TEXT NOT NULL DEFAULT ''"},
-	{"passkeys", "user_id", "TEXT NOT NULL DEFAULT ''"},
-}
-
-func migrate(db *sql.DB) error {
-	if _, err := db.Exec(schema); err != nil {
-		return err
-	}
-	for _, c := range addedColumns {
-		var n int
-		if err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info(?) WHERE name = ?`, c.table, c.column).Scan(&n); err != nil {
-			return err
-		}
-		if n == 0 {
-			if _, err := db.Exec(`ALTER TABLE ` + c.table + ` ADD COLUMN ` + c.column + ` ` + c.def); err != nil {
-				return err
-			}
-		}
-	}
-	// Sessions from before users existed can't say whose they are.
-	_, err := db.Exec(`DELETE FROM sessions WHERE user_id = ''`)
-	return err
+var addedColumns = []sqlitedb.Column{
+	sqlitedb.Col("sessions", "user_id", "TEXT NOT NULL DEFAULT ''"),
+	sqlitedb.Col("email_links", "user_id", "TEXT NOT NULL DEFAULT ''"),
+	sqlitedb.Col("email_links", "email", "TEXT NOT NULL DEFAULT ''"),
+	sqlitedb.Col("passkeys", "user_id", "TEXT NOT NULL DEFAULT ''"),
 }
 
 func New(dbPath string, cfg Config) (*Server, error) {
@@ -136,12 +116,12 @@ func New(dbPath string, cfg Config) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	db, err := sql.Open("sqlite", dbPath+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)")
+	db, err := sqlitedb.Open(dbPath, schema, addedColumns...)
 	if err != nil {
 		return nil, err
 	}
-	db.SetMaxOpenConns(1)
-	if err := migrate(db); err != nil {
+	// Sessions from before users existed can't say whose they are.
+	if _, err := db.Exec(`DELETE FROM sessions WHERE user_id = ''`); err != nil {
 		db.Close()
 		return nil, err
 	}

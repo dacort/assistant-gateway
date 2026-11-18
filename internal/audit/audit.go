@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	_ "modernc.org/sqlite"
+	"github.com/dacort/assistant-gateway/internal/sqlitedb"
 )
 
 type Entry struct {
@@ -55,23 +55,10 @@ CREATE TRIGGER IF NOT EXISTS calls_no_delete BEFORE DELETE ON calls
 `
 
 func Open(path string) (*Log, error) {
-	db, err := sql.Open("sqlite", path+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)")
+	// user_id was added with users. Old rows keep "" and are shown as the owner's.
+	db, err := sqlitedb.Open(path, schema, sqlitedb.Col("calls", "user_id", "TEXT NOT NULL DEFAULT ''"))
 	if err != nil {
 		return nil, err
-	}
-	db.SetMaxOpenConns(1)
-	if _, err := db.Exec(schema); err != nil {
-		return nil, err
-	}
-	// Added with users. Old rows keep "" and are shown as the owner's.
-	var n int
-	if err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('calls') WHERE name = 'user_id'`).Scan(&n); err != nil {
-		return nil, err
-	}
-	if n == 0 {
-		if _, err := db.Exec(`ALTER TABLE calls ADD COLUMN user_id TEXT NOT NULL DEFAULT ''`); err != nil {
-			return nil, err
-		}
 	}
 	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS calls_user ON calls(user_id, id)`); err != nil {
 		return nil, err

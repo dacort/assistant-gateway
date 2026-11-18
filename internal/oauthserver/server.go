@@ -22,8 +22,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/dacort/assistant-gateway/internal/sqlitedb"
 	"github.com/modelcontextprotocol/go-sdk/auth"
-	_ "modernc.org/sqlite"
 )
 
 const (
@@ -105,30 +105,13 @@ CREATE TABLE IF NOT EXISTS tokens (
 );
 `
 
-// Columns added once there were users. "" means the owner.
-var addedColumns = []struct{ table, column string }{
-	{"clients", "user_id"}, {"codes", "user_id"}, {"tokens", "user_id"},
-}
-
 func New(dbPath, issuer, adminPassword string) (*Server, error) {
-	db, err := sql.Open("sqlite", dbPath+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)")
+	// user_id was added once there were users. "" means the owner.
+	const userID = "TEXT NOT NULL DEFAULT ''"
+	db, err := sqlitedb.Open(dbPath, schema,
+		sqlitedb.Col("clients", "user_id", userID), sqlitedb.Col("codes", "user_id", userID), sqlitedb.Col("tokens", "user_id", userID))
 	if err != nil {
 		return nil, err
-	}
-	db.SetMaxOpenConns(1)
-	if _, err := db.Exec(schema); err != nil {
-		return nil, err
-	}
-	for _, c := range addedColumns {
-		var n int
-		if err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info(?) WHERE name = ?`, c.table, c.column).Scan(&n); err != nil {
-			return nil, err
-		}
-		if n == 0 {
-			if _, err := db.Exec(`ALTER TABLE ` + c.table + ` ADD COLUMN ` + c.column + ` TEXT NOT NULL DEFAULT ''`); err != nil {
-				return nil, err
-			}
-		}
 	}
 	return &Server{db: db, issuer: strings.TrimRight(issuer, "/"), adminPassword: adminPassword}, nil
 }
