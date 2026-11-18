@@ -145,3 +145,57 @@ func TestAuthorizeRejectsUnregisteredRedirect(t *testing.T) {
 		t.Fatalf("expected on-page 400, got %v", resp.Status)
 	}
 }
+
+// fakeLogin treats requests carrying the "signed-in" header as signed in.
+type fakeLogin struct{ usable bool }
+
+func (f fakeLogin) Authenticated(r *http.Request) bool { return r.Header.Get("X-Test-Signed-In") == "1" }
+func (f fakeLogin) LoginURL(next string) string        { return "/login?next=" + url.QueryEscape(next) }
+func (f fakeLogin) Usable() bool                       { return f.usable }
+
+func TestConsentWithSignIn(t *testing.T) {
+	s, ts := newTestServer(t)
+	s.SetLogin(fakeLogin{usable: true})
+	redirect := "https://claude.ai/api/mcp/auth_callback"
+	resp, _ := http.Post(ts.URL+"/register", "application/json",
+		strings.NewReader(`{"client_name":"Claude","redirect_uris":["`+redirect+`"]}`))
+	var reg struct {
+		ClientID string `json:"client_id"`
+	}
+	json.NewDecoder(resp.Body).Decode(&reg)
+	q := url.Values{"response_type": {"code"}, "client_id": {reg.ClientID}, "redirect_uri": {redirect},
+		"state": {"xyz"}, "code_challenge": {"c"}, "code_challenge_method": {"S256"}}
+
+	// Not signed in, and sign-in is set up: go sign in first, then come back.
+	resp, _ = noRedirect.Get(ts.URL + "/authorize?" + q.Encode())
+	if resp.StatusCode != 302 || !strings.HasPrefix(resp.Header.Get("Location"), "/login?next=%2Fauthorize%3F") {
+		t.Fatalf("expected redirect to sign-in, got %v %s", resp.Status, resp.Header.Get("Location"))
+	}
+
+	post := func(origin string, signedIn bool) *http.Response {
+		form := url.Values{"client_id": {reg.ClientID}, "redirect_uri": {redirect}, "state": {"xyz"},
+			"code_challenge": {"c"}, "decision": {"allow"}}
+		req, _ := http.NewRequest("POST", ts.URL+"/authorize", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		if origin != "" {
+			req.Header.Set("Origin", origin)
+		}
+		if signedIn {
+			req.Header.Set("X-Test-Signed-In", "1")
+		}
+		resp, err := noRedirect.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp
+	}
+	if r := post("https://gw.example", false); r.StatusCode != 401 {
+		t.Fatalf("not signed in, no password: %v", r.Status)
+	}
+	if r := post("https://evil.example", true); r.StatusCode != 403 {
+		t.Fatalf("cross-origin approval: %v", r.Status)
+	}
+	if r := post("https://gw.example", true); r.StatusCode != 302 || !strings.Contains(r.Header.Get("Location"), "code=") {
+		t.Fatalf("signed-in approval: %v %s", r.Status, r.Header.Get("Location"))
+	}
+}

@@ -88,12 +88,32 @@ github.com/settings/personal-access-tokens → fine-grained → resource owner `
 all repositories (or a selection), permissions **Contents**, **Issues**, **Pull
 requests**, **Metadata**: read-only.
 
+## Signing in
+
+The consent page and `/admin` need you to be signed in. Two ways:
+
+- **Passkey.** Sign in once with the admin password at `/login/password`, open
+  `/admin/passkeys`, and add one per device or password manager. After that `/login`
+  takes you straight in.
+- **Email link.** Set `OWNER_EMAIL` and an SMTP server, and `/login` can email you a
+  one-time link (15 minutes, works once). Any SMTP provider works, e.g. Fastmail, Resend,
+  Postmark or a Gmail app password:
+
+```bash
+fly secrets set OWNER_EMAIL=you@example.com SMTP_HOST=smtp.fastmail.com SMTP_PORT=465 \
+  SMTP_USERNAME=you@example.com SMTP_PASSWORD=app-password SMTP_FROM=gateway@example.com
+```
+
+With email set up, `ADMIN_PASSWORD` becomes optional. If it's set, it still works as a
+fallback (and for scripts, over HTTP Basic). Passkeys are tied to the gateway's domain, so
+changing `PUBLIC_URL` means adding them again.
+
 ## Connect an assistant
 
 The MCP URL is `https://dacort-assistant-gateway.fly.dev/mcp`.
 
 **Claude:** Settings → Connectors → Add custom connector → paste the URL → Connect.
-A consent page from the gateway opens; enter the admin password and Allow.
+A consent page from the gateway opens; sign in if asked, then Allow.
 
 **ChatGPT (Dots):** Settings → Apps & Connectors → Advanced → enable Developer mode.
 Then Create → name it, paste the URL, authentication OAuth → Create, and approve on the

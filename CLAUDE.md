@@ -10,7 +10,8 @@ Plan doc: https://claude.ai/artifact/WoYqsWQw6JBBcnsXUXseQi
 
 - `main.go`: config from env, wiring, HTTP mux.
 - `internal/oauthserver`: built-in OAuth 2.1 AS. DCR (`/register`), auth code + PKCE S256
-  (`/authorize`, `/token`), rotating refresh tokens. Consent gated by `ADMIN_PASSWORD`.
+  (`/authorize`, `/token`), rotating refresh tokens. Consent needs a signed-in session
+  (`internal/login`), or `ADMIN_PASSWORD` as a fallback.
   Tokens are stored as SHA-256 hashes in `/data/gateway.db`. The client ID becomes the
   `UserID` on the MCP request, which is how audit and policy tell clients apart.
 - `internal/policy`: `policy.yaml` loader. Per-profile tool allow list, `max_results`,
@@ -45,7 +46,14 @@ Plan doc: https://claude.ai/artifact/WoYqsWQw6JBBcnsXUXseQi
   it, so a misbehaving client could approve itself. Each request elicits once; retries while
   pending get the link result.
 - `internal/audit`: append-only SQLite (`/data/audit.db`); UPDATE/DELETE blocked by triggers.
-- `internal/admin`: Basic-auth pages: `/admin` (clients, Google accounts, revoke),
+- `internal/login`: owner sign-in. Passkeys (WebAuthn via go-webauthn, discoverable, one
+  owner user handle) and one-time email links over SMTP to `OWNER_EMAIL` (POST to confirm,
+  so mail scanners don't burn them; 15 min; 5 sends per 15 min). Sessions are 30-day
+  cookies hashed in `/data/login.db`. `/login/password` trades the admin password (Basic)
+  for a session, which is how you add the first passkey without email. Manage passkeys at
+  `/admin/passkeys`.
+- `internal/admin`: pages behind a session or Basic auth (redirects to `/login` once a
+  passkey or email sign-in exists): `/admin` (clients, Google accounts, revoke),
   `/admin/audit?client=`, `/admin/google` (connect another account, or reconnect one),
   make-default and disconnect per account.
 - `internal/google`: Gmail + Calendar over REST with `golang.org/x/oauth2`, one `Account` per
@@ -67,7 +75,9 @@ Plan doc: https://claude.ai/artifact/WoYqsWQw6JBBcnsXUXseQi
 
 | Var | Purpose |
 |---|---|
-| `ADMIN_PASSWORD` | consent page + `/admin` (required) |
+| `ADMIN_PASSWORD` | fallback for consent and `/admin`; required unless email sign-in is set up |
+| `OWNER_EMAIL` | address that gets sign-in links |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM` | mail server for sign-in links (port 587 STARTTLS by default, 465 implicit TLS) |
 | `PUBLIC_URL` | external base URL, used as OAuth issuer and resource |
 | `GATEWAY_ENCRYPTION_KEY` | seals connected-account tokens (required if Google set) |
 | `GATEWAY_ENCRYPTION_KEY_PREVIOUS` | old key during rotation; startup re-seals everything, then remove it |
@@ -92,8 +102,9 @@ fly deploy
   history lives in git.
 - Read-only only. No tool writes upstream. Writes are V2 and need per-call approval.
 - GitHub `read_file` is named `read_repo_file` so Drive's `read_file` (V2) can keep its name.
-- 10 failed admin-password attempts in 15 min locks out consent and admin for everyone
-  (single user, so that's a feature, not a bug).
+- 10 failed admin-password attempts in 15 min locks out password sign-in for everyone
+  (single user, so that's a feature, not a bug). Passkeys and email links still work.
+- WebAuthn's RP ID is `PUBLIC_URL`'s host, so changing the domain invalidates passkeys.
 
 ## Next steps
 
@@ -102,6 +113,6 @@ fly deploy
   read-only, allowlisted), approval flow for writes (reuse `internal/approval`), daily digest of unusual calls.
 - V3/V4: local agent on goat reached by outbound tunnel.
 - Self-host and multi-user plan: https://claude.ai/artifact/SDiGziqAqhQyJSgzzUuLzi. Phase 1
-  (connectors, connected accounts, multiple Gmail accounts) is done; GitHub App instead of
-  the PAT is still open.
+  (connectors, connected accounts, multiple Gmail accounts) is done, plus passkey and
+  email sign-in; GitHub App instead of the PAT is still open.
 - Open: per-assistant policy profiles (`client_profiles` already supported); Litestream to S3.

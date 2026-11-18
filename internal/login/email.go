@@ -1,0 +1,162 @@
+package login
+
+import (
+	"context"
+	"crypto/subtle"
+	"crypto/tls"
+	"fmt"
+	"net"
+	"net/http"
+	"net/smtp"
+	"slices"
+	"strings"
+	"time"
+)
+
+// Mailer sends the sign-in email.
+type Mailer interface {
+	Send(ctx context.Context, to, subject, body string) error
+}
+
+// SMTP sends through any SMTP server: port 465 uses TLS from the start,
+// anything else upgrades with STARTTLS (required, so credentials and links
+// never cross the network in the clear).
+type SMTP struct {
+	Host, Port, Username, Password, From string
+}
+
+func (m *SMTP) Send(ctx context.Context, to, subject, body string) error {
+	addr := net.JoinHostPort(m.Host, m.Port)
+	d := &net.Dialer{Timeout: 10 * time.Second}
+	var conn net.Conn
+	var err error
+	if m.Port == "465" {
+		conn, err = tls.DialWithDialer(d, "tcp", addr, &tls.Config{ServerName: m.Host})
+	} else {
+		conn, err = d.DialContext(ctx, "tcp", addr)
+	}
+	if err != nil {
+		return err
+	}
+	c, err := smtp.NewClient(conn, m.Host)
+	if err != nil {
+		conn.Close()
+		return err
+	}
+	defer c.Close()
+	if m.Port != "465" {
+		if ok, _ := c.Extension("STARTTLS"); !ok {
+			return fmt.Errorf("smtp: %s does not offer STARTTLS", m.Host)
+		}
+		if err := c.StartTLS(&tls.Config{ServerName: m.Host}); err != nil {
+			return err
+		}
+	}
+	if m.Username != "" {
+		if err := c.Auth(smtp.PlainAuth("", m.Username, m.Password, m.Host)); err != nil {
+			return err
+		}
+	}
+	if err := c.Mail(m.From); err != nil {
+		return err
+	}
+	if err := c.Rcpt(to); err != nil {
+		return err
+	}
+	wc, err := c.Data()
+	if err != nil {
+		return err
+	}
+	msg := "From: " + m.From + "\r\nTo: " + to + "\r\nSubject: " + subject +
+		"\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n" +
+		strings.ReplaceAll(body, "\n", "\r\n")
+	if _, err := wc.Write([]byte(msg)); err != nil {
+		return err
+	}
+	if err := wc.Close(); err != nil {
+		return err
+	}
+	return c.Quit()
+}
+
+// allowSend limits sign-in emails to 5 per 15 minutes, so the form can't be
+// used to flood the owner's inbox.
+func (s *Server) allowSend() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cutoff := time.Now().Add(-15 * time.Minute)
+	s.sends = slices.DeleteFunc(s.sends, func(t time.Time) bool { return t.Before(cutoff) })
+	if len(s.sends) >= 5 {
+		return false
+	}
+	s.sends = append(s.sends, time.Now())
+	return true
+}
+
+func (s *Server) sendLink(w http.ResponseWriter, r *http.Request) {
+	if !s.EmailEnabled() {
+		http.Error(w, "email sign-in is not set up", http.StatusNotFound)
+		return
+	}
+	if !s.sameOrigin(r) {
+		http.Error(w, "cross-origin request refused", http.StatusForbidden)
+		return
+	}
+	email := strings.TrimSpace(r.FormValue("email"))
+	next := safeNext(r.FormValue("next"))
+	// Same answer whether or not the address matched, so the form doesn't
+	// confirm who owns the gateway.
+	if subtle.ConstantTimeCompare([]byte(strings.ToLower(email)), []byte(strings.ToLower(s.cfg.OwnerEmail))) == 1 {
+		if !s.allowSend() {
+			s.render(w, http.StatusTooManyRequests, "message", map[string]any{"Title": "Slow down",
+				"Message": "Too many sign-in emails in the last 15 minutes. Use the last one, or try again later."})
+			return
+		}
+		tok := randToken()
+		if _, err := s.db.Exec(`INSERT INTO email_links VALUES (?, ?, ?)`, hash(tok), next, time.Now().Add(linkTTL).Unix()); err != nil {
+			http.Error(w, "server error", http.StatusInternalServerError)
+			return
+		}
+		link := s.origin + "/login/email?token=" + tok
+		body := "Someone (hopefully you) asked to sign in to your assistant gateway.\n\n" +
+			"Sign in: " + link + "\n\nThe link works once and expires in 15 minutes. " +
+			"If you didn't ask for it, ignore this email."
+		ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+		defer cancel()
+		if err := s.cfg.Mailer.Send(ctx, s.cfg.OwnerEmail, "Sign in to your assistant gateway", body); err != nil {
+			s.render(w, http.StatusBadGateway, "message", map[string]any{"Title": "Couldn't send the email",
+				"Message": "The mail server refused the message: " + err.Error()})
+			return
+		}
+	}
+	s.render(w, http.StatusOK, "message", map[string]any{"Title": "Check your email",
+		"Message": "If that's the owner's address, a sign-in link is on its way. It works once and expires in 15 minutes."})
+}
+
+// confirmLink shows a button instead of signing in on GET, because mail
+// scanners open links in emails and would otherwise use them up.
+func (s *Server) confirmLink(w http.ResponseWriter, r *http.Request) {
+	s.render(w, http.StatusOK, "confirm", map[string]any{"Title": "Sign in", "Token": r.URL.Query().Get("token")})
+}
+
+func (s *Server) useLink(w http.ResponseWriter, r *http.Request) {
+	if !s.sameOrigin(r) {
+		http.Error(w, "cross-origin request refused", http.StatusForbidden)
+		return
+	}
+	h := hash(r.FormValue("token"))
+	var next string
+	var exp int64
+	err := s.db.QueryRow(`DELETE FROM email_links WHERE token_hash = ? RETURNING next, expires_at`, h).Scan(&next, &exp)
+	_, _ = s.db.Exec(`DELETE FROM email_links WHERE expires_at < ?`, time.Now().Unix())
+	if err != nil || time.Now().Unix() >= exp {
+		s.render(w, http.StatusBadRequest, "message", map[string]any{"Title": "Link expired",
+			"Message": "That sign-in link was already used or has expired. Ask for a new one.", "Retry": true})
+		return
+	}
+	if err := s.startSession(w, "email"); err != nil {
+		http.Error(w, "server error", http.StatusInternalServerError)
+		return
+	}
+	http.Redirect(w, r, safeNext(next), http.StatusSeeOther)
+}

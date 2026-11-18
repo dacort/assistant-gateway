@@ -21,6 +21,7 @@ import (
 	"github.com/dacort/assistant-gateway/internal/connections"
 	"github.com/dacort/assistant-gateway/internal/github"
 	"github.com/dacort/assistant-gateway/internal/google"
+	"github.com/dacort/assistant-gateway/internal/login"
 	"github.com/dacort/assistant-gateway/internal/oauthserver"
 	"github.com/dacort/assistant-gateway/internal/policy"
 	"github.com/dacort/assistant-gateway/internal/secrets"
@@ -53,8 +54,11 @@ func run(log *slog.Logger) error {
 	dataDir := env("DATA_DIR", "./data")
 	publicURL := strings.TrimRight(env("PUBLIC_URL", "http://localhost:8080"), "/")
 	adminPW := os.Getenv("ADMIN_PASSWORD")
-	if adminPW == "" {
-		return errors.New("ADMIN_PASSWORD must be set")
+	ownerEmail := strings.TrimSpace(os.Getenv("OWNER_EMAIL"))
+	mailer := smtpFromEnv()
+	if adminPW == "" && (ownerEmail == "" || mailer == nil) {
+		// Without one of these there'd be no way to sign in the first time.
+		return errors.New("set ADMIN_PASSWORD, or OWNER_EMAIL plus SMTP_HOST and SMTP_FROM for email sign-in")
 	}
 	if err := os.MkdirAll(dataDir, 0o700); err != nil {
 		return err
@@ -74,6 +78,20 @@ func run(log *slog.Logger) error {
 		return err
 	}
 	defer oauth.Close()
+	var checkPW func(string) bool
+	if oauth.HasPassword() {
+		checkPW = oauth.CheckPassword
+	}
+	cfg := login.Config{PublicURL: publicURL, OwnerEmail: ownerEmail, CheckPassword: checkPW}
+	if mailer != nil { // a nil *login.SMTP must not become a non-nil Mailer
+		cfg.Mailer = mailer
+	}
+	signin, err := login.New(filepath.Join(dataDir, "login.db"), cfg)
+	if err != nil {
+		return err
+	}
+	defer signin.Close()
+	oauth.SetLogin(signin)
 	gclient, conns, err := openGoogle(log, dataDir, publicURL)
 	if err != nil {
 		return err
@@ -135,7 +153,9 @@ func run(log *slog.Logger) error {
 	mux.Handle("/.well-known/oauth-protected-resource", prm)
 	mux.Handle("/.well-known/oauth-protected-resource/mcp", prm)
 	oauth.Routes(mux)
-	(&admin.Admin{OAuth: oauth, Audit: auditLog, Google: gclient, Approvals: approvals, Secure: strings.HasPrefix(publicURL, "https://")}).Routes(mux)
+	adm := &admin.Admin{OAuth: oauth, Audit: auditLog, Google: gclient, Approvals: approvals, Login: signin, Secure: strings.HasPrefix(publicURL, "https://")}
+	adm.Routes(mux)
+	signin.Routes(mux, adm.Protect)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok\n")) })
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain")
@@ -156,6 +176,16 @@ func run(log *slog.Logger) error {
 		return err
 	}
 	return nil
+}
+
+// smtpFromEnv returns the mailer for sign-in links, or nil if SMTP isn't set.
+func smtpFromEnv() *login.SMTP {
+	host, from := os.Getenv("SMTP_HOST"), os.Getenv("SMTP_FROM")
+	if host == "" || from == "" {
+		return nil
+	}
+	return &login.SMTP{Host: host, Port: env("SMTP_PORT", "587"), Username: os.Getenv("SMTP_USERNAME"),
+		Password: os.Getenv("SMTP_PASSWORD"), From: from}
 }
 
 // openGoogle sets up connected-account storage and the Google OAuth client.
