@@ -252,6 +252,8 @@ func (r *Renderer) funcs() template.FuncMap {
 		"date":     func(t time.Time) string { return t.UTC().Format("2006-01-02") },
 		"datetime": func(t time.Time) string { return t.UTC().Format("2006-01-02 15:04:05") },
 		"add":      func(a, b int) int { return a + b },
+		// iso is for <time datetime>; local-times turns it into the viewer's zone.
+		"iso": func(t time.Time) string { return t.UTC().Format(time.RFC3339) },
 		// active is for nav: true when the current path is (or is under) p.
 		"active": func(cur, p string) bool { return cur == p || strings.HasPrefix(cur, p+"/") },
 	}

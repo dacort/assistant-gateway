@@ -136,7 +136,7 @@ type Assistant struct {
 	Name       string
 	Registered string
 	Calls      int
-	LastCall   string
+	LastCall   time.Time // zero if never called
 }
 
 // "audit": the activity log.

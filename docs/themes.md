@@ -45,7 +45,7 @@ earlier one. So a theme can be:
 - **Only CSS.** `static/theme.css` loads after base's, so it can change the
   CSS variables (`--bg`, `--fg`, `--acc`, `--font`...) or restyle anything.
 - **Only wording.** `labels` in `theme.json` change text used through
-  `{{label "nav.audit"}}`, such as nav names. Templates also get `date`, `datetime`, `add` and `active`. See base's `theme.json` for the keys.
+  `{{label "nav.audit"}}`, such as nav names. Templates also get `date`, `datetime`, `iso`, `add` and `active`. See base's `theme.json` for the keys.
 - **A new layout.** Redefine `app` (signed-in pages) or `card` (sign-in,
   setup, consent) in `layout.html`. Smaller pieces such as `nav` and `head` can be
   replaced on their own.
@@ -62,7 +62,9 @@ example `web.AccountView` on `account`). All of them are documented in
 
 Forms must post to the same URLs with the same field names as base's
 templates do. The passkey pages need the `card-script` helpers, so a theme
-that replaces `card` should keep `{{template "card-script" .}}`.
+that replaces `card` should keep `{{template "card-script" .}}`. Times are rendered as
+`<time datetime="{{iso .Time}}" data-local="short|ago">` with UTC text; a layout that
+includes `{{template "local-times"}}` rewrites them into the viewer's time zone.
 
 ## Limits
 
