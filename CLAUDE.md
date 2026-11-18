@@ -1,11 +1,10 @@
 # assistant-gateway
 
-Privacy-first remote MCP server between cloud AI assistants (Claude, ChatGPT/Dots,
-Meta Muse) and Damon's data, plus invited household members' own data. Assistants keep
+Privacy-first remote MCP server between cloud AI assistants (Claude, ChatGPT and
+others) and the owner's data, plus invited household members' own data. Assistants keep
 their own harnesses; the gateway holds every upstream credential, filters results by
-policy, and logs every call.
-
-Plan doc: https://claude.ai/artifact/WoYqsWQw6JBBcnsXUXseQi
+policy, and logs every call. User-facing docs are in README.md; this file is for working
+on the code.
 
 ## Layout
 
@@ -102,6 +101,7 @@ Plan doc: https://claude.ai/artifact/WoYqsWQw6JBBcnsXUXseQi
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Google OAuth web client; redirect `${PUBLIC_URL}/admin/google/callback` |
 | `GITHUB_TOKEN` | the owner's fine-grained PAT, read-only (users can also save their own) |
 | `DATA_DIR`, `POLICY_PATH`, `LISTEN_ADDR` | defaults `./data`, `policy.yaml`, `:8080` |
+| `FLY_APP_NAME` | set by Fly.io; `PUBLIC_URL` then defaults to `https://<app>.fly.dev` |
 
 ## Commands
 
@@ -110,15 +110,15 @@ go test ./...
 e2e/run.sh                      # browser end-to-end suite, ~20s
 ADMIN_PASSWORD=dev GITHUB_TOKEN=$(gh auth token) go run .
 go run ./cmd/smoke -url http://localhost:8080 -password dev \
-  -calls '[{"name":"list_prs","args":{"repo":"dacort/claude-os"}}]'
+  -calls '[{"name":"list_prs","args":{"repo":"owner/repo"}}]'
 fly deploy
 ```
 
 ## Decisions
 
-- Single Fly machine + SQLite on a volume. Never scale to 2 machines without moving state.
-- Policy is baked into the image; changing it is a commit + `fly deploy`, so policy
-  history lives in git.
+- One machine + SQLite on a volume. Never scale to 2 machines without moving state.
+- Policy is baked into the image (Docker Compose mounts it instead); on Fly, changing it
+  is a commit + `fly deploy`, so policy history lives in git.
 - Read-only only. No tool writes upstream. Writes are V2 and need per-call approval.
 - GitHub `read_file` is named `read_repo_file` so Drive's `read_file` (V2) can keep its name.
 - 10 failed admin-password attempts in 15 min locks out password sign-in for everyone
@@ -131,11 +131,9 @@ fly deploy
 
 ## Next steps
 
-- V1 remaining: deploy, connect Google, add as connector in Claude and ChatGPT, watch audit.
 - V2: Drive (`search_files`, `read_file` text export), browser adapter (LinkedIn,
   read-only, allowlisted), approval flow for writes (reuse `internal/approval`), daily digest of unusual calls.
-- V3/V4: local agent on goat reached by outbound tunnel.
-- Self-host and multi-user plan: https://claude.ai/artifact/SDiGziqAqhQyJSgzzUuLzi. Phase 1
-  (connectors, connected accounts, multiple Gmail accounts) is done, plus passkey and
-  email sign-in and household users. Next: a GitHub App instead of per-user PATs.
+- Later: local connectors (Apple Notes, iMessage) through an agent on the owner's own
+  machine, reached by an outbound tunnel.
+- A GitHub App instead of per-user PATs.
 - Open: per-assistant policy profiles (`client_profiles` already supported); Litestream to S3.

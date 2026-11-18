@@ -1,9 +1,11 @@
-# One small machine, one volume. SQLite means this must never scale past 1.
-app = "dacort-assistant-gateway"
+# Fly.io config. `fly launch --copy-config --name <your-app>` replaces the app
+# name below. PUBLIC_URL defaults to https://<app>.fly.dev; set it under [env]
+# if you use your own domain.
+#
+# One small machine and one volume. The data is in SQLite files on that
+# volume, so never scale past one machine.
+app = "assistant-gateway"
 primary_region = "sjc"
-
-[env]
-  PUBLIC_URL = "https://dacort-assistant-gateway.fly.dev"
 
 [http_service]
   internal_port = 8080

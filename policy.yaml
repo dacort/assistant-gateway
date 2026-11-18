@@ -20,7 +20,9 @@ profiles:
       read_repo_file: { allow: true }
       search_code:    { allow: true, max_results: 30 }
 
-    github_owners: [dacort]
+    # GitHub users and orgs whose repos this profile may read. Omit to allow
+    # every repo the user's token can see.
+    # github_owners: [your-github-login]
 
     # Connected Google accounts this profile may use. Omit for all of them.
     # google_accounts: [you@gmail.com]
