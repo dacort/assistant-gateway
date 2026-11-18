@@ -71,9 +71,9 @@ export async function acceptInvite(page: Page, link: string, email: string) {
 /** Connects a Google account through the (fake) Google consent screen. */
 export async function connectGoogle(page: Page, gw: Gateway, account: string) {
   await page.goto(gw.url + '/account');
-  await page.getByRole('link', { name: 'Connect a Google account' }).click();
+  await page.getByRole('link', { name: 'Connect Google' }).click();
   await page.getByLabel('Google account').fill(account);
   await page.getByRole('button', { name: 'Continue' }).click();
   await expect(page).toHaveURL(/\/account/);
-  await expect(page.getByRole('cell', { name: new RegExp('^' + account.replace('.', '\\.')) })).toBeVisible();
+  await expect(page.getByRole('cell', { name: new RegExp('^Gmail and Calendar ' + account.replace('.', '\\.')) })).toBeVisible();
 }

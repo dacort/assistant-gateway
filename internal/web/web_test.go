@@ -69,7 +69,7 @@ func TestThemeOverlays(t *testing.T) {
 	}
 	// The account page isn't overridden, so it's base's, inside top's nav.
 	_, body = render(t, r, "account", Page{Data: AccountView{}})
-	if !strings.Contains(body, "Connected accounts") || !strings.Contains(body, `class="top"`) {
+	if !strings.Contains(body, "Connections") || !strings.Contains(body, `class="top"`) {
 		t.Fatal(body)
 	}
 	// Consent is locked to base's body.

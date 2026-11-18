@@ -46,7 +46,7 @@ test.describe('a household member', () => {
     member.on('dialog', (d) => d.accept());
     await acceptInvite(member, await invite(page, gw, PARTNER), PARTNER);
     await member.goto(gw.url + '/account');
-    await expect(member.getByText('No accounts connected.')).toBeVisible();
+    await expect(member.getByText('No Google accounts connected.')).toBeVisible();
     await expect(member.getByText('No assistants connected yet')).toBeVisible();
     await connectGoogle(member, gw, 'partner@gmail.example');
 
@@ -123,7 +123,7 @@ test.describe('a household member', () => {
     const again = await browser.newPage();
     await acceptInvite(again, await invite(page, gw, PARTNER), PARTNER);
     await again.goto(gw.url + '/account');
-    await expect(again.getByText('No accounts connected.')).toBeVisible();
+    await expect(again.getByText('No Google accounts connected.')).toBeVisible();
   });
 });
 
