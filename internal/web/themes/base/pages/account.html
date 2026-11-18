@@ -1,36 +1,44 @@
 {{define "page"}}{{template "app" .}}{{end}}
 {{define "content"}}{{with .Data}}
-<h1>Your account</h1>
-{{if $.Error}}<p class="deny">{{$.Error}}</p>{{end}}
-<h2>Google</h2>
-{{if not .GoogleConfigured}}<p class="muted">Not configured on this gateway (the owner sets GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET).</p>
-{{else}}
-<div class="wrap"><table><tr><th>Account</th><th>Connected</th><th></th><th></th></tr>
-{{range .GoogleAccounts}}<tr><td>{{.Account}}{{with .Name}} <span class="muted">({{.}})</span>{{end}}{{if .Default}} <span class="muted">(default)</span>{{end}}</td><td>{{date .Connected}}</td>
-<td>{{if not .Default}}<form method="post" action="/account/google/default"><input type="hidden" name="id" value="{{.ID}}"><button>Make default</button></form>{{end}}</td>
-<td><form method="post" action="/account/google/disconnect" onsubmit="return confirm('Disconnect {{.Account}}? Its token is deleted here and its access revoked at Google.')"><input type="hidden" name="id" value="{{.ID}}"><button>Disconnect</button></form></td></tr>
-{{else}}<tr><td colspan="4" class="muted">No accounts connected.</td></tr>{{end}}
-</table></div>
-<p><a href="/account/google">Connect a Google account</a> <span class="muted">(reconnecting an existing account refreshes its token)</span></p>{{end}}
+<header class="ph"><h1>{{label "nav.account"}}</h1><p class="sub">Your connected accounts, assistants and anything waiting for you.</p></header>
+{{if $.Error}}<div class="alert bad" role="alert">{{template "i-alert"}}<span class="grow">{{$.Error}}</span></div>{{end}}
 
-{{with .GitHub}}<h2>GitHub</h2>
-{{if eq .Source "token"}}<p class="allow">Connected as {{.Login}}.</p>
-<form method="post" action="/account/github/disconnect"><button>Remove token</button></form>
-{{else if eq .Source "GITHUB_TOKEN"}}<p>Using the gateway's GITHUB_TOKEN. Save your own token below to use that instead.</p>
-{{else}}<p class="muted">Not connected.</p>{{end}}
-{{if .CanStore}}<form method="post" action="/account/github">
-<p><input type="password" name="token" placeholder="github_pat_..." autocomplete="off" required> <button>Save token</button></p>
-<p class="muted">Create a <a href="https://github.com/settings/personal-access-tokens/new">fine-grained token</a> with read-only Contents, Issues, Pull requests and Metadata on the repos you want assistants to see. A GitHub App is planned to replace this.</p>
-</form>{{end}}{{end}}
+<div class="stats">
+  <div class="stat">{{template "i-check"}}<span class="l">Assistants</span><b>{{len .Assistants}}</b></div>
+  <div class="stat">{{template "i-mail"}}<span class="l">Google accounts</span><b>{{len .GoogleAccounts}}</b></div>
+  <div class="stat">{{template "i-chart"}}<span class="l">Calls, all time</span><b>{{template "total-calls" .Assistants}}</b></div>
+  <div class="stat{{if .Approvals}} warn{{end}}">{{template "i-alert"}}<span class="l">Waiting for you</span><b>{{len .Approvals}}</b></div>
+</div>
 
-{{if .Approvals}}<h2>Waiting for your approval</h2><ul>{{range .Approvals}}<li><a href="/account/approvals/{{.ID}}">{{.ClientName}}: {{.Rule}}{{with .Subject}}, {{.}}{{end}}</a></li>{{end}}</ul>{{end}}
-<h2>Your assistants</h2>
-{{template "assistants" .}}
+{{range .Approvals}}<div class="alert warn">{{template "i-alert"}}<span class="grow"><b>{{.ClientName}} is asking for a withheld item.</b> {{.Rule}}{{with .Subject}}: {{.}}{{end}}</span><a class="btn" href="/account/approvals/{{.ID}}">Review</a></div>{{end}}
+
+<div class="cols">
+<section class="panel">
+  <div class="panel-h"><h2>Connected accounts</h2>{{if .GoogleConfigured}}<a href="/account/google">Connect a Google account</a>{{end}}</div>
+  {{if not .GoogleConfigured}}<p class="panel-note sub">Google isn't set up on this gateway. The owner sets GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET.</p>
+  {{else}}<div class="wrap"><table class="list">
+  {{range .GoogleAccounts}}<tr><td><div class="who"><span class="chip g" aria-hidden="true">G</span><span class="grow"><b>{{.Account}}</b>{{if .Default}} <span class="badge">default</span>{{end}}<small>{{with .Name}}{{.}} · {{end}}Gmail and Calendar · since {{date .Connected}}</small></span></div></td>
+  <td class="acts">{{if not .Default}}<form method="post" action="/account/google/default"><input type="hidden" name="id" value="{{.ID}}"><button class="btn sm ghost">Make default</button></form>{{end}}
+  <form method="post" action="/account/google/disconnect" onsubmit="return confirm('Disconnect {{.Account}}? Its token is deleted here and its access revoked at Google.')"><input type="hidden" name="id" value="{{.ID}}"><button class="btn sm">Disconnect</button></form></td></tr>
+  {{else}}<tr><td class="empty">No accounts connected.</td></tr>{{end}}
+  </table></div>{{end}}
+  {{with .GitHub}}<div class="gh-box">
+    <div class="who"><span class="chip gh" aria-hidden="true">GH</span><span class="grow"><b>GitHub</b>
+    {{if eq .Source "token"}}<small class="ok">Connected as {{.Login}}.</small>{{else if eq .Source "GITHUB_TOKEN"}}<small>Using the gateway's GITHUB_TOKEN. Save your own token to use that instead.</small>{{else}}<small>Not connected.</small>{{end}}</span>
+    {{if eq .Source "token"}}<form method="post" action="/account/github/disconnect"><button class="btn sm">Remove token</button></form>{{end}}</div>
+    {{if .CanStore}}<form class="inline" method="post" action="/account/github"><input type="password" name="token" placeholder="github_pat_..." autocomplete="off" required aria-label="GitHub token"><button class="btn primary sm">Save token</button></form>
+    <p class="sub hint">Use a <a href="https://github.com/settings/personal-access-tokens/new">fine-grained token</a> with read-only Contents, Issues, Pull requests and Metadata on the repos assistants should see.</p>{{end}}
+  </div>{{end}}
+</section>
+
+<section class="panel">
+  <div class="panel-h"><h2>Assistants</h2><a href="{{.AuditPath}}">View activity</a></div>
+  <div class="wrap"><table class="list">
+  {{range .Assistants}}<tr><td><div class="who"><span class="chip" aria-hidden="true">{{slice .Name 0 1}}</span><span class="grow"><a class="name" href="{{$.Data.AuditPath}}?client={{.ID}}">{{.Name}}</a><small>{{.Calls}} calls{{with .LastCall}} · last {{.}}{{end}}</small></span></div></td>
+  <td class="acts"><form method="post" action="{{$.Data.RevokePath}}" onsubmit="return confirm('Disconnect {{.Name}}? It will need to be added again.')"><input type="hidden" name="client_id" value="{{.ID}}"><button class="btn sm">Disconnect</button></form></td></tr>
+  {{else}}<tr><td class="empty">No assistants connected yet. Add this gateway's /mcp URL as a custom connector in Claude or ChatGPT.</td></tr>{{end}}
+  </table></div>
+</section>
+</div>
 {{end}}{{end}}
-
-{{define "assistants"}}<div class="wrap"><table><tr><th>Assistant</th><th>Client ID</th><th>Registered</th><th>Calls</th><th>Last call</th><th></th></tr>
-{{range .Assistants}}<tr><td>{{.Name}}</td><td><a href="{{$.AuditPath}}?client={{.ID}}">{{.ID}}</a></td><td>{{.Registered}}</td>
-<td>{{.Calls}}</td><td>{{.LastCall}}</td>
-<td><form method="post" action="{{$.RevokePath}}" onsubmit="return confirm('Disconnect {{.Name}}? It will need to be added again.')"><input type="hidden" name="client_id" value="{{.ID}}"><button>Disconnect</button></form></td></tr>
-{{else}}<tr><td colspan="7" class="muted">No assistants connected yet. Add this gateway's /mcp URL as a custom connector in Claude or ChatGPT.</td></tr>{{end}}
-</table></div>{{end}}
+{{define "total-calls"}}{{$n := 0}}{{range .}}{{$n = add $n .Calls}}{{end}}{{$n}}{{end}}

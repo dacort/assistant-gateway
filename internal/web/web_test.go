@@ -69,7 +69,7 @@ func TestThemeOverlays(t *testing.T) {
 	}
 	// The account page isn't overridden, so it's base's, inside top's nav.
 	_, body = render(t, r, "account", Page{Data: AccountView{}})
-	if !strings.Contains(body, "Your assistants") || !strings.Contains(body, `class="top"`) {
+	if !strings.Contains(body, "Connected accounts") || !strings.Contains(body, `class="top"`) {
 		t.Fatal(body)
 	}
 	// Consent is locked to base's body.
@@ -126,19 +126,5 @@ func TestDevShowsViewJSON(t *testing.T) {
 	Default().Render(w, httptest.NewRequest(http.MethodGet, "/account?view=json", nil), 200, "account", Page{Data: AccountView{}})
 	if strings.Contains(w.Header().Get("Content-Type"), "json") {
 		t.Fatal("view=json must be dev only")
-	}
-}
-
-func TestExampleThemesLoad(t *testing.T) {
-	for _, name := range []string{"sidebar", "console", "alpine", "plain"} {
-		r, err := New(Options{Theme: name, Dir: "../../examples/themes"})
-		if err != nil {
-			t.Fatal(err)
-		}
-		code, body := render(t, r, "account", Page{Me: &Viewer{Email: "a@b", IsOwner: true}, Data: AccountView{
-			Assistants: []Assistant{{ID: "c1", Name: "Claude", Calls: 3}}, GoogleConfigured: true}})
-		if code != 200 || !strings.Contains(body, "Claude") || !strings.Contains(body, "/theme/"+name+"/theme.css") {
-			t.Fatalf("%s: %d %s", name, code, body)
-		}
 	}
 }

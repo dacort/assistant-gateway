@@ -5,26 +5,15 @@ household, approvals and the assistant consent screen) is rendered through a
 theme. You can write your own, from a new color to a completely different
 layout, without touching Go code.
 
-## Try the example
+## Preview
+
+The built-in look is the `base` theme in `internal/web/themes/base/`. To work on a
+theme without accounts, assistants or a database, preview every page with sample
+data. Pages are served at their real paths:
 
 ```bash
-GATEWAY_THEME_DIR=examples/themes GATEWAY_THEME=sidebar GATEWAY_THEME_DEV=1 \
-  ADMIN_PASSWORD=dev go run .
-```
-
-`examples/themes/` has four themes to start from:
-
-- `sidebar`: a white sidebar with plain panels, its own Home page, and different wording.
-- `console`: a dark, monospace terminal look, with number keys to switch tabs.
-- `alpine`: a navy sidebar, a mountain backdrop (`static/mountains.svg`) and stat tiles.
-- `plain`: extends `alpine`, keeping its pages but replacing the layout and CSS, with a
-  tab bar on phones.
-
-To work on a theme without accounts, assistants or a database, preview every page
-with sample data. Pages are served at their real paths and reload on every request:
-
-```bash
-go run ./cmd/themepreview -dir examples/themes -theme console   # http://localhost:8090/
+go run ./cmd/themepreview                                  # base, http://localhost:8090/
+go run ./cmd/themepreview -dir ~/my-themes -theme mytheme  # yours, reloads on every request
 ```
 
 ## Settings

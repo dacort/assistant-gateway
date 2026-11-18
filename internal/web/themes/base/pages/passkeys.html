@@ -1,18 +1,18 @@
-{{define "page"}}{{template "card" .}}{{end}}
+{{define "page"}}{{template "app" .}}{{end}}
 {{define "content"}}{{with .Data}}
-<p class="muted"><a href="/account">{{label "back.account"}}</a></p>
-<h2>Passkeys</h2>
-<p class="muted">Signed in as {{.Email}}</p>
-<p class="muted">Each passkey can sign in to this gateway. Add one per device or password manager.</p>
-<table>{{range .Passkeys}}<tr><td>{{.Name}}<div class="muted">added {{date .Created}}{{if not .LastUsed.IsZero}}, last used {{date .LastUsed}}{{end}}</div></td>
-<td style="text-align:right"><form method="post" action="/account/passkeys/delete" onsubmit="return confirm('Remove {{.Name}}?')"><input type="hidden" name="id" value="{{.ID}}"><button class="secondary">Remove</button></form></td></tr>
-{{else}}<tr><td class="muted">No passkeys yet.</td></tr>{{end}}</table>
-<hr>
-<p id="err" class="err"></p>
-<label>Name<input type="text" id="name" placeholder="e.g. MacBook, iPhone, 1Password" maxlength="80"></label>
-<button id="add" type="button">Add a passkey</button>
-<hr>
-<form method="post" action="/logout"><button class="secondary">Sign out</button></form>
+<header class="ph"><h1>{{label "nav.passkeys"}}</h1><p class="sub">Signed in as {{.Email}}. Each passkey can sign in to this gateway: add one per device or password manager.</p></header>
+<section class="panel">
+<div class="wrap"><table class="list">
+{{range .Passkeys}}<tr><td><div class="who"><span class="grow"><b>{{.Name}}</b><small>added {{date .Created}}{{if not .LastUsed.IsZero}}, last used {{date .LastUsed}}{{end}}</small></span></div></td>
+<td class="acts"><form method="post" action="/account/passkeys/delete" onsubmit="return confirm('Remove {{.Name}}?')"><input type="hidden" name="id" value="{{.ID}}"><button class="btn sm">Remove</button></form></td></tr>
+{{else}}<tr><td class="empty">No passkeys yet.</td></tr>{{end}}
+</table></div>
+<div class="panel-f">
+<p id="err" class="err" role="alert"></p>
+<div class="inline"><label class="field grow">Name<input type="text" id="name" placeholder="e.g. MacBook, iPhone, 1Password" maxlength="80"></label>
+<button id="add" type="button" class="btn primary">Add a passkey</button></div>
+</div>
+</section>
 {{end}}{{end}}
 {{define "page-script"}}<script>
 document.getElementById('add').onclick = async () => {

@@ -2,5 +2,5 @@
 {{define "content"}}
 <h2>Join this gateway</h2>
 <p>You've been invited as <b>{{.Data.Email}}</b>. Next you'll add a passkey to sign in with.</p>
-<form method="post" action="/invite"><input type="hidden" name="token" value="{{.Data.Token}}"><button>Create my account</button></form>
+<form method="post" action="/invite"><input type="hidden" name="token" value="{{.Data.Token}}"><button class="btn primary block">Create my account</button></form>
 {{end}}

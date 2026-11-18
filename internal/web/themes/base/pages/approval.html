@@ -1,12 +1,14 @@
 {{/* Locked: themes can restyle this page but not replace its body. */}}
 {{define "page"}}{{template "app" .}}{{end}}
 {{define "content"}}{{with .Data}}
-<h1>Release a withheld item?</h1>
-<dl><dt>Client</dt><dd>{{.ClientName}} <span class="muted">({{.ClientID}})</span></dd>
-<dt>Tool</dt><dd>{{.Tool}}</dd><dt>Withheld by</dt><dd>{{.Rule}}</dd>
+<header class="ph"><h1>Release a withheld item?</h1><p class="sub">An assistant asked for something your policy held back.</p></header>
+<section class="panel narrow">
+<dl class="facts"><dt>Assistant</dt><dd>{{.ClientName}} <span class="sub mono">{{.ClientID}}</span></dd>
+<dt>Tool</dt><dd class="mono">{{.Tool}}</dd><dt>Withheld by</dt><dd class="mono">{{.Rule}}</dd>
 {{range $k, $v := .Summary}}<dt>{{$k}}</dt><dd>{{$v}}</dd>{{end}}
-<dt>Status</dt><dd class="{{.Status}}">{{.Status}}</dd></dl>
-{{if eq .Status "pending"}}<p>Approving lets this client read this one item, unfiltered except for rules that are never released (magic links, card numbers), for {{.Grant}}.</p>
-<form method="post"><button name="decision" value="approve">Approve</button> <button name="decision" value="deny">Deny</button></form>
-{{else}}<p>Decided. You can go back to your assistant.</p>{{end}}
+<dt>Status</dt><dd><span class="pill {{if eq .Status "pending"}}warn{{else if eq .Status "approved"}}ok{{else}}bad{{end}}">{{.Status}}</span></dd></dl>
+{{if eq .Status "pending"}}<p class="panel-f">Approving lets this assistant read this one item, unfiltered except for rules that are never released (magic links, card numbers), for {{.Grant}}.</p>
+<form method="post" class="panel-f actions"><button class="btn" name="decision" value="deny">Deny</button><button class="btn primary" name="decision" value="approve">Approve</button></form>
+{{else}}<p class="panel-f">Decided. You can go back to your assistant.</p>{{end}}
+</section>
 {{end}}{{end}}

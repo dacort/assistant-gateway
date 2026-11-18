@@ -1,13 +1,19 @@
 {{define "page"}}{{template "app" .}}{{end}}
 {{define "content"}}{{with .Data}}
-<h1>{{.Heading}} {{if .Client}}<span class="muted">for {{.Client}}</span> <a href="{{.AuditPath}}">(all)</a>{{end}}</h1>
-<p class="muted">Latest {{len .Entries}} calls, newest first.</p>
-<div class="wrap"><table><tr><th>Time (UTC)</th><th>Assistant</th><th>Tool</th><th>Args</th><th>Decision</th><th>Items</th><th>Bytes</th><th>Redactions</th><th>ms</th></tr>
-{{range .Entries}}<tr><td>{{datetime .Time}}</td>
-<td><a href="{{$.Data.AuditPath}}?client={{.ClientID}}">{{.ClientName}}</a><div class="muted">{{.Profile}}</div></td>
-<td>{{.Tool}}</td><td class="args">{{.Args}}</td>
-<td class="{{.Decision}}">{{.Decision}}{{if .Reason}}<div class="muted">{{.Reason}}</div>{{end}}</td>
-<td>{{.Items}}</td><td>{{.Bytes}}</td><td class="args">{{.Redactions}}</td><td>{{.DurationMS}}</td></tr>
-{{else}}<tr><td colspan="10" class="muted">No calls yet.</td></tr>{{end}}
-</table></div>
+<header class="ph"><h1>{{label "nav.audit"}}</h1><p class="sub">Every call your assistants made, newest first.{{if .Client}} Showing one assistant. <a href="{{.AuditPath}}">Show all</a>{{end}}</p></header>
+<section class="panel flush">
+<div class="wrap"><table class="grid">
+<thead><tr><th>Time (UTC)</th><th>Assistant</th><th>Tool</th><th class="hide-sm">Arguments</th><th>Result</th><th class="r hide-sm">Items</th><th class="r hide-sm">ms</th></tr></thead>
+<tbody>
+{{range .Entries}}<tr><td class="nowrap sub">{{.Time.UTC.Format "Jan 2, 15:04:05"}}</td>
+<td class="nowrap"><a class="name" href="{{$.Data.AuditPath}}?client={{.ClientID}}">{{.ClientName}}</a><small>{{.Profile}}</small></td>
+<td class="mono">{{.Tool}}</td>
+<td class="mono args hide-sm">{{.Args}}</td>
+<td>{{if eq .Decision "allow"}}<span class="pill ok">Allowed</span>{{else if eq .Decision "approved"}}<span class="pill ok">Approved</span>{{else if eq .Decision "withheld" "approval_required" "pending"}}<span class="pill warn">{{if eq .Decision "withheld"}}Withheld{{else}}Waiting{{end}}</span>{{else if eq .Decision "deny"}}<span class="pill bad">Denied</span>{{else}}<span class="pill bad">{{.Decision}}</span>{{end}}
+{{with .Reason}}<small>{{.}}</small>{{end}}{{with .Redactions}}<small class="warn">Masked {{.}}</small>{{end}}</td>
+<td class="r mono hide-sm">{{.Items}}</td><td class="r mono sub hide-sm">{{.DurationMS}}</td></tr>
+{{else}}<tr><td colspan="7" class="empty">No calls yet.</td></tr>{{end}}
+</tbody></table></div>
+<div class="panel-f sub">Latest {{len .Entries}} calls</div>
+</section>
 {{end}}{{end}}

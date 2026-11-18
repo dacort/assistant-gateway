@@ -40,5 +40,5 @@ test('sessions survive a restart (deploy)', async ({ page, gw }) => {
   await setupOwner(page, gw);
   await gw.restart();
   await page.goto(gw.url + '/account');
-  await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Home', exact: true })).toBeVisible();
 });

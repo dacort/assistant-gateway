@@ -7,7 +7,7 @@ test('several Google accounts: search all, per-call account, make default, disco
   await setupOwner(page, gw);
   await connectGoogle(page, gw, 'personal@gmail.example');
   await connectGoogle(page, gw, 'work@gmail.example');
-  await expect(page.getByRole('row', { name: /personal@gmail\.example \(default\)/ })).toBeVisible();
+  await expect(page.getByRole('row', { name: /personal@gmail\.example default/ })).toBeVisible();
 
   const claude = new Assistant(gw);
   await claude.connect(page);
@@ -27,12 +27,12 @@ test('several Google accounts: search all, per-call account, make default, disco
 
   await page.goto(gw.url + '/account');
   await page.getByRole('row', { name: /work@gmail\.example/ }).getByRole('button', { name: 'Make default' }).click();
-  await expect(page.getByRole('row', { name: /work@gmail\.example \(default\)/ })).toBeVisible();
+  await expect(page.getByRole('row', { name: /work@gmail\.example default/ })).toBeVisible();
   expect((await claude.ok('whoami')).connectors.google.default_account).toBe('work@gmail.example');
 
   await page.getByRole('row', { name: /work@gmail\.example/ }).getByRole('button', { name: 'Disconnect' }).click();
   await expect(page.getByRole('row', { name: /work@gmail\.example/ })).toHaveCount(0);
-  await expect(page.getByRole('row', { name: /personal@gmail\.example \(default\)/ })).toBeVisible();
+  await expect(page.getByRole('row', { name: /personal@gmail\.example default/ })).toBeVisible();
   const r = await claude.call('search_mail', { query: 'lunch', account: 'work@gmail.example' });
   expect(r.isError).toBe(true);
   expect(await subjects({})).toEqual(['Lunch on Friday (personal@gmail.example)']);

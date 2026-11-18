@@ -2,15 +2,14 @@
 {{define "page"}}{{template "card" .}}{{end}}
 {{define "content"}}{{with .Data}}
 <h2>Connect “{{.ClientName}}”?</h2>
-<p>This client wants read-only access to your private assistant gateway. Every call it makes will be logged and filtered by policy.</p>
-<p class="muted">Client ID: {{.ClientID}}<br>Redirects to: {{.Redirect}}</p>
-{{if $.Error}}<p class="err">{{$.Error}}</p>{{end}}
+<p>This assistant wants read-only access to your gateway. Every call it makes is filtered by policy and logged in Activity.</p>
+<dl class="facts"><dt>Client ID</dt><dd class="mono">{{.ClientID}}</dd><dt>Redirects to</dt><dd class="mono">{{.Redirect}}</dd></dl>
+{{if $.Error}}<p class="err" role="alert">{{$.Error}}</p>{{end}}
 <form method="post" action="/authorize">
 {{range $k, $v := .Hidden}}<input type="hidden" name="{{$k}}" value="{{$v}}">{{end}}
-{{if .SignedIn}}<p class="muted">You're signed in.</p>
-{{else}}<label>Admin password<input type="password" name="password" autofocus autocomplete="current-password"></label>
-{{if .LoginURL}}<p class="muted"><a href="{{.LoginURL}}">Sign in with a passkey or email instead</a></p>{{end}}{{end}}
-<button name="decision" value="allow">Allow</button>
-<button class="secondary" name="decision" value="deny">Deny</button>
+{{if .SignedIn}}<p class="sub">You're signed in.</p>
+{{else}}<label class="field">Admin password<input type="password" name="password" autofocus autocomplete="current-password"></label>
+{{if .LoginURL}}<p class="sub"><a href="{{.LoginURL}}">Sign in with a passkey or email instead</a></p>{{end}}{{end}}
+<div class="actions"><button class="btn" name="decision" value="deny">Deny</button><button class="btn primary" name="decision" value="allow">Allow</button></div>
 </form>
 {{end}}{{end}}

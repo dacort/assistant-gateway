@@ -1,8 +1,0 @@
-{
-  "description": "Example theme: light and plain, with a tab bar on phones. It extends alpine, reusing its pages, and replaces only the layout and the CSS.",
-  "extends": "alpine",
-  "labels": {
-    "nav.account": "Home",
-    "site.tagline": "self-hosted"
-  }
-}

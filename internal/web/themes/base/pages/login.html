@@ -1,16 +1,16 @@
 {{define "page"}}{{template "card" .}}{{end}}
 {{define "content"}}{{with .Data}}
 <h2>Sign in</h2>
-<p class="muted">to your assistant gateway</p>
-<p id="err" class="err">{{$.Error}}</p>
-<button id="pk" type="button">Sign in with a passkey</button>
+<p class="sub">to your assistant gateway</p>
+<p id="err" class="err" role="alert">{{$.Error}}</p>
+<button id="pk" type="button" class="btn primary block">Sign in with a passkey</button>
 {{if .Email}}<hr>
 <form method="post" action="/login/email">
 <input type="hidden" name="next" value="{{.Next}}">
-<label>Or email me a sign-in link<input type="email" name="email" autocomplete="email" required></label>
-<button class="secondary">Send link</button>
+<label class="field">Or email me a sign-in link<input type="email" name="email" autocomplete="email" required></label>
+<button class="btn block">Send link</button>
 </form>{{end}}
-{{if .Password}}<hr><p class="muted">Owner? <a href="/login/password?next={{.Next}}">Use the admin password</a></p>{{end}}
+{{if .Password}}<hr><p class="sub">Owner? <a href="/login/password?next={{.Next}}">Use the admin password</a></p>{{end}}
 {{end}}{{end}}
 {{define "page-script"}}<script>
 document.getElementById('pk').onclick = async () => {

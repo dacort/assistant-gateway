@@ -1,13 +1,14 @@
 {
   "name": "base",
-  "description": "The gateway's plain built-in look. Every theme extends it.",
+  "description": "The gateway's built-in look: light, plain and utilitarian, with a tab bar on phones. Every theme extends it.",
   "labels": {
-    "site.name": "assistant gateway",
-    "nav.account": "Your account",
-    "nav.audit": "Your audit log",
+    "site.name": "assistant-gateway",
+    "site.tagline": "self-hosted",
+    "nav.account": "Home",
+    "nav.audit": "Activity",
     "nav.passkeys": "Passkeys",
-    "nav.household": "Household",
-    "nav.signout": "Sign out",
-    "back.account": "← Your account"
+    "nav.household": "People",
+    "nav.owner": "Owner",
+    "nav.signout": "Sign out"
   }
 }
