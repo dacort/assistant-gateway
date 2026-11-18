@@ -79,6 +79,10 @@ test.describe('what an assistant sees', () => {
     const subjects = res.items.map((t: { subject: string }) => t.subject);
     expect(subjects).toContain('Lunch on Friday (owner@gmail.example)');
     expect(subjects).not.toContain('Your verification code');
+    // The assistant is told something was left out, and why, but not what.
+    expect(res._gateway.withheld).toEqual({ sign_in_code: 1 });
+    expect(res._gateway.note).toContain('1 result(s) withheld by gateway policy (sign_in_code)');
+    expect(JSON.stringify(res)).not.toContain('482913');
 
     const receipt = await claude.ok('read_thread', { thread_id: 'owner-receipt' });
     const body = JSON.stringify(receipt);
@@ -92,6 +96,32 @@ test.describe('what an assistant sees', () => {
     await page.goto(gw.url + '/account/audit');
     await expect(page.getByRole('cell', { name: 'search_mail' })).toBeVisible();
     await expect(page.getByRole('row', { name: /read_thread/ })).toContainText('card_number');
+  });
+
+  test('each thread links to Gmail, and whole messages can be read by paging', async ({ page, gw }) => {
+    await setupOwner(page, gw);
+    await connectGoogle(page, gw, 'owner@gmail.example');
+    const claude = new Assistant(gw);
+    await claude.connect(page);
+
+    const res = await claude.ok('search_mail', { query: 'letter' });
+    expect(res.items[0].link).toBe('https://mail.google.com/mail/?authuser=owner%40gmail.example#all/owner-essay');
+
+    // The thread view is a preview; the full body comes a page at a time.
+    const thread = await claude.ok('read_thread', { thread_id: 'owner-essay' });
+    expect(thread.link).toBe(res.items[0].link);
+    const msg = thread.messages[0];
+    expect(msg.body.length).toBeLessThan(msg.body_chars);
+    let body = '';
+    let offset = 0;
+    for (let i = 0; i < 20; i++) {
+      const page = await claude.ok('read_thread', { thread_id: 'owner-essay', message_id: msg.id, offset });
+      body += page.messages[0].body;
+      if (!page.messages[0].next_offset) break;
+      offset = page.messages[0].next_offset;
+    }
+    expect(body.length).toBe(msg.body_chars);
+    expect(body.endsWith('THE END.')).toBe(true);
   });
 
   test('GitHub uses GITHUB_TOKEN for the owner until they save their own token', async ({ page, gw }) => {

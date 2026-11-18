@@ -31,7 +31,9 @@ Plan doc: https://claude.ai/artifact/WoYqsWQw6JBBcnsXUXseQi
   `read_pr` has no diffs, `read_pr_file` fetches one; `read_repo_file` returns 300-line
   windows (`start_line`/`next_start_line`). Last line of defence is `policy.Fit`: a
   per-call byte budget (`max_response_bytes`, per-tool `max_bytes`, default 24 KB) that
-  shortens long strings, then drops trailing items, and adds a `_gateway` note.
+  shortens long strings, then drops trailing items, and adds a `_gateway` note. Items removed
+  by `drop` rules are counted in `_gateway.withheld` (rule → count, no content). Mail results
+  carry a Gmail `link` (`authuser=<account>#all/<thread_id>`).
 - `internal/skills`: progressive disclosure per the MCP Skills Extension (SEP-2640,
   `io.modelcontextprotocol/skills`). Embedded skills under `files/<name>/` (SKILL.md +
   `references/`) are served as `skill://` resources; `skills/list` and `skills/get` are

@@ -265,7 +265,7 @@ func findByID[T any](ctx context.Context, accts []*google.Account, get func(cont
 }
 
 func registerMail(s *mcp.Server, d *Deps) {
-	add(s, d, "search_mail", "Search Gmail across the connected Google accounts (or one, with account) and return thread summaries (account, from, subject, date, snippet), newest first. Sensitive mail such as password resets and sign-in codes is filtered by the gateway.",
+	add(s, d, "search_mail", "Search Gmail across the connected Google accounts (or one, with account) and return thread summaries (account, from, subject, date, snippet, link to open it in Gmail), newest first. Snippets are short; read_thread has the text. Sensitive mail is filtered by the gateway: sign-in codes and security alerts appear as withheld stubs, and _gateway.withheld counts what was left out entirely.",
 		func(ctx context.Context, c caller, in searchMailIn) (any, error) {
 			accts, err := pickAccounts(ctx, d, c, in.Account)
 			if err != nil {
@@ -299,7 +299,7 @@ func registerMail(s *mcp.Server, d *Deps) {
 			return multiPage(threads, next, failed), nil
 		})
 
-	add(s, d, "read_thread", "Read a Gmail thread as plain text. By default returns every message with a short body preview (body_chars is the full length). Pass message_id to read one message in full, and offset=next_offset to continue a long body. Attachments are listed by name but never fetched.",
+	add(s, d, "read_thread", "Read a Gmail thread as plain text. Without message_id, returns every message with a body preview of at most 1,500 characters; body_chars is each body's full length. To read a whole message, call again with its message_id, then keep calling with offset=next_offset until next_offset is absent. Attachments are listed by name but never fetched.",
 		func(ctx context.Context, c caller, in threadIn) (any, error) {
 			if in.ThreadID == "" {
 				return nil, errors.New("thread_id is required")

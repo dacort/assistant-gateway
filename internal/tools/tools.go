@@ -141,6 +141,7 @@ func add[In any](s *mcp.Server, d *Deps, name, desc string, h handler[In]) {
 			return nil, nil, errors.New("internal error applying policy")
 		}
 		fit := policy.Fit(cleaned, c.Profile.MaxBytes(name))
+		noteWithheld(cleaned, rep)
 		b, _ := json.Marshal(cleaned)
 		e.ResultB = len(b)
 		e.ResultN = countItems(cleaned)
@@ -160,6 +161,33 @@ func add[In any](s *mcp.Server, d *Deps, name, desc string, h handler[In]) {
 		record()
 		return nil, cleaned, nil
 	})
+}
+
+// noteWithheld tells the assistant how many results policy left out and why,
+// so it can say so instead of guessing the search missed them. Only counts and
+// rule names are shared, never anything from the withheld items.
+func noteWithheld(m map[string]any, rep *policy.Report) {
+	if len(rep.Dropped) == 0 {
+		return
+	}
+	n := 0
+	rules := make([]string, 0, len(rep.Dropped))
+	for rule, k := range rep.Dropped {
+		n += k
+		rules = append(rules, rule)
+	}
+	sort.Strings(rules)
+	g, _ := m["_gateway"].(map[string]any)
+	if g == nil {
+		g = map[string]any{}
+		m["_gateway"] = g
+	}
+	g["withheld"] = rep.Dropped
+	note := fmt.Sprintf("%d result(s) withheld by gateway policy (%s). Their contents aren't available; tell the user rather than searching around it.", n, strings.Join(rules, ", "))
+	if prev, ok := g["note"].(string); ok && prev != "" {
+		note = prev + " " + note
+	}
+	g["note"] = note
 }
 
 func countItems(m map[string]any) int {
