@@ -41,6 +41,12 @@ type ThreadSummary struct {
 	Date     string `json:"date"`
 	Snippet  string `json:"snippet"`
 	Messages int    `json:"messages"`
+	Link     string `json:"link"`
+}
+
+// ThreadLink opens a thread in Gmail, signed in as the account it came from.
+func ThreadLink(account, threadID string) string {
+	return "https://mail.google.com/mail/?authuser=" + url.QueryEscape(account) + "#all/" + url.PathEscape(threadID)
 }
 
 type gmailMessage struct {
@@ -110,6 +116,7 @@ func (a *Account) SearchMail(ctx context.Context, query string, limit int, pageT
 			Date:     last.Payload.header("Date"),
 			Snippet:  last.Snippet,
 			Messages: len(th.Messages),
+			Link:     ThreadLink(a.Email, t.ID),
 		})
 	}
 	return out, list.NextPageToken, nil
@@ -119,6 +126,7 @@ type Thread struct {
 	Account  string    `json:"account"`
 	ThreadID string    `json:"thread_id"`
 	Subject  string    `json:"subject"`
+	Link     string    `json:"link"`
 	Messages []Message `json:"messages"`
 }
 
@@ -152,7 +160,7 @@ func (a *Account) ReadThread(ctx context.Context, id string, view ThreadView) (*
 	if err := a.getJSON(ctx, gmailBase+"/threads/"+url.PathEscape(id)+"?format=full", &th); err != nil {
 		return nil, err
 	}
-	out := &Thread{Account: a.Email, ThreadID: id}
+	out := &Thread{Account: a.Email, ThreadID: id, Link: ThreadLink(a.Email, id)}
 	found := view.MessageID == ""
 	for _, m := range th.Messages {
 		if out.Subject == "" {

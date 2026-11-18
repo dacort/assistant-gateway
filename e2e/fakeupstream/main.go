@@ -151,6 +151,10 @@ func withGoogle(h func(http.ResponseWriter, *http.Request, string)) http.Handler
 
 type fakeThread struct{ ID, From, Subject, Body string }
 
+// longBody is several pages long, so reading it whole takes paging. It ends
+// with a marker tests look for.
+var longBody = strings.Repeat("All work and no play makes a long letter. ", 400) + "THE END."
+
 // threads are per account; the local part prefixes IDs so tests can see
 // which account answered.
 func threads(acct string) []fakeThread {
@@ -159,6 +163,7 @@ func threads(acct string) []fakeThread {
 		{p + "-lunch", "Friend <friend@example.com>", "Lunch on Friday (" + acct + ")", "See you at noon. This is " + acct + "'s inbox."},
 		{p + "-code", "Bank <no-reply@bank.example>", "Your verification code", "Your code is 482913."},
 		{p + "-receipt", "Shop <orders@shop.example>", "Receipt for order 1001", "Paid with card 4111 1111 1111 1111. Your PIN: 1234 was not used."},
+		{p + "-essay", "Writer <writer@example.com>", "A very long letter", longBody},
 	}
 }
 
