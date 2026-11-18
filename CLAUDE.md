@@ -124,7 +124,7 @@ e2e/run.sh                      # browser end-to-end suite, ~20s
 ADMIN_PASSWORD=dev GITHUB_TOKEN=$(gh auth token) go run .
 go run ./cmd/smoke -url http://localhost:8080 -password dev \
   -calls '[{"name":"list_prs","args":{"repo":"owner/repo"}}]'
-fly deploy
+fly deploy                      # or merge to main; CI deploys when FLY_APP is set
 ```
 
 ## Decisions

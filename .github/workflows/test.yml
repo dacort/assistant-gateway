@@ -43,3 +43,28 @@ jobs:
             e2e/playwright-report
             e2e/test-results
           retention-days: 7
+
+  # Deploys main to Fly.io once the tests pass. It runs only for pushes to
+  # main in a repository that has opted in by setting the FLY_APP variable,
+  # so pull requests and forks never deploy and never see FLY_API_TOKEN.
+  deploy:
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.FLY_APP != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: production
+      url: https://${{ vars.FLY_APP }}.fly.dev
+    concurrency:
+      group: fly-deploy
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: superfly/flyctl-actions/setup-flyctl@ed8efb33836e8b2096c7fd3ba1c8afe303ebbff1 # 1.6
+      - name: Deploy
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+          FLY_APP: ${{ vars.FLY_APP }}
+        run: |
+          flyctl deploy --remote-only -a "$FLY_APP" \
+            --build-arg VERSION="${GITHUB_SHA::7}"
