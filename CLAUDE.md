@@ -15,8 +15,9 @@ on the code.
   Tokens are stored as SHA-256 hashes in `/data/gateway.db`. A client belongs to the first
   user who approves it. On the MCP request `TokenInfo.UserID` is the gateway user and
   `Extra` has `client_id`, `client_name`, `user_email`; tokens of removed users fail.
-- `internal/policy`: `policy.yaml` loader. Profile by `client_profiles`, then
-  `user_profiles` (email), then default. Per-profile tool allow list, `max_results`,
+- `internal/policy`: `policy.yaml` loader. Profile by `client_profiles` client ID, then
+  `user_profiles` (email), then `client_profiles` client name (self-chosen, so never a
+  restriction), then default. Per-profile tool allow list, `max_results`,
   `max_lookback_days`, `github_owners`, `drop` rules (whole objects removed by field
   regex) and `redact` rules (regex masks on every string). Unlisted tools are denied.
 - `internal/tools`: MCP tools. One wrapper (`add`) does caller lookup, policy check,

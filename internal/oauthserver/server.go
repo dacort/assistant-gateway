@@ -31,6 +31,9 @@ const (
 	codeTTL         = 10 * time.Minute
 	accessTokenTTL  = time.Hour
 	refreshTokenTTL = 30 * 24 * time.Hour
+
+	unapprovedClientTTL     = 24 * time.Hour
+	maxRegistrationsPerHour = 100
 )
 
 type Server struct {
@@ -189,6 +192,22 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request) {
 	if len(name) > 100 {
 		name = name[:100]
 	}
+	// Registration is open to anyone, so keep unapproved clients from piling
+	// up: drop those that never got a code or token within a day, and cap new
+	// registrations per hour.
+	now := time.Now().UTC()
+	_, _ = s.db.Exec(`DELETE FROM clients WHERE user_id = '' AND created_at < ?
+	  AND client_id NOT IN (SELECT client_id FROM tokens UNION SELECT client_id FROM codes)`,
+		now.Add(-unapprovedClientTTL).Format(time.RFC3339))
+	var recent int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM clients WHERE created_at >= ?`, now.Add(-time.Hour).Format(time.RFC3339)).Scan(&recent); err != nil {
+		oauthError(w, http.StatusInternalServerError, "server_error", "")
+		return
+	}
+	if recent >= maxRegistrationsPerHour {
+		oauthError(w, http.StatusTooManyRequests, "temporarily_unavailable", "too many client registrations; try again later")
+		return
+	}
 	id := randToken(16)
 	var secret, secretHash string
 	if method != "none" {
@@ -196,7 +215,6 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request) {
 		secretHash = hash(secret)
 	}
 	uris, _ := json.Marshal(req.RedirectURIs)
-	now := time.Now().UTC()
 	if _, err := s.db.Exec(`INSERT INTO clients (client_id, secret_hash, name, redirect_uris, auth_method, created_at) VALUES (?,?,?,?,?,?)`, id, secretHash, name, string(uris), method, now.Format(time.RFC3339)); err != nil {
 		oauthError(w, http.StatusInternalServerError, "server_error", "")
 		return

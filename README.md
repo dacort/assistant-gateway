@@ -231,7 +231,9 @@ Things you'll probably want to change:
   organizations. Without it, assistants can read anything the user's token can.
 - `google_accounts`: limit a profile to some of the connected Google accounts.
 - `client_profiles` and `user_profiles`: give a particular assistant or person a different
-  profile.
+  profile. A client ID mapping wins, then the user's, then a client name. Assistants
+  choose their own names when they register, so a name mapping is a convenience,
+  not a restriction.
 
 On Fly.io the policy file is built into the image, so a change means committing and
 running `fly deploy`. With Docker Compose it's mounted from the repository; edit it and

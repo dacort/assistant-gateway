@@ -132,16 +132,19 @@ func Parse(b []byte) (*File, error) {
 	return &f, nil
 }
 
-// ProfileFor resolves by client ID, then client name, then the user's email
-// address, then falls back to the default profile.
+// ProfileFor resolves by client ID, then the user's email address, then
+// client name, then falls back to the default profile. The client name comes
+// last because the client picks it at registration: a user mapped to a
+// narrower profile must not escape it by naming their assistant after a
+// client mapped to a wider one.
 func (f *File) ProfileFor(clientID, clientName, userEmail string) *Profile {
 	if p, ok := f.ClientProfiles[clientID]; ok {
 		return f.Profiles[p]
 	}
-	if p, ok := f.ClientProfiles[clientName]; ok {
+	if p, ok := f.UserProfiles[strings.ToLower(userEmail)]; ok && userEmail != "" {
 		return f.Profiles[p]
 	}
-	if p, ok := f.UserProfiles[strings.ToLower(userEmail)]; ok && userEmail != "" {
+	if p, ok := f.ClientProfiles[clientName]; ok {
 		return f.Profiles[p]
 	}
 	return f.Profiles[f.DefaultProfile]

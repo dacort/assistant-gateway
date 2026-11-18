@@ -196,7 +196,11 @@ func run(log *slog.Logger) error {
 		w.Write([]byte("assistant-gateway: MCP endpoint at " + mcpURL + "\n"))
 	})
 
-	srv := &http.Server{Addr: addr, Handler: logRequests(log, mux), ReadHeaderTimeout: 10 * time.Second}
+	var handler http.Handler = mux
+	if strings.HasPrefix(publicURL, "https://") {
+		handler = hsts(handler)
+	}
+	srv := &http.Server{Addr: addr, Handler: logRequests(log, handler), ReadHeaderTimeout: 10 * time.Second}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	go func() {
@@ -266,6 +270,15 @@ func openGoogle(publicURL string, conns *connections.Store) (*google.Accounts, e
 		return nil, errors.New("GATEWAY_ENCRYPTION_KEY must be set to store Google tokens")
 	}
 	return google.New(id, secret, publicURL+admin.GoogleCallbackPath, conns), nil
+}
+
+// hsts tells browsers to use HTTPS only, so session cookies and sign-in
+// links never go over plain HTTP after the first visit.
+func hsts(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Strict-Transport-Security", "max-age=31536000")
+		next.ServeHTTP(w, r)
+	})
 }
 
 func logRequests(log *slog.Logger, next http.Handler) http.Handler {

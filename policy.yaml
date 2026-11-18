@@ -67,7 +67,9 @@ profiles:
       - name: magic_link
         pattern: '(?i)https?://\S*(token|reset|verify|magic|login|auth)[=/]\S+'
 
-# Map an OAuth client ID or client name to a profile.
+# Map an OAuth client ID or client name to a profile. Order: client ID, then
+# user_profiles, then client name. Clients choose their own names, so don't
+# rely on a name mapping to restrict anything.
 # client_profiles:
 #   "Claude": default
 
