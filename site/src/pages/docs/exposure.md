@@ -24,26 +24,22 @@ Whatever you choose, the rules are the same.
 5. **Persist the data directory** (`DATA_DIR`, `/data` in the container). It holds the
    SQLite databases and sealed tokens.
 
-## Run the container
+## Run it with Docker Compose
 
-There's no published image yet; build it from the repo:
+From a clone of the repo:
 
 ```bash
-docker build -t assistant-gateway .
-docker run -d --name assistant-gateway --restart unless-stopped \
-  -p 127.0.0.1:8080:8080 -v gateway-data:/data \
-  -e PUBLIC_URL=https://gateway.example.com \
-  -e ADMIN_PASSWORD='...' -e GATEWAY_ENCRYPTION_KEY='...' \
-  -e GOOGLE_CLIENT_ID='...' -e GOOGLE_CLIENT_SECRET='...' \
-  assistant-gateway
+cp .env.example .env    # fill in PUBLIC_URL, the two secrets, the Google client
+docker compose up -d
 ```
 
-The policy is baked in at `/etc/assistant-gateway/policy.yaml`. To use your own without
-rebuilding, mount it and point `POLICY_PATH` at it:
-`-v ./policy.yaml:/etc/gw/policy.yaml:ro -e POLICY_PATH=/etc/gw/policy.yaml`.
+`compose.yaml` builds the image, keeps data in a Docker volume, mounts your
+`policy.yaml` read-only, and listens on `127.0.0.1:8080` only. One of the options below
+provides the public HTTPS front. To upgrade: `git pull && docker compose up -d --build`;
+database changes apply at startup.
 
-Binding to `127.0.0.1` keeps the plain-HTTP port off the network; one of the options
-below provides the HTTPS front.
+Without Docker, `go build` and run the binary with the same environment variables; it
+keeps data in `./data` unless you set `DATA_DIR`.
 
 ## Cloudflare Tunnel
 

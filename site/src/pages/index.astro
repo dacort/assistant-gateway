@@ -10,7 +10,7 @@ open http://localhost:8080`;
 <Base title="assistant-gateway: your mail, read-only, on your terms" current="/">
   <main class="wrap land">
     <section class="hero">
-      <p class="eyebrow">Self-hosted MCP gateway · Go · SQLite</p>
+      <p class="eyebrow">Self-hosted MCP server · Go · SQLite · AGPL-3.0</p>
       <h1>Let Claude and ChatGPT read your mail without handing them the keys.</h1>
       <p class="lede">
         A small server you run yourself. Assistants connect to it as a custom connector.
@@ -18,8 +18,8 @@ open http://localhost:8080`;
         and logs every call they make.
       </p>
       <p class="cta">
-        <a class="btn" href="/docs/deploy/">Deploy on Fly →</a>
-        <a href="/docs/">Read the manual</a>
+        <a class="btn primary" href="/docs/deploy/">Deploy on Fly</a>
+        <a class="btn" href="/docs/">Read the docs</a>
       </p>
     </section>
 
@@ -46,12 +46,12 @@ open http://localhost:8080`;
 
     <section class="shots">
       <figure class="shot">
-        <img src="/screenshots/audit.png" alt="Audit log showing calls from Claude" width="960" loading="lazy" />
-        <figcaption>FIG. 1 · The audit log, per assistant</figcaption>
+        <img src="/screenshots/audit.png" alt="Audit log showing calls from Claude" width="1200" loading="lazy" />
+        <figcaption>Activity: every call, per assistant</figcaption>
       </figure>
       <figure class="shot">
-        <img src="/screenshots/consent.png" alt="Consent page asking whether to connect Claude" width="960" loading="lazy" />
-        <figcaption>FIG. 2 · You approve each assistant on your own server</figcaption>
+        <img src="/screenshots/consent.png" alt="Consent page asking whether to connect Claude" width="1200" loading="lazy" />
+        <figcaption>You approve each assistant on your own server</figcaption>
       </figure>
     </section>
 
@@ -75,35 +75,30 @@ open http://localhost:8080`;
 </Base>
 
 <style>
-  .land { padding: 40px 16px 64px; }
-  .eyebrow { font: .78rem var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--signal); margin: 0 0 12px; }
-  .hero h1 { font: 700 clamp(1.9rem, 4.6vw, 3rem)/1.08 var(--sans); letter-spacing: -.02em; max-width: 20ch; margin: 0 0 16px; }
-  .hero .lede { font-size: 1.12rem; color: var(--muted); max-width: 60ch; margin: 0 0 24px; }
-  .cta { display: flex; gap: 20px; align-items: center; flex-wrap: wrap; font: .95rem var(--mono); }
-  .btn { background: var(--ink); color: var(--paper); padding: 10px 16px; text-decoration: none; }
-  .btn:hover { background: var(--signal); color: var(--paper); }
-  .diagram { margin: 40px 0; font-size: .9rem; border-left: 3px solid var(--signal); background: var(--sheet) !important; }
-  .diagram b { color: var(--signal); }
-  .specs { display: grid; grid-template-columns: repeat(4, 1fr); border-top: 2px solid var(--ink); }
-  .specs div { padding: 14px 16px 6px 0; }
-  .specs div + div { border-left: 1px solid var(--rule); padding-left: 16px; }
-  .specs h2 { font: 700 1rem var(--sans); margin: 0 0 6px; }
-  .specs h2 span { font: 400 .8rem var(--mono); color: var(--signal); margin-right: 6px; }
-  .specs p { margin: 0; color: var(--muted); font-size: .94rem; }
-  .shots { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; margin: 48px 0; }
+  .land { padding-top: 48px; padding-bottom: 64px; display: grid; gap: 40px; }
+  .eyebrow { font-size: 13px; color: var(--muted); margin: 0 0 12px; }
+  .hero h1 { font-size: clamp(30px, 4.4vw, 44px); line-height: 1.12; letter-spacing: -.02em; max-width: 22ch; margin: 0 0 16px; }
+  .hero .lede { font-size: 17px; color: var(--muted); max-width: 62ch; margin: 0 0 24px; }
+  .cta { display: flex; gap: 10px; flex-wrap: wrap; margin: 0; }
+  .diagram { margin: 0; font-size: 13px; }
+  .specs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
+  .specs div { background: var(--surface); border: 1.5px solid var(--line); border-radius: var(--radius); padding: 16px; }
+  .specs h2 { font-size: 16px; margin: 0 0 6px; display: flex; gap: 10px; align-items: center; }
+  .specs h2 span { font: 600 12px var(--mono); color: var(--accent); background: var(--accent-soft); border-radius: 6px; padding: 2px 6px; }
+  .specs p { margin: 0; color: var(--muted); font-size: 14px; }
+  .shots { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; }
   .shot { margin: 0; }
-  .two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 40px; border-top: 2px solid var(--ink); padding-top: 8px; }
-  .two h2 { font: 700 1.1rem var(--sans); }
+  .two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; }
+  .two > div { background: var(--surface); border: 1.5px solid var(--line); border-radius: var(--radius); padding: 4px 20px 16px; min-width: 0; }
+  .two h2 { font-size: 17px; }
+  .two table { border: 0; border-radius: 0; }
+  .two td { padding-left: 0; }
   .two td:first-child { font-weight: 600; white-space: nowrap; }
-  .two code { white-space: nowrap; }
-  .muted { color: var(--muted); font-size: .94rem; }
-  @media (max-width: 820px) {
-    .specs { grid-template-columns: 1fr 1fr; }
-    .specs div:nth-child(3) { border-left: 0; padding-left: 0; }
+  .two td code { white-space: nowrap; }
+  .muted { color: var(--muted); font-size: 14px; }
+  @media (max-width: 900px) {
+    .specs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .shots, .two { grid-template-columns: minmax(0, 1fr); }
   }
-  @media (max-width: 480px) {
-    .specs { grid-template-columns: 1fr; }
-    .specs div + div { border-left: 0; padding-left: 0; border-top: 1px solid var(--rule); }
-  }
+  @media (max-width: 480px) { .specs { grid-template-columns: minmax(0, 1fr); } }
 </style>

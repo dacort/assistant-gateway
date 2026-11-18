@@ -21,7 +21,7 @@ After setup you land on **Passkeys**. Add one per device or password manager. Fr
 on `/login` signs you in with one tap.
 
 <figure>
-  <img src="/screenshots/passkeys.png" alt="Passkeys page listing one passkey named MacBook" width="960" />
+  <img src="/screenshots/passkeys.png" alt="Passkeys page listing one passkey named MacBook" width="1200" />
   <figcaption>/account/passkeys</figcaption>
 </figure>
 
@@ -29,7 +29,7 @@ Passkeys belong to the gateway's hostname. Moving to a new `PUBLIC_URL` means ad
 again (sign in with an email link or the admin password to do it).
 
 <figure>
-  <img src="/screenshots/login.png" alt="Sign-in page with a passkey button and an email link form" width="960" />
+  <img src="/screenshots/login.png" alt="Sign-in page with a passkey button and an email link form" width="1200" />
   <figcaption>/login</figcaption>
 </figure>
 
@@ -54,18 +54,18 @@ Resend or Postmark work too.
 Ten wrong attempts in 15 minutes lock password sign-in for everyone for a while;
 passkeys and email links keep working.
 
-## Household members
+## Inviting people
 
-The owner invites people from **Household**. An invite is a one-time link valid for seven
+The owner invites people from **People**. An invite is a one-time link valid for seven
 days, emailed if SMTP is set up and always shown on the page so you can send it yourself.
 
 <figure>
-  <img src="/screenshots/household.png" alt="Household page with an invite link ready to copy" width="960" />
-  <figcaption>/account/household after creating an invite</figcaption>
+  <img src="/screenshots/household.png" alt="People page with an invite link ready to copy" width="1200" />
+  <figcaption>People, after creating an invite</figcaption>
 </figure>
 
 Each member connects their own Google accounts and GitHub token, approves their own
-assistants, and has their own audit log. The owner can remove a member, which deletes
+assistants, and has their own Activity page. The owner can remove a member, which deletes
 their connected accounts and cuts off their assistants, but can't read their calls:
 audit rows hold arguments such as mail searches. Give a member a stricter policy with
 `user_profiles` (see [Policy](/docs/policy/)).

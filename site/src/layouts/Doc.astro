@@ -12,7 +12,7 @@ const num = (n: number) => String(n).padStart(2, '0');
 <Base title={`${frontmatter.title} · assistant-gateway`} description={frontmatter.lede} current="/docs/">
   <div class="wrap docs">
     <nav class="toc" aria-label="Chapters">
-      <p class="label">Manual</p>
+      <p class="label">Docs</p>
       <ol>
         {chapters.map((c, n) => (
           <li><a href={c.href} aria-current={n === i ? 'page' : undefined}><b>{num(n)}</b>{c.title}</a></li>
@@ -20,7 +20,7 @@ const num = (n: number) => String(n).padStart(2, '0');
       </ol>
     </nav>
     <article style={`--chap: "${num(i)}"`}>
-      <p class="eyebrow">Chapter {num(i)}</p>
+      <p class="eyebrow">{num(i)}</p>
       <h1>{frontmatter.title}</h1>
       {frontmatter.lede && <p class="lede">{frontmatter.lede}</p>}
       <slot />

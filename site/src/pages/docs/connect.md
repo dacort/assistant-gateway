@@ -14,12 +14,12 @@ whether to let it in. If you aren't signed in, it asks you to sign in first and 
 comes back here.
 
 <figure>
-  <img src="/screenshots/consent.png" alt="Consent page titled Connect Claude, with Allow and Deny buttons" width="960" />
+  <img src="/screenshots/consent.png" alt="Consent page titled Connect Claude, with Allow and Deny buttons" width="1200" />
   <figcaption>/authorize, as Claude sees it</figcaption>
 </figure>
 
 The assistant belongs to whoever approves it. It gets that person's accounts and policy
-profile, and its calls appear in that person's audit log only.
+profile, and its calls appear on that person's **Activity** page only.
 
 ## Claude
 
@@ -40,10 +40,10 @@ chat to connect to an MCP URL.
 
 ## Disconnecting
 
-**Your account → Your assistants → Disconnect** revokes every token that assistant holds.
+**Home → Assistants → Disconnect** revokes every token that assistant holds.
 It has to be added and approved again to come back.
 
 <figure>
-  <img src="/screenshots/audit.png" alt="Audit log listing whoami, search_mail, list_events and list_prs calls from Claude" width="960" />
-  <figcaption>/account/audit after a few calls</figcaption>
+  <img src="/screenshots/audit.png" alt="Activity page listing whoami, search_mail, list_events and list_prs calls from Claude" width="1200" />
+  <figcaption>Activity, after a few calls</figcaption>
 </figure>

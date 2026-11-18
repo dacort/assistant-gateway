@@ -87,14 +87,14 @@ the refresh tokens are stored sealed.
 
 ## Connect your accounts
 
-Sign in, open **Your account**, and click **Connect a Google account**. Google will warn
+Sign in, and on **Home** click **Connect Google** in the Connections panel. Google will warn
 that the app isn't verified: that's expected for an app only you use. Choose
 **Continue**, approve read-only Gmail and Calendar, and you're returned to the gateway.
 Repeat for each address; the first becomes the default.
 
 <figure>
-  <img src="/screenshots/account.png" alt="Your account page listing two connected Google accounts, a GitHub token form and two connected assistants" width="960" />
-  <figcaption>/account with two Google accounts and two assistants</figcaption>
+  <img src="/screenshots/account.png" alt="Home page with two assistants, two connected Google accounts and the GitHub token form" width="1200" />
+  <figcaption>Home, with two Google accounts and two assistants</figcaption>
 </figure>
 
 ## The seven-day catch

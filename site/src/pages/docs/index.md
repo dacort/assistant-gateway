@@ -9,7 +9,7 @@ lede: One small server sits between your AI assistants and your accounts. It hol
 ```
 Claude / ChatGPT / Muse ──OAuth 2.1──▶ /mcp ──policy──▶ Gmail · Calendar · GitHub
                                          │
-                                         └──▶ audit log  (/account/audit)
+                                         └──▶ audit log  (Activity)
 ```
 
 Assistants add the gateway as a **custom connector** (a remote MCP server). They never

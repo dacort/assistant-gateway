@@ -20,7 +20,7 @@ Leave everything else at "No access".
 
 ## Save it
 
-**Your account → GitHub**, paste the token, **Save token**. It's sealed with
+**Home → Connections → GitHub**, paste the token, **Save token**. It's sealed with
 `GATEWAY_ENCRYPTION_KEY`, the same way Google tokens are, and never shown again.
 
 The owner can instead set `GITHUB_TOKEN` as a secret. That token is the owner's only;

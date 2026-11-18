@@ -8,7 +8,7 @@ lede: Everything is an environment variable. Secrets go in your platform's secre
 
 | Variable | Purpose |
 |---|---|
-| `PUBLIC_URL` | external base URL; the OAuth issuer, passkey domain and base of the Google redirect URI. Default `http://localhost:8080` |
+| `PUBLIC_URL` | external base URL; the OAuth issuer, passkey domain and base of the Google redirect URI. On Fly it defaults to `https://<app>.fly.dev`, elsewhere to `http://localhost:8080` |
 | `ADMIN_PASSWORD` | protects `/setup`; afterwards the owner's fallback sign-in. Without it (and without email) setup is open to the first visitor |
 | `OWNER_EMAIL` | if set, only this address can finish `/setup` |
 | `GATEWAY_ENCRYPTION_KEY` | seals stored Google and GitHub tokens. Required for Google, and for users to save GitHub tokens |
@@ -19,6 +19,7 @@ lede: Everything is an environment variable. Secrets go in your platform's secre
 | `DATA_DIR` | SQLite databases and sealed tokens. Default `./data`, `/data` in the container |
 | `POLICY_PATH` | default `policy.yaml` |
 | `LISTEN_ADDR` | default `:8080` |
+| `GATEWAY_THEME`, `GATEWAY_THEME_DIR` | pick a custom look for the web pages; see `docs/themes.md` in the repo |
 
 ## Data on disk
 

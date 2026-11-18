@@ -14,7 +14,7 @@ export default defineConfig({
   use: {
     browserName: 'chromium',
     headless: !process.env.HEADED,
-    viewport: { width: 960, height: 640 },
+    viewport: { width: 1200, height: 760 },
     deviceScaleFactor: 2,
     colorScheme: 'light',
   },

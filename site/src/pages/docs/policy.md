@@ -8,9 +8,14 @@ lede: policy.yaml decides what every assistant may call and what it never sees. 
 
 A profile is a set of rules. Each call picks one, in this order:
 
-1. `client_profiles`: by OAuth client ID or client name (`"Claude": strict`)
-2. `user_profiles`: by the gateway user's email (`partner@example.com: household`)
-3. `default_profile`
+1. `client_profiles` by OAuth client ID
+2. `user_profiles` by the gateway user's email (`partner@example.com: household`)
+3. `client_profiles` by client name (`"ChatGPT": strict`)
+4. `default_profile`
+
+Client names are chosen by the assistant when it registers, so a name match can loosen
+nothing a user profile restricts. Use client IDs (shown on the consent page, and in Activity
+links) for anything that matters.
 
 Tools a profile doesn't list are denied. `tools/list` is the same for everyone; the
 check happens per call.

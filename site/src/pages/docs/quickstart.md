@@ -26,7 +26,7 @@ Open <http://localhost:8080/>. The first visit goes to `/setup`. Enter your emai
 admin password; whoever finishes this first is the owner.
 
 <figure>
-  <img src="/screenshots/setup.png" alt="The setup page with email and admin password fields and a Create owner account button" width="960" />
+  <img src="/screenshots/setup.png" alt="The setup page with email and admin password fields and a Create owner account button" width="1200" />
   <figcaption>/setup on a fresh gateway</figcaption>
 </figure>
 
@@ -39,10 +39,10 @@ discovery, client registration, consent, PKCE, then MCP calls.
 
 ```bash
 go run ./cmd/smoke -url http://localhost:8080 -password dev \
-  -calls '[{"name":"whoami"},{"name":"list_prs","args":{"repo":"dacort/assistant-gateway"}}]'
+  -calls '[{"name":"whoami"},{"name":"list_prs","args":{"repo":"owner/repo"}}]'
 ```
 
-Then open **Your audit log** to see the calls it made.
+Then open **Activity** to see the calls it made.
 
 > To poke at the tools by hand, run `npx @modelcontextprotocol/inspector`, pick
 > "Streamable HTTP", paste `http://localhost:8080/mcp`, and use **Open Auth Settings →
