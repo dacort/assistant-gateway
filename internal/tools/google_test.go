@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/dacort/assistant-gateway/internal/connections"
@@ -76,9 +77,13 @@ func TestGoogleNotConfigured(t *testing.T) {
 }
 
 // fakePages serves numbered items per account, n per page, total items each.
+// fanOut calls it from one goroutine per account, so counting is locked.
 func fakePages(total map[string]int, calls map[string]int) fetchPage[string] {
+	var mu sync.Mutex
 	return func(_ context.Context, a *google.Account, limit int, token string) ([]string, string, error) {
+		mu.Lock()
 		calls[a.Email]++
+		mu.Unlock()
 		if total[a.Email] < 0 {
 			return nil, "", errors.New("upstream down")
 		}
