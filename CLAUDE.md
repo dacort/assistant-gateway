@@ -54,6 +54,10 @@ on the code.
   pending get the link result.
 - `internal/audit`: append-only SQLite (`/data/audit.db`); UPDATE/DELETE blocked by triggers.
   Rows carry `user_id`; `Filter{Users}` scopes reads (nil = everyone, owner gets `[id, ""]`).
+  `Filter` also takes `Search`, `Result` (allowed/changed/held/denied, see `ResultOf`) and
+  `Since`; `Histogram` feeds the Activity chart. The page itself is `admin/activity.go`
+  (filters are GET params shared with `/account/audit/export`, JSONL); policy limits shown
+  there come from today's `policy.yaml`, not the policy at call time.
 - `internal/login`: users and sign-in, in `/data/login.db`. The first to finish `/setup`
   is the owner (admin password if set, else an email link to `OWNER_EMAIL` if SMTP, else
   open); the owner invites members at `/account/household` (7-day one-time links). Passkeys

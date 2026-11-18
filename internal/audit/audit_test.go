@@ -3,6 +3,7 @@ package audit
 import (
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestAppendOnly(t *testing.T) {
@@ -48,5 +49,68 @@ func TestAppendOnly(t *testing.T) {
 	cs, _ := l.Clients(Filter{})
 	if len(cs) != 3 {
 		t.Fatalf("clients: %+v", cs)
+	}
+}
+
+func TestFiltersAndHistogram(t *testing.T) {
+	l, err := Open(filepath.Join(t.TempDir(), "audit.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	now := time.Date(2026, 11, 18, 12, 30, 0, 0, time.UTC)
+	rows := []Entry{
+		{Time: now.Add(-50 * time.Hour), Tool: "search_mail", Args: `{"query":"old"}`, Decision: "allow"},
+		{Time: now.Add(-3 * time.Hour), Tool: "search_mail", Args: `{"query":"100%_off"}`, Decision: "allow", Redactions: `{"redactions":{"card_number":1}}`},
+		{Time: now.Add(-2 * time.Hour), Tool: "read_thread", Args: `{"thread_id":"x"}`, Decision: "withheld"},
+		{Time: now.Add(-90 * time.Minute), Tool: "read_repo_file", Args: `{}`, Decision: "deny"},
+		{Time: now.Add(-10 * time.Minute), Tool: "list_events", Args: `{"days":7}`, Decision: "allow"},
+	}
+	for _, e := range rows {
+		if err := l.Record(e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	day := now.Add(-24 * time.Hour)
+	for _, c := range []struct {
+		name string
+		f    Filter
+		want int
+	}{
+		{"all", Filter{}, 5},
+		{"since", Filter{Since: day}, 4},
+		{"search tool", Filter{Search: "MAIL"}, 2},
+		{"search args", Filter{Search: "thread_id"}, 1},
+		{"search is literal", Filter{Search: "0%_o"}, 1},
+		{"search wildcard chars", Filter{Search: "%"}, 1},
+		{"allowed", Filter{Result: ResultAllowed}, 2},
+		{"changed", Filter{Result: ResultChanged}, 1},
+		{"held", Filter{Result: ResultHeld}, 1},
+		{"denied", Filter{Result: ResultDenied, Since: day}, 1},
+		{"unknown result is ignored", Filter{Result: "nope"}, 5},
+	} {
+		if n, err := l.Count(c.f); err != nil || n != c.want {
+			t.Errorf("%s: got %d (%v), want %d", c.name, n, err, c.want)
+		}
+	}
+	if page, _ := l.Page(Filter{}, 2, 1); len(page) != 2 || page[0].Tool != "read_repo_file" {
+		t.Fatalf("page: %+v", page)
+	}
+	b, err := l.Histogram(Filter{}, now.Add(-4*time.Hour), now, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(b) != 5 || !b[0].Start.Equal(now.Add(-4*time.Hour).Truncate(time.Hour)) {
+		t.Fatalf("buckets: %+v", b)
+	}
+	var got Bucket
+	for _, x := range b {
+		got.Allowed += x.Allowed
+		got.Changed += x.Changed
+		got.Held += x.Held
+		got.Denied += x.Denied
+	}
+	if got.Allowed != 1 || got.Changed != 1 || got.Held != 1 || got.Denied != 1 {
+		t.Fatalf("histogram totals: %+v", got)
 	}
 }

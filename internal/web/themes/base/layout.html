@@ -61,13 +61,16 @@ function show(msg) { const e = document.getElementById('err'); if (e) e.textCont
 </script>{{block "page-script" .}}{{end}}{{end}}
 
 {{/* local-times rewrites <time data-local> from UTC into the viewer's time zone and
-   locale. "short" is a date and time, "ago" is relative for the last week. Without
+   locale. "short" is a date and time, "ago" is relative for the last week, "hour"
+   and "day" label chart ticks. Without
    JavaScript the UTC text stays. */}}
 {{define "local-times"}}<script>
 (() => {
   const short = new Intl.DateTimeFormat(undefined, {month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'});
   const full = new Intl.DateTimeFormat(undefined, {dateStyle: 'full', timeStyle: 'long'});
   const rel = new Intl.RelativeTimeFormat(undefined, {numeric: 'auto'});
+  const hour = new Intl.DateTimeFormat(undefined, {hour: 'numeric'});
+  const day = new Intl.DateTimeFormat(undefined, {month: 'short', day: 'numeric'});
   const ago = d => {
     const s = (d - Date.now()) / 1000;
     if (s > -60) return 'just now';
@@ -80,7 +83,8 @@ function show(msg) { const e = document.getElementById('err'); if (e) e.textCont
   for (const el of document.querySelectorAll('time[data-local]')) {
     const d = new Date(el.dateTime);
     if (isNaN(d)) continue;
-    el.textContent = el.dataset.local === 'ago' ? ago(d) : short.format(d);
+    const kind = el.dataset.local;
+    el.textContent = kind === 'ago' ? ago(d) : kind === 'hour' ? hour.format(d) : kind === 'day' ? day.format(d) : short.format(d);
     el.title = full.format(d);
   }
 })();

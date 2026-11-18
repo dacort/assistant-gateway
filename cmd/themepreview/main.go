@@ -11,9 +11,15 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"math/rand"
 	"net/http"
+	"os"
+	"path/filepath"
 	"time"
 
+	"github.com/dacort/assistant-gateway/internal/admin"
+	"github.com/dacort/assistant-gateway/internal/audit"
+	"github.com/dacort/assistant-gateway/internal/policy"
 	"github.com/dacort/assistant-gateway/internal/web"
 )
 
@@ -21,7 +27,13 @@ func main() {
 	theme := flag.String("theme", "base", "theme name")
 	dir := flag.String("dir", "", "folder of user themes (GATEWAY_THEME_DIR)")
 	addr := flag.String("addr", "localhost:8090", "listen address")
+	polPath := flag.String("policy", "policy.yaml", "policy file, for limits on the Activity page")
 	flag.Parse()
+	calls, err := sampleLog(time.Now())
+	if err != nil {
+		log.Fatal(err)
+	}
+	pol, _ := policy.Load(*polPath)
 	r, err := web.New(web.Options{Theme: *theme, Dir: *dir, Dev: true})
 	if err != nil {
 		log.Fatal(err)
@@ -32,6 +44,14 @@ func main() {
 	for _, s := range samples() {
 		mux.HandleFunc("GET "+s.path, func(w http.ResponseWriter, req *http.Request) {
 			p := s.page
+			if s.name == "audit" {
+				v, err := admin.ActivityView(calls, pol, req, time.Now())
+				if err != nil {
+					http.Error(w, err.Error(), 500)
+					return
+				}
+				p.Data = v
+			}
 			if s.signedIn {
 				p.Me = me
 			}
@@ -58,24 +78,6 @@ type sample struct {
 func samples() []sample {
 	now := time.Date(2026, 11, 18, 3, 24, 11, 0, time.UTC)
 	ago := func(d time.Duration) time.Time { return now.Add(-d) }
-	audit := []web.AuditEntry{
-		{Time: ago(0), ClientID: "c_7f3a9d21e4b0", ClientName: "Claude", Profile: "default", Tool: "search_mail",
-			Args: `{"account":"damon@work.example","query":"from:stripe invoice"}`, Decision: "allow", Items: 12, Bytes: 8113, Redactions: "card_number:2", DurationMS: 142},
-		{Time: ago(13 * time.Second), ClientID: "c_7f3a9d21e4b0", ClientName: "Claude", Profile: "default", Tool: "list_events",
-			Args: `{"days":7}`, Decision: "allow", Items: 23, Bytes: 6420, DurationMS: 311},
-		{Time: ago(2*time.Minute + 31*time.Second), ClientID: "c_19be04aa7c55", ClientName: "ChatGPT", Profile: "default", Tool: "read_repo_file",
-			Args: `{"repo":"torvalds/linux","path":"README"}`, Decision: "deny", Reason: "owner torvalds not in github_owners", DurationMS: 2},
-		{Time: ago(5*time.Minute + 9*time.Second), ClientID: "c_7f3a9d21e4b0", ClientName: "Claude", Profile: "default", Tool: "search_mail",
-			Args: `{"query":"verification code"}`, Decision: "withheld", Reason: "dropped 4: sign_in_code", Bytes: 212, DurationMS: 188},
-		{Time: ago(11*time.Minute + 44*time.Second), ClientID: "c_7f3a9d21e4b0", ClientName: "Claude", Profile: "default", Tool: "read_pr",
-			Args: `{"repo":"dacort/assistant-gateway","number":3}`, Decision: "allow", Items: 1, Bytes: 11872, DurationMS: 402},
-		{Time: ago(18 * time.Minute), ClientID: "c_7f3a9d21e4b0", ClientName: "Claude", Profile: "default", Tool: "approval",
-			Args: `{"id":"ap_2c1","rule":"sign_in_code","tool":"read_thread"}`, Decision: "approved", DurationMS: 0},
-		{Time: ago(25*time.Minute + 27*time.Second), ClientID: "c_e2d5f0c3318a", ClientName: "Muse", Profile: "default", Tool: "whoami",
-			Args: `{}`, Decision: "allow", Items: 1, Bytes: 388, DurationMS: 1},
-		{Time: ago(41 * time.Minute), ClientID: "c_19be04aa7c55", ClientName: "ChatGPT", Profile: "default", Tool: "list_prs",
-			Args: `{"repo":"dacort/assistant-gateway","state":"open"}`, Decision: "allow", Items: 4, Bytes: 2210, DurationMS: 288},
-	}
 	consent := web.ConsentView{ClientName: "Claude", ClientID: "c_7f3a9d21e4b0", Redirect: "https://claude.ai/api/mcp/auth_callback",
 		SignedIn: true, Hidden: map[string]string{"client_id": "c_7f3a9d21e4b0"}}
 	return []sample{
@@ -94,7 +96,7 @@ func samples() []sample {
 			},
 			AuditPath: "/account/audit", RevokePath: "/account/clients/revoke",
 		}}},
-		{"/account/audit", "audit", true, web.Page{Title: "Your audit log", Data: web.AuditView{Heading: "Your audit log", AuditPath: "/account/audit", Entries: audit}}},
+		{"/account/audit", "audit", true, web.Page{Title: "Activity"}},
 		{"/account/passkeys", "passkeys", true, web.Page{Title: "Passkeys", Data: web.PasskeysView{Email: "damon@example.net", Passkeys: []web.Passkey{
 			{ID: "p1", Name: "MacBook", Created: time.Date(2026, 11, 3, 0, 0, 0, 0, time.UTC), LastUsed: ago(26 * time.Hour)},
 			{ID: "p2", Name: "iPhone", Created: time.Date(2026, 11, 3, 0, 0, 0, 0, time.UTC)},
@@ -115,4 +117,72 @@ func samples() []sample {
 		{"/message", "message", false, web.Page{Title: "Check your email", Data: web.MessageView{
 			Message: "If that address has an account here, a sign-in link is on its way. It works once and expires in 15 minutes."}}},
 	}
+}
+
+// sampleLog is a throwaway audit log: the calls shown in the design mocks,
+// plus a week of background calls so the chart and paging have something
+// to show.
+func sampleLog(now time.Time) (*audit.Log, error) {
+	dir, err := os.MkdirTemp("", "themepreview")
+	if err != nil {
+		return nil, err
+	}
+	l, err := audit.Open(filepath.Join(dir, "audit.db"))
+	if err != nil {
+		return nil, err
+	}
+	const claude, chatgpt, muse = "c_7f3a9d21e4b0", "c_19be04aa7c55", "c_e2d5f0c3318a"
+	names := map[string]string{claude: "Claude", chatgpt: "ChatGPT", muse: "Muse"}
+	rng := rand.New(rand.NewSource(1))
+	type call struct {
+		tool, args, decision, reason, red string
+		n, b                              int
+	}
+	routine := []call{
+		{"search_mail", `{"query":"from:school newsletter"}`, "allow", "", "", 6, 4100},
+		{"list_events", `{"days":1}`, "allow", "", "", 5, 2300},
+		{"read_thread", `{"thread_id":"18c2f0a9"}`, "allow", "", "", 1, 5200},
+		{"list_prs", `{"repo":"dacort/assistant-gateway","state":"open"}`, "allow", "", "", 3, 1900},
+		{"read_thread", `{"thread_id":"18c2f7b1"}`, "allow", "", `{"redactions":{"card_number":1}}`, 1, 4400},
+		{"search_mail", `{"query":"password reset"}`, "allow", "", `{"dropped":{"password_reset":2}}`, 0, 300},
+		{"read_repo_file", `{"repo":"someone/else","path":"go.mod"}`, "deny", "owner someone not in github_owners", "", 0, 0},
+		{"read_thread", `{"thread_id":"18c30d44"}`, "withheld", "sign_in_code", `{"root_dropped":"sign_in_code"}`, 0, 180},
+	}
+	// Fewer calls overnight, so the chart has a shape.
+	for t := now.Add(-7 * 24 * time.Hour); t.Before(now.Add(-time.Hour)); t = t.Add(time.Duration(10+rng.Intn(50)) * time.Minute) {
+		if h := t.UTC().Hour(); h >= 7 && h < 13 && rng.Intn(3) > 0 {
+			continue
+		}
+		c := routine[rng.Intn(len(routine)-3)]
+		if rng.Intn(10) == 0 {
+			c = routine[len(routine)-3+rng.Intn(3)]
+		}
+		id := []string{claude, claude, claude, chatgpt, muse}[rng.Intn(5)]
+		if err := l.Record(audit.Entry{Time: t, ClientID: id, ClientName: names[id], Profile: "default", Tool: c.tool, Args: c.args,
+			Decision: c.decision, Reason: c.reason, ResultN: c.n, ResultB: c.b, Redactions: c.red, DurationMS: int64(80 + rng.Intn(400))}); err != nil {
+			return nil, err
+		}
+	}
+	recent := []struct {
+		ago time.Duration
+		id  string
+		c   call
+		ms  int64
+	}{
+		{41 * time.Minute, chatgpt, call{"list_prs", `{"repo":"dacort/assistant-gateway","state":"open"}`, "allow", "", "", 4, 2210}, 288},
+		{25*time.Minute + 27*time.Second, muse, call{"whoami", `{}`, "allow", "", "", 1, 388}, 1},
+		{18 * time.Minute, claude, call{"approval", `{"id":"ap_2c1","rule":"sign_in_code","tool":"read_thread"}`, "approved", "", "", 0, 0}, 0},
+		{11*time.Minute + 44*time.Second, claude, call{"read_pr", `{"repo":"dacort/assistant-gateway","number":3}`, "allow", "", "", 1, 11872}, 402},
+		{5*time.Minute + 9*time.Second, claude, call{"search_mail", `{"query":"verification code"}`, "allow", "", `{"dropped":{"sign_in_code":4}}`, 0, 212}, 188},
+		{2*time.Minute + 31*time.Second, chatgpt, call{"read_repo_file", `{"repo":"torvalds/linux","path":"README"}`, "deny", "owner torvalds not in github_owners", "", 0, 0}, 2},
+		{13 * time.Second, claude, call{"list_events", `{"days":7}`, "allow", "", "", 23, 6420}, 311},
+		{0, claude, call{"search_mail", `{"account":"damon@work.example","query":"from:stripe invoice"}`, "allow", "", `{"redactions":{"card_number":2}}`, 12, 8113}, 142},
+	}
+	for _, r := range recent {
+		if err := l.Record(audit.Entry{Time: now.Add(-r.ago), ClientID: r.id, ClientName: names[r.id], Profile: "default", Tool: r.c.tool,
+			Args: r.c.args, Decision: r.c.decision, Reason: r.c.reason, ResultN: r.c.n, ResultB: r.c.b, Redactions: r.c.red, DurationMS: r.ms}); err != nil {
+			return nil, err
+		}
+	}
+	return l, nil
 }

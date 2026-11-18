@@ -45,7 +45,7 @@ earlier one. So a theme can be:
 - **Only CSS.** `static/theme.css` loads after base's, so it can change the
   CSS variables (`--bg`, `--fg`, `--acc`, `--font`...) or restyle anything.
 - **Only wording.** `labels` in `theme.json` change text used through
-  `{{label "nav.audit"}}`, such as nav names. Templates also get `date`, `datetime`, `iso`, `add` and `active`. See base's `theme.json` for the keys.
+  `{{label "nav.audit"}}`, such as nav names. Templates also get `date`, `datetime`, `iso`, `kb`, `add` and `active`. See base's `theme.json` for the keys.
 - **A new layout.** Redefine `app` (signed-in pages) or `card` (sign-in,
   setup, consent) in `layout.html`. Smaller pieces such as `nav` and `head` can be
   replaced on their own.

@@ -86,6 +86,27 @@ func (l *Log) Record(e Entry) error {
 type Filter struct {
 	Users    []string
 	ClientID string
+	// Search matches tool or arguments (case-insensitive substring).
+	Search string
+	// Result is one of the Result* groups below; "" means all.
+	Result string
+	// Since keeps calls at or after this time; zero means all time.
+	Since time.Time
+}
+
+// Result groups for Filter.Result, as shown on the Activity page.
+const (
+	ResultAllowed = "allowed" // allowed, nothing changed
+	ResultChanged = "changed" // allowed, but some content masked or removed
+	ResultHeld    = "held"    // withheld or waiting for approval
+	ResultDenied  = "denied"  // denied or failed
+)
+
+var resultSQL = map[string]string{
+	ResultAllowed: "decision = 'allow' AND redactions = ''",
+	ResultChanged: "decision = 'allow' AND redactions != ''",
+	ResultHeld:    "decision IN ('withheld','approval_required')",
+	ResultDenied:  "decision IN ('deny','error')",
 }
 
 func (f Filter) where() (string, []any) {
@@ -104,6 +125,19 @@ func (f Filter) where() (string, []any) {
 		conds = append(conds, "client_id = ?")
 		args = append(args, f.ClientID)
 	}
+	if f.Search != "" {
+		like := "%" + strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(f.Search) + "%"
+		conds = append(conds, `(tool LIKE ? ESCAPE '\' OR args LIKE ? ESCAPE '\')`)
+		args = append(args, like, like)
+	}
+	if c, ok := resultSQL[f.Result]; ok {
+		conds = append(conds, "("+c+")")
+	}
+	if !f.Since.IsZero() {
+		// ts is RFC3339Nano in UTC, so string order is time order.
+		conds = append(conds, "ts >= ?")
+		args = append(args, f.Since.UTC().Format(time.RFC3339Nano))
+	}
 	if len(conds) == 0 {
 		return "", nil
 	}
@@ -112,12 +146,17 @@ func (f Filter) where() (string, []any) {
 
 // Recent returns the newest entries first.
 func (l *Log) Recent(f Filter, limit int) ([]Entry, error) {
+	return l.Page(f, limit, 0)
+}
+
+// Page returns up to limit entries, newest first, skipping offset.
+func (l *Log) Page(f Filter, limit, offset int) ([]Entry, error) {
 	q := `SELECT id, ts, user_id, client_id, client_name, profile, tool, args, decision, reason,
 	  result_count, result_bytes, redactions, duration_ms FROM calls`
 	where, args := f.where()
 	q += where
-	q += ` ORDER BY id DESC LIMIT ?`
-	args = append(args, limit)
+	q += ` ORDER BY id DESC LIMIT ? OFFSET ?`
+	args = append(args, limit, offset)
 	rows, err := l.db.Query(q, args...)
 	if err != nil {
 		return nil, err
@@ -135,6 +174,77 @@ func (l *Log) Recent(f Filter, limit int) ([]Entry, error) {
 		out = append(out, e)
 	}
 	return out, rows.Err()
+}
+
+// Count returns how many entries match f.
+func (l *Log) Count(f Filter) (int, error) {
+	where, args := f.where()
+	var n int
+	err := l.db.QueryRow(`SELECT COUNT(*) FROM calls`+where, args...).Scan(&n)
+	return n, err
+}
+
+// Bucket counts calls in one time slot by result group.
+type Bucket struct {
+	Start                          time.Time
+	Allowed, Changed, Held, Denied int
+}
+
+// Histogram counts matching calls per slot of width step, from since to
+// until. Slots are aligned to step in UTC; empty slots are included.
+func (l *Log) Histogram(f Filter, since, until time.Time, step time.Duration) ([]Bucket, error) {
+	since = since.UTC().Truncate(step)
+	f.Since = since
+	where, args := f.where()
+	rows, err := l.db.Query(`SELECT ts, decision, redactions FROM calls`+where, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	n := int(until.Sub(since)/step) + 1
+	out := make([]Bucket, n)
+	for i := range out {
+		out[i].Start = since.Add(time.Duration(i) * step)
+	}
+	for rows.Next() {
+		var ts, decision, red string
+		if err := rows.Scan(&ts, &decision, &red); err != nil {
+			return nil, err
+		}
+		t, err := time.Parse(time.RFC3339Nano, ts)
+		if err != nil {
+			continue
+		}
+		i := int(t.Sub(since) / step)
+		if i < 0 || i >= n {
+			continue
+		}
+		switch ResultOf(decision, red) {
+		case ResultAllowed:
+			out[i].Allowed++
+		case ResultChanged:
+			out[i].Changed++
+		case ResultHeld:
+			out[i].Held++
+		default:
+			out[i].Denied++
+		}
+	}
+	return out, rows.Err()
+}
+
+// ResultOf puts a call in one of the Result groups.
+func ResultOf(decision, redactions string) string {
+	switch decision {
+	case "allow", "approved":
+		if redactions != "" {
+			return ResultChanged
+		}
+		return ResultAllowed
+	case "withheld", "approval_required", "pending":
+		return ResultHeld
+	}
+	return ResultDenied
 }
 
 type ClientSummary struct {

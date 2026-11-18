@@ -252,6 +252,13 @@ func (r *Renderer) funcs() template.FuncMap {
 		"date":     func(t time.Time) string { return t.UTC().Format("2006-01-02") },
 		"datetime": func(t time.Time) string { return t.UTC().Format("2006-01-02 15:04:05") },
 		"add":      func(a, b int) int { return a + b },
+		// kb is a byte count for people: "812 B", "8.1 KB".
+		"kb": func(n int) string {
+			if n < 1000 {
+				return fmt.Sprintf("%d B", n)
+			}
+			return strings.TrimSuffix(fmt.Sprintf("%.1f", float64(n)/1000), ".0") + " KB"
+		},
 		// iso is for <time datetime>; local-times turns it into the viewer's zone.
 		"iso": func(t time.Time) string { return t.UTC().Format(time.RFC3339) },
 		// active is for nav: true when the current path is (or is under) p.

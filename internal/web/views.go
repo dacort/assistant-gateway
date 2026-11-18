@@ -139,27 +139,76 @@ type Assistant struct {
 	LastCall   time.Time // zero if never called
 }
 
-// "audit": the activity log.
+// "audit": the activity log. Filters are plain GET parameters (q, result,
+// client, range, page) so links and the export share them.
 type AuditView struct {
-	Heading   string
-	Client    string // client ID filter, if any
-	AuditPath string
-	Entries   []AuditEntry
+	Heading    string
+	AuditPath  string
+	ExportURL  string // the same filters, as JSONL
+	Client     string // client ID filter, if any
+	Query      string // search text
+	Result     string // "" | allowed | changed | held | denied
+	Range      string // 24h | 7d | 30d | all
+	Assistants []Option
+	Results    []Option
+	Ranges     []Option
+	Chart      *Chart // nil when the range has no chart
+	Entries    []AuditEntry
+	Total      int // entries matching the filters
+	From, To   int // 1-based positions of this page's first and last entry
+	PrevURL    string
+	NextURL    string
+}
+
+// Option is one choice in a filter menu.
+type Option struct {
+	Value, Label string
+}
+
+// Chart is a bar per time slot. Heights are percentages of the tallest bar.
+type Chart struct {
+	Step  string // "hour" or "day": how to label ticks
+	Per   string // the width of a bar, e.g. "hour", "4 hours"
+	Bars  []Bar
+	Ticks []Bar // a few bars to label under the chart
+	Max   int
+}
+
+type Bar struct {
+	Start time.Time
+	Total int
+	// Body is allowed and changed calls; Held and Denied sit on top as caps.
+	Body, Held, Denied float64
+	Label              string // for screen readers and tooltips
 }
 
 type AuditEntry struct {
+	ID         int64
 	Time       time.Time
 	ClientID   string
 	ClientName string
 	Profile    string
 	Tool       string
-	Args       string
-	Decision   string // allow | deny | error | withheld | approved | denied
+	Args       string // raw JSON
+	ArgList    []KV   // Args, one per key
+	Summary    string // a short reading of Args for the table, "" if none
+	Decision   string // allow | deny | error | withheld | approval_required | approved | denied
 	Reason     string
+	Status     string // ok | warn | bad: the colour of the result
+	Result     string // e.g. "12 threads", "Denied", "Waiting for you"
+	Changes    []KV   // e.g. {"Masked", "card_number ×2"}
 	Items      int
 	Bytes      int
+	MaxBytes   int // the tool's response budget under today's policy, 0 if unknown
+	BytesPct   int
+	Limits     string // today's policy limits for this tool, e.g. "25 results, 365 days"
 	Redactions string
 	DurationMS int64
+}
+
+// KV is one labelled value.
+type KV struct {
+	Key, Value string
 }
 
 // "approval": releasing one withheld item. Locked: themes restyle it but

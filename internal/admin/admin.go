@@ -19,6 +19,7 @@ import (
 	"github.com/dacort/assistant-gateway/internal/google"
 	"github.com/dacort/assistant-gateway/internal/login"
 	"github.com/dacort/assistant-gateway/internal/oauthserver"
+	"github.com/dacort/assistant-gateway/internal/policy"
 	"github.com/dacort/assistant-gateway/internal/web"
 )
 
@@ -29,6 +30,7 @@ type Admin struct {
 	GitHub    *github.Accounts
 	Approvals *approval.Store
 	Login     *login.Server
+	Policy    *policy.File  // for today's limits on the Activity page; nil hides them
 	Secure    bool          // set cookies Secure (true when served over HTTPS)
 	Web       *web.Renderer // nil means the base theme
 }
@@ -40,6 +42,7 @@ func (a *Admin) Routes(mux *http.ServeMux) {
 	m := a.Member
 	mux.Handle("GET /account", m(http.HandlerFunc(a.account)))
 	mux.Handle("GET /account/audit", m(http.HandlerFunc(a.myAudit)))
+	mux.Handle("GET /account/audit/export", m(http.HandlerFunc(a.myAuditExport)))
 	mux.Handle("POST /account/clients/revoke", m(http.HandlerFunc(a.revokeMine)))
 	mux.Handle("POST /account/google/default", m(http.HandlerFunc(a.googleDefault)))
 	mux.Handle("POST /account/google/disconnect", m(http.HandlerFunc(a.googleDisconnect)))
@@ -183,27 +186,6 @@ func (a *Admin) renderAccount(w http.ResponseWriter, r *http.Request, status int
 		v.GitHub.CanStore = a.GitHub.CanStore()
 	}
 	a.render(w, r, status, "account", "Your account", errMsg, v)
-}
-
-func (a *Admin) myAudit(w http.ResponseWriter, r *http.Request) {
-	me := login.UserFrom(r.Context())
-	a.renderAudit(w, r, "Your audit log", "/account/audit", audit.Filter{Users: auditUsers(me)})
-}
-
-func (a *Admin) renderAudit(w http.ResponseWriter, r *http.Request, heading, path string, f audit.Filter) {
-	f.ClientID = r.URL.Query().Get("client")
-	entries, err := a.Audit.Recent(f, 200)
-	if err != nil {
-		http.Error(w, err.Error(), 500)
-		return
-	}
-	v := web.AuditView{Heading: heading, Client: f.ClientID, AuditPath: path, Entries: make([]web.AuditEntry, 0, len(entries))}
-	for _, e := range entries {
-		v.Entries = append(v.Entries, web.AuditEntry{Time: e.Time, ClientID: e.ClientID, ClientName: e.ClientName, Profile: e.Profile,
-			Tool: e.Tool, Args: e.Args, Decision: e.Decision, Reason: e.Reason, Items: e.ResultN, Bytes: e.ResultB,
-			Redactions: e.Redactions, DurationMS: e.DurationMS})
-	}
-	a.render(w, r, http.StatusOK, "audit", heading, "", v)
 }
 
 func (a *Admin) revokeMine(w http.ResponseWriter, r *http.Request) {

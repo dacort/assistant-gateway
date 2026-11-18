@@ -1,18 +1,58 @@
 {{define "page"}}{{template "app" .}}{{end}}
 {{define "content"}}{{with .Data}}
-<header class="ph"><h1>{{label "nav.audit"}}</h1><p class="sub">Every call your assistants made, newest first.{{if .Client}} Showing one assistant. <a href="{{.AuditPath}}">Show all</a>{{end}}</p></header>
+<header class="ph ph-row"><div class="grow"><h1>{{label "nav.audit"}}</h1><p class="sub">Every call your assistants made, newest first.</p></div>
+<a class="btn" href="{{.ExportURL}}" download>Export JSONL</a></header>
+
+{{with .Chart}}<section class="panel chart" aria-label="Calls per {{.Per}}">
+  <div class="bars" role="list">{{range .Bars}}<div class="bar" role="listitem" title="{{.Label}}"><span class="sr"><time datetime="{{iso .Start}}" data-local="short">{{.Start.UTC.Format "Jan 2, 15:04"}} UTC</time>: {{.Label}}</span>
+    {{if .Denied}}<i class="cap bad" style="height:{{printf "%.1f" .Denied}}%"></i>{{end}}{{if .Held}}<i class="cap warn" style="height:{{printf "%.1f" .Held}}%"></i>{{end}}{{if .Body}}<i class="body" style="height:{{printf "%.1f" .Body}}%"></i>{{end}}</div>{{end}}</div>
+  <div class="ticks" aria-hidden="true">{{range .Ticks}}<time datetime="{{iso .Start}}" data-local="{{$.Data.Chart.Step}}">{{.Start.UTC.Format "15:04"}}</time>{{end}}<span>now</span></div>
+  <p class="legend sub" aria-hidden="true"><i class="body"></i>Calls <i class="cap warn"></i>Withheld <i class="cap bad"></i>Denied <span>· most in {{if eq .Per "hour" "day"}}one {{end}}{{.Per}}: {{.Max}}</span></p>
+</section>{{end}}
+
 <section class="panel flush">
-<div class="wrap"><table class="grid">
-<thead><tr><th>Time</th><th class="hide-sm">Assistant</th><th>Request</th><th>Result</th><th class="r hide-sm">Items</th></tr></thead>
+<form class="filters" method="get" action="{{.AuditPath}}" role="search">
+  <input type="search" name="q" value="{{.Query}}" placeholder="Search tool or arguments" aria-label="Search tool or arguments">
+  <select name="result" aria-label="Result">{{range .Results}}<option value="{{.Value}}"{{if eq .Value $.Data.Result}} selected{{end}}>{{.Label}}</option>{{end}}</select>
+  <select name="client" aria-label="Assistant">{{range .Assistants}}<option value="{{.Value}}"{{if eq .Value $.Data.Client}} selected{{end}}>{{.Label}}</option>{{end}}</select>
+  <select name="range" aria-label="Time range">{{range .Ranges}}<option value="{{.Value}}"{{if eq .Value $.Data.Range}} selected{{end}}>{{.Label}}</option>{{end}}</select>
+  <button class="btn">Filter</button>
+</form>
+<div class="wrap"><table class="grid activity">
+<thead><tr><th>Time</th><th class="hide-sm">Assistant</th><th>Tool</th><th class="hide-sm">Arguments</th><th>Result</th><th class="r hide-sm">ms</th></tr></thead>
 <tbody>
-{{range .Entries}}<tr><td class="nowrap sub"><time datetime="{{iso .Time}}" data-local="short">{{.Time.UTC.Format "Jan 2, 15:04"}} UTC</time><small class="only-sm">{{.ClientName}}</small></td>
-<td class="nowrap hide-sm"><span class="who"><span class="chip xs" aria-hidden="true">{{if .ClientName}}{{slice .ClientName 0 1}}{{else}}?{{end}}</span><a class="name" href="{{$.Data.AuditPath}}?client={{.ClientID}}">{{.ClientName}}</a></span></td>
-<td class="req"><b class="mono tool">{{.Tool}}</b>{{if and .Args (ne .Args "{}")}}<span class="mono args" title="{{.Args}}">{{.Args}}</span>{{end}}</td>
-<td>{{if eq .Decision "allow"}}<span class="pill ok">Allowed</span>{{else if eq .Decision "approved"}}<span class="pill ok">Approved</span>{{else if eq .Decision "withheld" "approval_required" "pending"}}<span class="pill warn">{{if eq .Decision "withheld"}}Withheld{{else}}Waiting{{end}}</span>{{else if eq .Decision "deny"}}<span class="pill bad">Denied</span>{{else}}<span class="pill bad">{{.Decision}}</span>{{end}}
-{{with .Reason}}<small>{{.}}</small>{{end}}{{with .Redactions}}<small class="warn">Masked {{.}}</small>{{end}}</td>
-<td class="r hide-sm">{{.Items}}</td></tr>
-{{else}}<tr><td colspan="5" class="empty">No calls yet.</td></tr>{{end}}
+{{range .Entries}}<tr class="row">
+<td class="nowrap sub"><time datetime="{{iso .Time}}" data-local="short">{{.Time.UTC.Format "Jan 2, 15:04"}} UTC</time><small class="only-sm">{{.ClientName}}</small></td>
+<td class="nowrap hide-sm"><a class="name" href="{{$.Data.AuditPath}}?client={{.ClientID}}">{{.ClientName}}</a></td>
+<td><button type="button" class="expand mono" aria-expanded="false" aria-controls="call-{{.ID}}">{{.Tool}}</button></td>
+<td class="mono args hide-sm">{{if .Summary}}{{.Summary}}{{else}}—{{end}}</td>
+<td class="result {{.Status}}"><span class="dot" aria-hidden="true"></span>{{.Result}}</td>
+<td class="r mono sub hide-sm">{{.DurationMS}}</td></tr>
+<tr class="detail" id="call-{{.ID}}" hidden><td colspan="6"><div class="boxes">
+  <div class="box"><h3>Request</h3><p class="mono">{{.Tool}}</p>{{range .ArgList}}<p class="mono sub kv"><span>{{.Key}}:</span> {{.Value}}</p>{{else}}<p class="sub">No arguments</p>{{end}}</div>
+  <div class="box"><h3>Policy{{if and .Profile (ne .Profile "-")}}: {{.Profile}}{{end}}</h3>
+    <p>{{if eq .Status "bad"}}<span class="bad">{{.Result}}</span>{{else if eq .Decision "withheld" "approval_required"}}<span class="warn">{{.Result}}</span>{{else}}Allowed{{end}}{{with .Limits}} <span class="sub">(now: {{.}})</span>{{end}}</p>
+    {{with .Reason}}<p class="sub">{{.}}</p>{{end}}
+    {{range .Changes}}<p class="warn">{{.Key}}: {{.Value}}</p>{{else}}{{if eq .Status "ok"}}<p class="sub">Nothing masked or removed</p>{{end}}{{end}}</div>
+  <div class="box"><h3>Response</h3>
+    {{if eq .Status "bad"}}<p class="sub">Nothing returned</p>{{else}}<p>{{.Result}}</p>
+    <p class="mono sub">{{kb .Bytes}}{{if .MaxBytes}} of {{kb .MaxBytes}} limit{{end}}</p>
+    {{if .MaxBytes}}<div class="meter" aria-hidden="true"><i style="width:{{.BytesPct}}%"></i></div>{{end}}{{end}}
+    <p class="mono sub">{{.DurationMS}} ms</p></div>
+</div></td></tr>
+{{else}}<tr><td colspan="6" class="empty">{{if or .Query .Result .Client}}No calls match these filters.{{else}}No calls in this time range.{{end}}</td></tr>{{end}}
 </tbody></table></div>
-<div class="panel-f sub">Latest {{len .Entries}} calls</div>
+<div class="panel-f pager"><span class="sub">{{if .Total}}{{.From}}–{{.To}} of {{.Total}}{{else}}0 calls{{end}}</span>
+<span>{{with .PrevURL}}<a href="{{.}}">‹ Newer</a>{{end}}{{with .NextURL}} <a href="{{.}}">Older ›</a>{{end}}</span></div>
 </section>
 {{end}}{{end}}
+{{define "page-script"}}<script>
+document.querySelector('.filters .btn').style.display = 'none';
+document.querySelectorAll('.filters select').forEach(s => s.addEventListener('change', () => s.form.submit()));
+document.querySelectorAll('.activity .expand').forEach(b => {
+  const d = document.getElementById(b.getAttribute('aria-controls'));
+  const toggle = () => { const open = b.getAttribute('aria-expanded') !== 'true'; b.setAttribute('aria-expanded', open); d.hidden = !open; b.closest('tr').classList.toggle('open', open); };
+  b.addEventListener('click', e => { e.stopPropagation(); toggle(); });
+  b.closest('tr').addEventListener('click', e => { if (!e.target.closest('a,button')) toggle(); });
+});
+</script>{{end}}
