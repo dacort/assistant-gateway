@@ -10,10 +10,12 @@
   color-scheme:light;
 }
 @media (prefers-color-scheme: dark){:root{
-  --bg:#121318; --surface:#1a1c22; --surface-2:#1e2027; --fg:#e8e9ee; --muted:#9a9fac; --line:#2a2d36; --line-strong:#353945;
-  --accent:#8ca2ff; --accent-fg:#10131c; --accent-soft:#232a45;
-  --ok:#56d38a; --ok-soft:#173225; --warn:#e8b45a; --warn-soft:#2e2615; --warn-line:#4a3c1c; --bad:#ff7b75; --bad-soft:#3a1d1c;
-  --chip:#262932; color-scheme:dark}}
+  --bg:#0e1014; --surface:#1b1e25; --surface-2:#21252d; --fg:#f2f3f6; --muted:#b4b9c5; --line:#343945; --line-strong:#454b59;
+  --accent:#9fb1ff; --accent-fg:#10131c; --accent-soft:#283157;
+  --ok:#6ee09c; --ok-soft:#183a29; --warn:#f0c06a; --warn-soft:#332a16; --warn-line:#5a4820; --bad:#ff8c86; --bad-soft:#42201f;
+  --chip:#2b2f3a; color-scheme:dark}
+  /* Grayscale smoothing makes light-on-dark text thin on macOS; use the default. */
+  body{-webkit-font-smoothing:auto;-moz-osx-font-smoothing:auto}}
 
 *{box-sizing:border-box}
 body{margin:0;font:15px/1.5 var(--font);background:var(--bg);color:var(--fg);-webkit-font-smoothing:antialiased}
