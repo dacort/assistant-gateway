@@ -5,6 +5,8 @@
   --accent:#3b5bdb; --accent-fg:#fff; --accent-soft:#e8ecfd;
   --ok:#1f8a4c; --ok-soft:#e3f6ea; --warn:#a8690f; --warn-soft:#fff4dd; --warn-line:#f3dcae; --bad:#c8322f; --bad-soft:#fdeceb;
   --chip:#f1f2f6;
+  /* Select chevron in --muted; data URIs can't use currentColor, so dark mode has its own. */
+  --select-arrow:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1.5 1.75 6 6.25l4.5-4.5' fill='none' stroke='%23666b78' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   --font:Inter,"SF Pro Text",-apple-system,system-ui,sans-serif; --mono:"SF Mono",ui-monospace,Menlo,monospace;
   --radius:12px; --radius-sm:8px; --border:1.5px;
   color-scheme:light;
@@ -13,7 +15,8 @@
   --bg:#0e1014; --surface:#1b1e25; --surface-2:#21252d; --fg:#f2f3f6; --muted:#b4b9c5; --line:#343945; --line-strong:#454b59;
   --accent:#9fb1ff; --accent-fg:#10131c; --accent-soft:#283157;
   --ok:#6ee09c; --ok-soft:#183a29; --warn:#f0c06a; --warn-soft:#332a16; --warn-line:#5a4820; --bad:#ff8c86; --bad-soft:#42201f;
-  --chip:#2b2f3a; color-scheme:dark}
+  --chip:#2b2f3a; color-scheme:dark;
+  --select-arrow:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1.5 1.75 6 6.25l4.5-4.5' fill='none' stroke='%23b4b9c5' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")}
   /* Grayscale smoothing makes light-on-dark text thin on macOS; use the default. */
   body{-webkit-font-smoothing:auto;-moz-osx-font-smoothing:auto}}
 
@@ -43,10 +46,16 @@ svg{width:20px;height:20px;flex:none;fill:none;stroke:currentColor;stroke-width:
 .btn.sm{padding:4px 10px;font-size:13px}
 .btn.block{width:100%;padding:10px 14px}
 button.link{font:inherit;background:none;border:0;padding:0;color:var(--accent);cursor:pointer;display:inline-flex;gap:6px;align-items:center}
-.btn:focus-visible,button.link:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.btn:focus-visible,button.link:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .field{display:grid;gap:6px;font-weight:500;font-size:14px}
 input[type=email],input[type=text],input[type=password]{width:100%;font:15px var(--font);color:var(--fg);background:var(--surface);
   border:1px solid var(--line-strong);border-radius:var(--radius-sm);padding:9px 12px}
+/* Own chevron instead of the native one: same in every browser, room on the right. */
+select{appearance:none;-webkit-appearance:none;font:15px var(--font);color:var(--fg);
+  background:var(--surface) var(--select-arrow) no-repeat right 12px center/12px 8px;
+  border:1px solid var(--line-strong);border-radius:var(--radius-sm);padding:8px 36px 8px 12px;cursor:pointer}
+select:hover{border-color:var(--muted)}
+select::-ms-expand{display:none}
 .inline{display:flex;gap:10px;align-items:end;flex-wrap:wrap}
 .inline input{flex:1;min-width:12rem}
 .actions{display:flex;gap:10px;justify-content:flex-end}
@@ -140,7 +149,7 @@ table{border-collapse:collapse;width:100%}
 .legend .body{background:var(--accent);opacity:.75}
 .filters{display:flex;gap:10px;flex-wrap:wrap;padding:14px 16px;border-bottom:1px solid var(--line);background:var(--surface-2)}
 .filters input[type=search]{flex:1 1 16rem;min-width:0;font:15px var(--font);color:var(--fg);background:var(--surface);border:1px solid var(--line-strong);border-radius:var(--radius-sm);padding:8px 12px}
-.filters select{font:14px var(--font);color:var(--fg);background:var(--surface);border:1px solid var(--line-strong);border-radius:var(--radius-sm);padding:8px 10px}
+.filters select{font-size:14px}
 .activity td{vertical-align:middle}
 .activity .row{cursor:pointer}
 .activity .row:hover td,.activity .row.open td{background:var(--surface-2)}
