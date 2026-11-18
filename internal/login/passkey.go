@@ -1,7 +1,6 @@
 package login
 
 import (
-	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -15,19 +14,17 @@ import (
 
 const ceremonyCookie = "gw_webauthn"
 
-// ownerID is the WebAuthn user handle. There is one owner, so it's constant;
-// it's stored in each passkey and checked on sign-in.
-var ownerID = []byte("assistant-gateway-owner")
-
-type owner struct {
-	name  string
+// waUser adapts a User and their passkeys to webauthn.User. The WebAuthn user
+// handle is the user's random handle, never their ID or email.
+type waUser struct {
+	u     *User
 	creds []webauthn.Credential
 }
 
-func (o *owner) WebAuthnID() []byte                         { return ownerID }
-func (o *owner) WebAuthnName() string                       { return o.name }
-func (o *owner) WebAuthnDisplayName() string                { return o.name }
-func (o *owner) WebAuthnCredentials() []webauthn.Credential { return o.creds }
+func (w *waUser) WebAuthnID() []byte                         { return w.u.Handle }
+func (w *waUser) WebAuthnName() string                       { return w.u.Email }
+func (w *waUser) WebAuthnDisplayName() string                { return w.u.Email }
+func (w *waUser) WebAuthnCredentials() []webauthn.Credential { return w.creds }
 
 type ceremony struct {
 	data    webauthn.SessionData
@@ -41,17 +38,13 @@ type Passkey struct {
 	LastUsed time.Time
 }
 
-func (s *Server) owner() (*owner, error) {
-	name := s.cfg.OwnerEmail
-	if name == "" {
-		name = "owner"
-	}
-	rows, err := s.db.Query(`SELECT credential FROM passkeys`)
+func (s *Server) waUser(u *User) (*waUser, error) {
+	rows, err := s.db.Query(`SELECT credential FROM passkeys WHERE user_id = ?`, u.ID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	o := &owner{name: name}
+	o := &waUser{u: u}
 	for rows.Next() {
 		var raw string
 		if err := rows.Scan(&raw); err != nil {
@@ -72,8 +65,8 @@ func (s *Server) passkeyCount() (int, error) {
 	return n, err
 }
 
-func (s *Server) Passkeys() ([]Passkey, error) {
-	rows, err := s.db.Query(`SELECT id, name, created_at, last_used_at FROM passkeys ORDER BY created_at`)
+func (s *Server) Passkeys(userID string) ([]Passkey, error) {
+	rows, err := s.db.Query(`SELECT id, name, created_at, last_used_at FROM passkeys WHERE user_id = ? ORDER BY created_at`, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -166,27 +159,25 @@ func (s *Server) passkeyLoginFinish(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	o, err := s.owner()
-	if err != nil {
-		jsonErr(w, http.StatusInternalServerError, "server error")
-		return
-	}
+	var who *User
 	handler := func(rawID, userHandle []byte) (webauthn.User, error) {
-		if !bytes.Equal(userHandle, ownerID) {
-			return nil, errors.New("passkey is not for this gateway")
+		u, err := s.userByHandle(userHandle)
+		if err != nil {
+			return nil, errors.New("passkey is not for an account on this gateway")
 		}
-		return o, nil
+		who = u
+		return s.waUser(u)
 	}
 	_, cred, err := s.wa.FinishPasskeyLogin(handler, *data, r)
-	if err != nil {
+	if err != nil || who == nil {
 		jsonErr(w, http.StatusUnauthorized, "passkey not accepted")
 		return
 	}
 	// Keep the sign counter current so a cloned authenticator shows up.
 	if raw, err := json.Marshal(cred); err == nil {
-		_, _ = s.db.Exec(`UPDATE passkeys SET credential = ?, last_used_at = ? WHERE id = ?`, string(raw), time.Now().Unix(), credID(cred))
+		_, _ = s.db.Exec(`UPDATE passkeys SET credential = ?, last_used_at = ? WHERE id = ? AND user_id = ?`, string(raw), time.Now().Unix(), credID(cred), who.ID)
 	}
-	if err := s.startSession(w, "passkey"); err != nil {
+	if err := s.startSession(w, who.ID, "passkey"); err != nil {
 		jsonErr(w, http.StatusInternalServerError, "server error")
 		return
 	}
@@ -200,7 +191,7 @@ func (s *Server) registerBegin(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, http.StatusForbidden, "cross-origin request refused")
 		return
 	}
-	o, err := s.owner()
+	o, err := s.waUser(UserFrom(r.Context()))
 	if err != nil {
 		jsonErr(w, http.StatusInternalServerError, "server error")
 		return
@@ -233,7 +224,7 @@ func (s *Server) registerFinish(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	o, err := s.owner()
+	o, err := s.waUser(UserFrom(r.Context()))
 	if err != nil {
 		jsonErr(w, http.StatusInternalServerError, "server error")
 		return
@@ -251,8 +242,8 @@ func (s *Server) registerFinish(w http.ResponseWriter, r *http.Request) {
 		name = name[:80]
 	}
 	raw, _ := json.Marshal(cred)
-	if _, err := s.db.Exec(`INSERT INTO passkeys (id, name, credential, created_at) VALUES (?, ?, ?, ?)`,
-		credID(cred), name, string(raw), time.Now().Unix()); err != nil {
+	if _, err := s.db.Exec(`INSERT INTO passkeys (id, name, credential, created_at, user_id) VALUES (?, ?, ?, ?, ?)`,
+		credID(cred), name, string(raw), time.Now().Unix(), o.u.ID); err != nil {
 		jsonErr(w, http.StatusInternalServerError, "server error")
 		return
 	}
@@ -264,9 +255,9 @@ func (s *Server) deletePasskey(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "cross-origin request refused", http.StatusForbidden)
 		return
 	}
-	if _, err := s.db.Exec(`DELETE FROM passkeys WHERE id = ?`, r.FormValue("id")); err != nil {
+	if _, err := s.db.Exec(`DELETE FROM passkeys WHERE id = ? AND user_id = ?`, r.FormValue("id"), UserFrom(r.Context()).ID); err != nil {
 		http.Error(w, "server error", http.StatusInternalServerError)
 		return
 	}
-	http.Redirect(w, r, "/admin/passkeys", http.StatusSeeOther)
+	http.Redirect(w, r, "/account/passkeys", http.StatusSeeOther)
 }

@@ -1,5 +1,6 @@
-// Package github is a read-only GitHub REST client authenticated with a
-// fine-grained PAT held only by the gateway.
+// Package github is a read-only GitHub REST client. Each gateway user's
+// calls use their own fine-grained PAT (see Accounts); MCP clients never
+// see it.
 package github
 
 import (
@@ -15,7 +16,7 @@ import (
 	"time"
 )
 
-var ErrNotConfigured = errors.New("github token not configured (set GITHUB_TOKEN)")
+var ErrNotConfigured = errors.New("github token not configured")
 
 type Client struct {
 	token string
@@ -24,7 +25,7 @@ type Client struct {
 }
 
 func New(token string) *Client {
-	return &Client{token: token, base: "https://api.github.com", hc: &http.Client{Timeout: 30 * time.Second}}
+	return &Client{token: token, base: Base, hc: &http.Client{Timeout: 30 * time.Second}}
 }
 
 func (c *Client) Configured() bool { return c.token != "" }

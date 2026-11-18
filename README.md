@@ -18,11 +18,11 @@ Claude / ChatGPT / Muse ──OAuth 2.1──▶ /mcp ──policy──▶ Gmai
 | `search_mail`, `read_thread` | Gmail (attachments listed, never fetched) |
 | `list_events`, `get_event` | Google Calendar (primary) |
 
-Connect as many Google accounts as you like from `/admin`. Mail and calendar tools take an
+Each user connects as many Google accounts as they like from `/account`. Mail and calendar tools take an
 optional `account` (the Gmail address) and use the default account otherwise; `whoami`
 lists the accounts a client can reach, and `google_accounts` in `policy.yaml` limits them
 per profile.
-| `search_repos`, `list_issues`, `read_issue`, `list_prs`, `read_pr`, `read_pr_file`, `read_repo_file`, `search_code` | GitHub, limited to `github_owners` |
+| `search_repos`, `list_issues`, `read_issue`, `list_prs`, `read_pr`, `read_pr_file`, `read_repo_file`, `search_code` | GitHub with the user's own token, limited to `github_owners` |
 
 Results load progressively so one call can't flood an assistant's context: lists
 come a page at a time (`next_cursor`), threads come as previews until a message is
@@ -51,7 +51,8 @@ In another terminal, walk the full connector handshake and make some calls:
 go run ./cmd/smoke -url http://localhost:8080 -password dev -calls '[{"name":"list_prs","args":{"repo":"dacort/claude-os"}}]'
 ```
 
-Admin pages are at http://localhost:8080/admin (any username, the admin password).
+Open http://localhost:8080/ in a browser: the first visit goes to `/setup`, where the admin
+password makes you the owner. Your pages are at `/account`; owner pages at `/admin`.
 
 ## Deploy to Fly.io
 
@@ -75,7 +76,7 @@ Save the admin password somewhere (1Password); `fly secrets` won't show it again
    days; publish the app to "In production" to avoid that. Unverified is fine for one user.)
 3. Credentials → Create OAuth client ID → Web application. Authorized redirect URI:
    `https://dacort-assistant-gateway.fly.dev/admin/google/callback`.
-4. Set the two secrets, deploy, then open `/admin` → **Connect a Google account** and approve.
+4. Set the two secrets, deploy, then open `/account` → **Connect a Google account** and approve.
    Repeat for each account. In Testing status, add each account as a test user first.
 
 To rotate `GATEWAY_ENCRYPTION_KEY`, set the new value and put the old one in
@@ -84,29 +85,47 @@ the new key and logs how many; then remove the previous key.
 
 ### GitHub token
 
-github.com/settings/personal-access-tokens → fine-grained → resource owner `dacort`,
-all repositories (or a selection), permissions **Contents**, **Issues**, **Pull
-requests**, **Metadata**: read-only.
+Each user pastes their own fine-grained token under **Your account → GitHub**; it is
+sealed like a Google token. `GITHUB_TOKEN`, if set, is the owner's token only, so members
+never read the owner's repos. Create one at github.com/settings/personal-access-tokens →
+fine-grained → all repositories (or a selection), permissions **Contents**, **Issues**,
+**Pull requests**, **Metadata**: read-only. A GitHub App (install once, no tokens to paste)
+is planned to replace this.
 
-## Signing in
+## Owner, household members and signing in
 
-The consent page and `/admin` need you to be signed in. Two ways:
+The first person to finish `/setup` becomes the owner, like most self-hosted apps.
+What setup asks for depends on configuration: the admin password if `ADMIN_PASSWORD` is
+set; otherwise an emailed link to `OWNER_EMAIL` (if SMTP is set up); otherwise nothing,
+so finish setup before sharing the URL.
 
-- **Passkey.** Sign in once with the admin password at `/login/password`, open
-  `/admin/passkeys`, and add one per device or password manager. After that `/login`
-  takes you straight in.
-- **Email link.** Set `OWNER_EMAIL` and an SMTP server, and `/login` can email you a
-  one-time link (15 minutes, works once). Any SMTP provider works, e.g. Fastmail, Resend,
-  Postmark or a Gmail app password:
+The owner invites people from `/admin/users`. An invite is a one-time link (7 days),
+emailed if SMTP is set up and always shown on the page. Each user has their own
+assistants, Google accounts, GitHub token, passkeys and audit log under `/account`.
+Only the owner sees `/admin`: every user's assistants, everyone's audit log, users and
+invites. Removing a user deletes their connected accounts and cuts off their assistants.
+`user_profiles` in `policy.yaml` gives a user a different policy profile by email.
+
+Signing in:
+
+- **Passkey.** After setup you land on `/account/passkeys`; add one per device or
+  password manager. After that `/login` takes you straight in.
+- **Email link.** With an SMTP server set, `/login` can email any user a one-time link
+  (15 minutes, works once). Any SMTP provider works, e.g. Fastmail, Resend, Postmark or a
+  Gmail app password:
 
 ```bash
 fly secrets set OWNER_EMAIL=you@example.com SMTP_HOST=smtp.fastmail.com SMTP_PORT=465 \
   SMTP_USERNAME=you@example.com SMTP_PASSWORD=app-password SMTP_FROM=gateway@example.com
 ```
 
-With email set up, `ADMIN_PASSWORD` becomes optional. If it's set, it still works as a
-fallback (and for scripts, over HTTP Basic). Passkeys are tied to the gateway's domain, so
-changing `PUBLIC_URL` means adding them again.
+`ADMIN_PASSWORD` keeps working for the owner as a fallback (and for scripts, over HTTP
+Basic). Passkeys are tied to the gateway's domain, so changing `PUBLIC_URL` means adding
+them again.
+
+**Upgrading from the single-user version:** nothing breaks. Until someone finishes setup
+the gateway behaves as before. At setup, existing assistants, Google accounts and audit
+history become the owner's.
 
 ## Connect an assistant
 
@@ -122,8 +141,9 @@ gateway's consent page. It then shows up under Plugins.
 **Muse:** ask it in chat to connect the MCP server at the URL, then approve on the
 consent page.
 
-Each assistant registers as its own OAuth client, so `/admin/audit` shows them
-separately. Revoke any of them from `/admin`.
+Each assistant registers as its own OAuth client and belongs to the user who approved it,
+so the audit log shows them separately. Disconnect any of them from `/account` (the owner
+can also do it from `/admin`).
 
 ## MCP Inspector
 

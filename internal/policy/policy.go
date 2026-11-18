@@ -17,6 +17,8 @@ type File struct {
 	Profiles       map[string]*Profile `yaml:"profiles"`
 	// ClientProfiles maps an OAuth client ID or client name to a profile name.
 	ClientProfiles map[string]string `yaml:"client_profiles"`
+	// UserProfiles maps a gateway user's email address to a profile name.
+	UserProfiles map[string]string `yaml:"user_profiles"`
 }
 
 type Profile struct {
@@ -119,15 +121,27 @@ func Parse(b []byte) (*File, error) {
 			return nil, fmt.Errorf("policy: client %q mapped to unknown profile %q", client, prof)
 		}
 	}
+	users := map[string]string{}
+	for user, prof := range f.UserProfiles {
+		if f.Profiles[prof] == nil {
+			return nil, fmt.Errorf("policy: user %q mapped to unknown profile %q", user, prof)
+		}
+		users[strings.ToLower(strings.TrimSpace(user))] = prof
+	}
+	f.UserProfiles = users
 	return &f, nil
 }
 
-// ProfileFor resolves by client ID first, then client name.
-func (f *File) ProfileFor(clientID, clientName string) *Profile {
+// ProfileFor resolves by client ID, then client name, then the user's email
+// address, then falls back to the default profile.
+func (f *File) ProfileFor(clientID, clientName, userEmail string) *Profile {
 	if p, ok := f.ClientProfiles[clientID]; ok {
 		return f.Profiles[p]
 	}
 	if p, ok := f.ClientProfiles[clientName]; ok {
+		return f.Profiles[p]
+	}
+	if p, ok := f.UserProfiles[strings.ToLower(userEmail)]; ok && userEmail != "" {
 		return f.Profiles[p]
 	}
 	return f.Profiles[f.DefaultProfile]

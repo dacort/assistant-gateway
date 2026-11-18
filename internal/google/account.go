@@ -40,6 +40,9 @@ type Accounts struct {
 	cfg   *oauth2.Config
 	store *connections.Store
 
+	// OwnerID names the user the pre-users token file is imported for.
+	OwnerID func() string
+
 	mu     sync.Mutex
 	cache  map[string]*Account // by connection ID
 	legacy *legacyToken        // single-account token file waiting to be imported
@@ -68,8 +71,8 @@ func (g *Accounts) AuthURL(state string) string {
 }
 
 // Exchange finishes the OAuth flow and connects (or reconnects) the account
-// Google signed in, identified by its Gmail address.
-func (g *Accounts) Exchange(ctx context.Context, code string) (*connections.Connection, error) {
+// Google signed in, identified by its Gmail address, for userID.
+func (g *Accounts) Exchange(ctx context.Context, userID, code string) (*connections.Connection, error) {
 	tok, err := g.cfg.Exchange(ctx, code)
 	if err != nil {
 		return nil, err
@@ -77,10 +80,10 @@ func (g *Accounts) Exchange(ctx context.Context, code string) (*connections.Conn
 	if tok.RefreshToken == "" {
 		return nil, errors.New("google returned no refresh token; remove the app at myaccount.google.com/permissions and retry")
 	}
-	return g.save(ctx, tok)
+	return g.save(ctx, userID, tok)
 }
 
-func (g *Accounts) save(ctx context.Context, tok *oauth2.Token) (*connections.Connection, error) {
+func (g *Accounts) save(ctx context.Context, userID string, tok *oauth2.Token) (*connections.Connection, error) {
 	hc := g.cfg.Client(ctx, tok)
 	email, name := userinfo(ctx, hc)
 	if email == "" {
@@ -89,15 +92,15 @@ func (g *Accounts) save(ctx context.Context, tok *oauth2.Token) (*connections.Co
 			return nil, fmt.Errorf("looking up the connected account: %w", err)
 		}
 	}
-	return g.saveAs(email, name, tok)
+	return g.saveAs(userID, email, name, tok)
 }
 
 // saveAs stores a token for a known account. An empty name keeps any name
 // already stored.
-func (g *Accounts) saveAs(email, name string, tok *oauth2.Token) (*connections.Connection, error) {
+func (g *Accounts) saveAs(userID, email, name string, tok *oauth2.Token) (*connections.Connection, error) {
 	scopes, _ := tok.Extra("scope").(string)
 	plain, _ := json.Marshal(tok)
-	c, err := g.store.Save(Provider, email, scopes, plain)
+	c, err := g.store.Save(userID, Provider, email, scopes, plain)
 	if err != nil {
 		return nil, err
 	}
@@ -161,21 +164,34 @@ func profileEmail(ctx context.Context, hc *http.Client) (string, error) {
 	return p.EmailAddress, nil
 }
 
-// List returns connected accounts, default first.
-func (g *Accounts) List(ctx context.Context) ([]connections.Connection, error) {
+// List returns a user's connected accounts, default first.
+func (g *Accounts) List(ctx context.Context, userID string) ([]connections.Connection, error) {
 	g.importLegacy(ctx)
-	return g.store.List(Provider)
+	return g.store.List(userID, Provider)
 }
 
-func (g *Accounts) SetDefault(id string) error { return g.store.SetDefault(id) }
-
-func (g *Accounts) Disconnect(id string) error {
+// mine returns the connection if it is userID's Google account.
+func (g *Accounts) mine(userID, id string) (*connections.Connection, error) {
 	c, err := g.store.Get(id)
 	if err != nil {
+		return nil, err
+	}
+	if c.Provider != Provider || c.UserID != userID {
+		return nil, connections.ErrNotFound
+	}
+	return c, nil
+}
+
+func (g *Accounts) SetDefault(userID, id string) error {
+	if _, err := g.mine(userID, id); err != nil {
 		return err
 	}
-	if c.Provider != Provider {
-		return connections.ErrNotFound
+	return g.store.SetDefault(id)
+}
+
+func (g *Accounts) Disconnect(userID, id string) error {
+	if _, err := g.mine(userID, id); err != nil {
+		return err
 	}
 	g.mu.Lock()
 	delete(g.cache, id)
@@ -218,10 +234,10 @@ func (g *Accounts) revoke(id string) error {
 	return nil
 }
 
-// Account resolves an account by email address (case-insensitive). An empty
-// name means the default account.
-func (g *Accounts) Account(ctx context.Context, name string) (*Account, error) {
-	conns, err := g.List(ctx)
+// Account resolves one of userID's accounts by email address
+// (case-insensitive). An empty name means their default account.
+func (g *Accounts) Account(ctx context.Context, userID, name string) (*Account, error) {
+	conns, err := g.List(ctx, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -380,7 +396,11 @@ func (g *Accounts) importLegacy(ctx context.Context) {
 
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	if _, err := g.save(ctx, l.tok); err != nil {
+	owner := ""
+	if g.OwnerID != nil {
+		owner = g.OwnerID()
+	}
+	if _, err := g.save(ctx, owner, l.tok); err != nil {
 		g.mu.Lock()
 		l.err = err // retried after l.next
 		g.mu.Unlock()
@@ -422,7 +442,13 @@ func IsNotFound(err error) bool {
 // with SHA-256 of the encryption key). Each file names its account, so no
 // Google call is needed. An account already in the store keeps its newer
 // token. Imported files are renamed *.imported.
+// Like the legacy import, they belong to the owner, or to nobody until setup
+// (the owner adopts unowned rows then).
 func (g *Accounts) ImportDir(dir, encryptionKey string) (int, error) {
+	owner := ""
+	if g.OwnerID != nil {
+		owner = g.OwnerID()
+	}
 	paths, err := filepath.Glob(filepath.Join(dir, "*.enc"))
 	if err != nil || len(paths) == 0 {
 		return 0, err
@@ -432,7 +458,7 @@ func (g *Accounts) ImportDir(dir, encryptionKey string) (int, error) {
 		return 0, err
 	}
 	have := map[string]bool{}
-	conns, err := g.store.List(Provider)
+	conns, err := g.store.List(owner, Provider)
 	if err != nil {
 		return 0, err
 	}
@@ -459,7 +485,7 @@ func (g *Accounts) ImportDir(dir, encryptionKey string) (int, error) {
 			continue
 		}
 		if !have[strings.ToLower(f.Email)] {
-			if _, err := g.saveAs(f.Email, f.Name, f.Token); err != nil {
+			if _, err := g.saveAs(owner, f.Email, f.Name, f.Token); err != nil {
 				errs = append(errs, fmt.Errorf("%s: %w", filepath.Base(p), err))
 				continue
 			}

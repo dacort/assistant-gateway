@@ -68,3 +68,8 @@ profiles:
 # Map an OAuth client ID or client name to a profile.
 # client_profiles:
 #   "Claude": default
+
+# Map a gateway user's email to a profile (checked after client_profiles).
+# Members' GitHub calls are still limited by github_owners in their profile.
+# user_profiles:
+#   partner@example.com: household

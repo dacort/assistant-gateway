@@ -129,7 +129,7 @@ func TestApprovalFallbackLink(t *testing.T) {
 	}
 	ap, _ := out["approval"].(map[string]any)
 	req := onlyPending(t, g)
-	if ap["url"] != "https://gw.test/admin/approvals/"+req.ID {
+	if ap["url"] != "https://gw.test/account/approvals/"+req.ID {
 		t.Fatalf("fallback should carry the approval link: %v", out)
 	}
 	if strings.Contains(out["reason"].(string), "Your sign-in code") {
@@ -204,7 +204,7 @@ func TestApprovalURLElicitationRequiredError(t *testing.T) {
 		t.Fatalf("want URL elicitation required error, got %v", err)
 	}
 	req := onlyPending(t, g)
-	if !strings.Contains(string(rpcErr.Data), "/admin/approvals/"+req.ID) {
+	if !strings.Contains(string(rpcErr.Data), "/account/approvals/"+req.ID) {
 		t.Fatalf("error should point at the approval page: %s", rpcErr.Data)
 	}
 
@@ -241,7 +241,7 @@ func TestApprovalMultiRoundTrip(t *testing.T) {
 	req := onlyPending(t, g)
 	select {
 	case p := <-elicited:
-		if p.Mode != "url" || !strings.HasSuffix(p.URL, "/admin/approvals/"+req.ID) {
+		if p.Mode != "url" || !strings.HasSuffix(p.URL, "/account/approvals/"+req.ID) {
 			t.Fatalf("elicitation: %+v", p)
 		}
 	default:

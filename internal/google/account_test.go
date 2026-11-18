@@ -49,7 +49,9 @@ func newAccounts(t *testing.T) *Accounts {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	return New("id", "secret", "http://localhost/cb", st)
+	g := New("id", "secret", "http://localhost/cb", st)
+	g.OwnerID = func() string { return "u" }
+	return g
 }
 
 func tok(access string) *oauth2.Token {
@@ -61,34 +63,34 @@ func TestAccountResolution(t *testing.T) {
 	g := newAccounts(t)
 	ctx := context.Background()
 
-	if _, err := g.Account(ctx, ""); err != ErrNotConnected {
+	if _, err := g.Account(ctx, "u", ""); err != ErrNotConnected {
 		t.Fatalf("no accounts: err = %v", err)
 	}
-	if _, err := g.save(ctx, tok("a")); err != nil {
+	if _, err := g.save(ctx, "u", tok("a")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := g.save(ctx, tok("b")); err != nil {
+	if _, err := g.save(ctx, "u", tok("b")); err != nil {
 		t.Fatal(err)
 	}
 
-	def, err := g.Account(ctx, "")
+	def, err := g.Account(ctx, "u", "")
 	if err != nil || def.Email != "me@gmail.com" {
 		t.Fatalf("default = %v, %v", def, err)
 	}
-	work, err := g.Account(ctx, "work@example.com")
+	work, err := g.Account(ctx, "u", "work@example.com")
 	if err != nil || work.Email != "Work@Example.com" {
 		t.Fatalf("by email = %v, %v", work, err)
 	}
-	_, err = g.Account(ctx, "nobody@x")
+	_, err = g.Account(ctx, "u", "nobody@x")
 	if err == nil || !strings.Contains(err.Error(), "me@gmail.com") {
 		t.Fatalf("unknown account error should list connected ones: %v", err)
 	}
 
-	list, _ := g.List(ctx)
-	if err := g.SetDefault(list[1].ID); err != nil {
+	list, _ := g.List(ctx, "u")
+	if err := g.SetDefault("u", list[1].ID); err != nil {
 		t.Fatal(err)
 	}
-	if def, _ := g.Account(ctx, ""); def.Email != "Work@Example.com" {
+	if def, _ := g.Account(ctx, "u", ""); def.Email != "Work@Example.com" {
 		t.Fatalf("default after SetDefault = %s", def.Email)
 	}
 }
@@ -119,7 +121,7 @@ func TestImportLegacy(t *testing.T) {
 	if pending, _ := g.LegacyImportPending(); !pending {
 		t.Fatal("import should wait for first use")
 	}
-	a, err := g.Account(ctx, "")
+	a, err := g.Account(ctx, "u", "")
 	if err != nil || a.Email != "me@gmail.com" {
 		t.Fatalf("imported account = %v, %v", a, err)
 	}
@@ -135,7 +137,7 @@ func TestImportLegacyRetriesWhenGoogleUnreachable(t *testing.T) {
 	fakeGmail(t, map[string]string{}) // every profile call fails
 	g := newAccounts(t)
 	g.legacy = &legacyToken{path: filepath.Join(t.TempDir(), "x"), tok: tok("old")}
-	if _, err := g.Account(context.Background(), ""); err != ErrNotConnected {
+	if _, err := g.Account(context.Background(), "u", ""); err != ErrNotConnected {
 		t.Fatalf("err = %v", err)
 	}
 	pending, err := g.LegacyImportPending()
@@ -158,5 +160,24 @@ func TestPersistingSourceSavesRotatedRefreshToken(t *testing.T) {
 	p.Token()
 	if saved != nil {
 		t.Fatal("unchanged token saved again")
+	}
+}
+
+func TestAccountsArePerUser(t *testing.T) {
+	fakeGmail(t, map[string]string{"a": "me@gmail.com"})
+	g := newAccounts(t)
+	ctx := context.Background()
+	c, err := g.save(ctx, "alice", tok("a"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.Account(ctx, "bob", ""); err != ErrNotConnected {
+		t.Fatalf("bob reached alice's account: %v", err)
+	}
+	if err := g.Disconnect("bob", c.ID); err == nil {
+		t.Fatal("bob disconnected alice's account")
+	}
+	if err := g.SetDefault("bob", c.ID); err == nil {
+		t.Fatal("bob changed alice's default")
 	}
 }

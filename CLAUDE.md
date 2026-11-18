@@ -1,8 +1,9 @@
 # assistant-gateway
 
 Privacy-first remote MCP server between cloud AI assistants (Claude, ChatGPT/Dots,
-Meta Muse) and Damon's data. Assistants keep their own harnesses; the gateway holds
-every upstream credential, filters results by policy, and logs every call.
+Meta Muse) and Damon's data, plus invited household members' own data. Assistants keep
+their own harnesses; the gateway holds every upstream credential, filters results by
+policy, and logs every call.
 
 Plan doc: https://claude.ai/artifact/WoYqsWQw6JBBcnsXUXseQi
 
@@ -11,10 +12,12 @@ Plan doc: https://claude.ai/artifact/WoYqsWQw6JBBcnsXUXseQi
 - `main.go`: config from env, wiring, HTTP mux.
 - `internal/oauthserver`: built-in OAuth 2.1 AS. DCR (`/register`), auth code + PKCE S256
   (`/authorize`, `/token`), rotating refresh tokens. Consent needs a signed-in session
-  (`internal/login`), or `ADMIN_PASSWORD` as a fallback.
-  Tokens are stored as SHA-256 hashes in `/data/gateway.db`. The client ID becomes the
-  `UserID` on the MCP request, which is how audit and policy tell clients apart.
-- `internal/policy`: `policy.yaml` loader. Per-profile tool allow list, `max_results`,
+  (`internal/login`), or `ADMIN_PASSWORD` (approves as the owner).
+  Tokens are stored as SHA-256 hashes in `/data/gateway.db`. A client belongs to the first
+  user who approves it. On the MCP request `TokenInfo.UserID` is the gateway user and
+  `Extra` has `client_id`, `client_name`, `user_email`; tokens of removed users fail.
+- `internal/policy`: `policy.yaml` loader. Profile by `client_profiles`, then
+  `user_profiles` (email), then default. Per-profile tool allow list, `max_results`,
   `max_lookback_days`, `github_owners`, `drop` rules (whole objects removed by field
   regex) and `redact` rules (regex masks on every string). Unlisted tools are denied.
 - `internal/tools`: MCP tools. One wrapper (`add`) does caller lookup, policy check,
@@ -38,7 +41,9 @@ Plan doc: https://claude.ai/artifact/WoYqsWQw6JBBcnsXUXseQi
   descriptions. Tool-level disclosure (lazy tool schemas) is still a WG topic, not spec.
 - `internal/approval`: owner approvals for withheld items (in memory, 10-minute TTLs). Drop rules
   with `approvable: true` leave stubs in lists; reading the item opens a request keyed by
-  client + `account:id`, and `/admin/approvals/{id}` approves or denies it. Approval lifts that
+  client + `account:id` and records the user who owns the assistant. `/account/approvals/{id}`
+  approves or denies it, for that user only (the owner also decides pre-setup requests).
+  Pending requests are listed on `/account`. Approval lifts that
   rule plus approvable redactions for that client and item. Delivery in `tools/approval.go`:
   URL-mode elicitation as an input request (protocol >= 2026-07-28), else
   `URLElicitationRequiredError` + `elicitation/complete` on decision, else a result carrying
@@ -46,16 +51,19 @@ Plan doc: https://claude.ai/artifact/WoYqsWQw6JBBcnsXUXseQi
   it, so a misbehaving client could approve itself. Each request elicits once; retries while
   pending get the link result.
 - `internal/audit`: append-only SQLite (`/data/audit.db`); UPDATE/DELETE blocked by triggers.
-- `internal/login`: owner sign-in. Passkeys (WebAuthn via go-webauthn, discoverable, one
-  owner user handle) and one-time email links over SMTP to `OWNER_EMAIL` (POST to confirm,
-  so mail scanners don't burn them; 15 min; 5 sends per 15 min). Sessions are 30-day
-  cookies hashed in `/data/login.db`. `/login/password` trades the admin password (Basic)
-  for a session, which is how you add the first passkey without email. Manage passkeys at
-  `/admin/passkeys`.
-- `internal/admin`: pages behind a session or Basic auth (redirects to `/login` once a
-  passkey or email sign-in exists): `/admin` (clients, Google accounts, revoke),
-  `/admin/audit?client=`, `/admin/google` (connect another account, or reconnect one),
-  make-default and disconnect per account.
+  Rows carry `user_id`; `Filter{Users}` scopes reads (nil = everyone, owner gets `[id, ""]`).
+- `internal/login`: users and sign-in, in `/data/login.db`. The first to finish `/setup`
+  is the owner (admin password if set, else an email link to `OWNER_EMAIL` if SMTP, else
+  open); the owner invites members at `/admin/users` (7-day one-time links). Passkeys
+  (WebAuthn via go-webauthn, discoverable, per-user handle; the owner keeps the legacy
+  handle) and one-time email links to any user (POST to confirm, so mail scanners don't
+  burn them; 15 min; 5 sends per 15 min). Sessions are 30-day cookies, hashed.
+  `/login/password` trades the admin password (Basic) for an owner session. Passkeys at
+  `/account/passkeys`. `OnRemoveUser`/`OnOwnerCreated` hooks are wired in `main.go`.
+- `internal/admin`: `Member` and `Owner` middleware (session, or Basic admin password as
+  the owner; Origin checked on POST). Member pages: `/account` (own assistants, Google
+  accounts, GitHub token), `/account/audit`, `/admin/google` + callback (path kept because
+  it's registered with Google). Owner-only: `/admin` (all assistants), `/admin/audit?user=&client=`.
 - `internal/google`: Gmail + Calendar over REST with `golang.org/x/oauth2`, one `Account` per
   connected Google account (identified by address; name via `openid email profile`, with the
   Gmail profile as fallback for older grants). Without `account`, `search_mail` and
@@ -63,26 +71,30 @@ Plan doc: https://claude.ai/artifact/WoYqsWQw6JBBcnsXUXseQi
   `limit`, merge by time, and page with a cursor of base64 JSON per-account page tokens; a
   failing account lands in `account_errors`. `read_thread`/`get_event` without `account` try
   each allowed account, default first (`google.IsNotFound`: 400/404). Disconnect revokes at
-  Google. Imports at startup: `/data/google-token.enc` (single-account era, on first use)
-  and `/data/google/*.enc` (the interim build deployed 2026-11-17), renamed `*.imported`.
-- `internal/connections`: connected upstream accounts in `/data/connections.db`. Secrets are
+  Google. Imports at startup, owned by the owner (or adopted at setup): `/data/google-token.enc`
+  (single-account era, on first use) and `/data/google/*.enc` (the interim build deployed
+  2026-11-17), renamed `*.imported`.
+- `internal/connections`: connected upstream accounts in `/data/connections.db`, per
+  `user_id` (Google accounts, GitHub tokens). Secrets are
   sealed by `internal/secrets` (AES-GCM, key from `GATEWAY_ENCRYPTION_KEY` via HKDF, key ID in
   each ciphertext, connection ID as associated data so a secret can't move between rows).
-- `internal/github`: read-only REST client with a fine-grained PAT (`GITHUB_TOKEN`).
+- `internal/github`: read-only REST client. `Accounts` gives each user a client from their
+  stored fine-grained PAT; `GITHUB_TOKEN` is the owner's only. A GitHub App will replace PATs
+  behind `Accounts.Client`/`Status`.
 - `cmd/smoke`: end-to-end client (401 → discovery → DCR → consent → PKCE → MCP calls).
 
 ## Environment
 
 | Var | Purpose |
 |---|---|
-| `ADMIN_PASSWORD` | fallback for consent and `/admin`; required unless email sign-in is set up |
-| `OWNER_EMAIL` | address that gets sign-in links |
+| `ADMIN_PASSWORD` | protects `/setup`; afterwards the owner's fallback sign-in. Without it and without email, setup is open to the first visitor |
+| `OWNER_EMAIL` | if set, only this address can finish `/setup` |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM` | mail server for sign-in links (port 587 STARTTLS by default, 465 implicit TLS) |
 | `PUBLIC_URL` | external base URL, used as OAuth issuer and resource |
-| `GATEWAY_ENCRYPTION_KEY` | seals connected-account tokens (required if Google set) |
+| `GATEWAY_ENCRYPTION_KEY` | seals connected-account tokens (required for Google, and for users to save GitHub tokens) |
 | `GATEWAY_ENCRYPTION_KEY_PREVIOUS` | old key during rotation; startup re-seals everything, then remove it |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Google OAuth web client; redirect `${PUBLIC_URL}/admin/google/callback` |
-| `GITHUB_TOKEN` | fine-grained PAT, read-only |
+| `GITHUB_TOKEN` | the owner's fine-grained PAT, read-only (users can also save their own) |
 | `DATA_DIR`, `POLICY_PATH`, `LISTEN_ADDR` | defaults `./data`, `policy.yaml`, `:8080` |
 
 ## Commands
@@ -105,6 +117,10 @@ fly deploy
 - 10 failed admin-password attempts in 15 min locks out password sign-in for everyone
   (single user, so that's a feature, not a bug). Passkeys and email links still work.
 - WebAuthn's RP ID is `PUBLIC_URL`'s host, so changing the domain invalidates passkeys.
+- Household, not SaaS: one owner (first to set up) and invited members. `user_id = ''` is
+  data from before users existed and means the owner; before setup the gateway runs
+  single-owner exactly as before, so upgrades don't break connected assistants.
+- tools/list is the same for everyone; policy denies per call.
 
 ## Next steps
 
@@ -114,5 +130,5 @@ fly deploy
 - V3/V4: local agent on goat reached by outbound tunnel.
 - Self-host and multi-user plan: https://claude.ai/artifact/SDiGziqAqhQyJSgzzUuLzi. Phase 1
   (connectors, connected accounts, multiple Gmail accounts) is done, plus passkey and
-  email sign-in; GitHub App instead of the PAT is still open.
+  email sign-in and household users. Next: a GitHub App instead of per-user PATs.
 - Open: per-assistant policy profiles (`client_profiles` already supported); Litestream to S3.

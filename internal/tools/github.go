@@ -66,8 +66,23 @@ type githubConnector struct{}
 
 func (githubConnector) Name() string { return "github" }
 
+// ghFor is the GitHub client acting as the calling user.
+func ghFor(d *Deps, c caller) (*github.Client, error) {
+	if d.GitHub == nil {
+		return nil, github.ErrNotConnected
+	}
+	return d.GitHub.Client(c.UserID)
+}
+
 func (githubConnector) Status(_ context.Context, d *Deps, c caller) map[string]any {
-	out := map[string]any{"configured": d.GitHub.Configured()}
+	out := map[string]any{"configured": false}
+	if d.GitHub != nil {
+		login, source := d.GitHub.Status(c.UserID)
+		out["configured"] = source != ""
+		if login != "" {
+			out["login"] = login
+		}
+	}
 	if len(c.Profile.GitHubOwners) > 0 {
 		out["owners"] = c.Profile.GitHubOwners
 	}
@@ -77,10 +92,14 @@ func (githubConnector) Status(_ context.Context, d *Deps, c caller) map[string]a
 func (githubConnector) register(s *mcp.Server, d *Deps) { registerGitHub(s, d) }
 
 func registerGitHub(s *mcp.Server, d *Deps) {
-	add(s, d, "search_repos", "Search GitHub repositories visible to the gateway's token.",
+	add(s, d, "search_repos", "Search GitHub repositories visible to your GitHub token on the gateway.",
 		func(ctx context.Context, c caller, in searchIn) (any, error) {
+			gh, err := ghFor(d, c)
+			if err != nil {
+				return nil, err
+			}
 			limit, pg := c.Profile.Limit("search_repos", in.Limit, 10), pageNum(in.Cursor)
-			repos, err := d.GitHub.SearchRepos(ctx, scopeQuery(c, in.Query), limit, pg)
+			repos, err := gh.SearchRepos(ctx, scopeQuery(c, in.Query), limit, pg)
 			if err != nil {
 				return nil, err
 			}
@@ -96,11 +115,15 @@ func registerGitHub(s *mcp.Server, d *Deps) {
 
 	add(s, d, "list_issues", "List issues (not PRs) in a repository.",
 		func(ctx context.Context, c caller, in repoListIn) (any, error) {
+			gh, err := ghFor(d, c)
+			if err != nil {
+				return nil, err
+			}
 			if err := checkRepo(c, in.Repo); err != nil {
 				return nil, err
 			}
 			limit, pg := c.Profile.Limit("list_issues", in.Limit, 20), pageNum(in.Cursor)
-			is, raw, err := d.GitHub.ListIssues(ctx, in.Repo, in.State, limit, pg)
+			is, raw, err := gh.ListIssues(ctx, in.Repo, in.State, limit, pg)
 			if err != nil {
 				return nil, err
 			}
@@ -109,19 +132,27 @@ func registerGitHub(s *mcp.Server, d *Deps) {
 
 	add(s, d, "read_issue", "Read an issue with its comment thread.",
 		func(ctx context.Context, c caller, in repoNumIn) (any, error) {
+			gh, err := ghFor(d, c)
+			if err != nil {
+				return nil, err
+			}
 			if err := checkRepo(c, in.Repo); err != nil {
 				return nil, err
 			}
-			return d.GitHub.ReadIssue(ctx, in.Repo, in.Number)
+			return gh.ReadIssue(ctx, in.Repo, in.Number)
 		})
 
 	add(s, d, "list_prs", "List pull requests in a repository, most recently updated first.",
 		func(ctx context.Context, c caller, in repoListIn) (any, error) {
+			gh, err := ghFor(d, c)
+			if err != nil {
+				return nil, err
+			}
 			if err := checkRepo(c, in.Repo); err != nil {
 				return nil, err
 			}
 			limit, pg := c.Profile.Limit("list_prs", in.Limit, 20), pageNum(in.Cursor)
-			prs, err := d.GitHub.ListPRs(ctx, in.Repo, in.State, limit, pg)
+			prs, err := gh.ListPRs(ctx, in.Repo, in.State, limit, pg)
 			if err != nil {
 				return nil, err
 			}
@@ -130,22 +161,34 @@ func registerGitHub(s *mcp.Server, d *Deps) {
 
 	add(s, d, "read_pr", "Read a pull request: description, changed files with line counts, and comments. Diffs are not included; use read_pr_file for the files you care about.",
 		func(ctx context.Context, c caller, in repoNumIn) (any, error) {
+			gh, err := ghFor(d, c)
+			if err != nil {
+				return nil, err
+			}
 			if err := checkRepo(c, in.Repo); err != nil {
 				return nil, err
 			}
-			return d.GitHub.ReadPR(ctx, in.Repo, in.Number)
+			return gh.ReadPR(ctx, in.Repo, in.Number)
 		})
 
 	add(s, d, "read_pr_file", "Read the diff for one changed file in a pull request.",
 		func(ctx context.Context, c caller, in prFileIn) (any, error) {
+			gh, err := ghFor(d, c)
+			if err != nil {
+				return nil, err
+			}
 			if err := checkRepo(c, in.Repo); err != nil {
 				return nil, err
 			}
-			return d.GitHub.ReadPRPatch(ctx, in.Repo, in.Number, in.Path)
+			return gh.ReadPRPatch(ctx, in.Repo, in.Number, in.Path)
 		})
 
 	add(s, d, "read_repo_file", "Read a file (or list a directory) from a GitHub repository. Files come back in line windows (default 300 lines); pass start_line=next_start_line to continue.",
 		func(ctx context.Context, c caller, in repoFileIn) (any, error) {
+			gh, err := ghFor(d, c)
+			if err != nil {
+				return nil, err
+			}
 			if err := checkRepo(c, in.Repo); err != nil {
 				return nil, err
 			}
@@ -153,13 +196,17 @@ func registerGitHub(s *mcp.Server, d *Deps) {
 			if maxLines <= 0 || maxLines > 1000 {
 				maxLines = 300
 			}
-			return d.GitHub.ReadFile(ctx, in.Repo, in.Path, in.Ref, in.StartLine, maxLines)
+			return gh.ReadFile(ctx, in.Repo, in.Path, in.Ref, in.StartLine, maxLines)
 		})
 
-	add(s, d, "search_code", "Search code across GitHub repositories visible to the gateway's token.",
+	add(s, d, "search_code", "Search code across GitHub repositories visible to your GitHub token on the gateway.",
 		func(ctx context.Context, c caller, in searchIn) (any, error) {
+			gh, err := ghFor(d, c)
+			if err != nil {
+				return nil, err
+			}
 			limit, pg := c.Profile.Limit("search_code", in.Limit, 10), pageNum(in.Cursor)
-			hits, err := d.GitHub.SearchCode(ctx, scopeQuery(c, in.Query), limit, pg)
+			hits, err := gh.SearchCode(ctx, scopeQuery(c, in.Query), limit, pg)
 			if err != nil {
 				return nil, err
 			}

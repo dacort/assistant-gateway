@@ -18,6 +18,7 @@ import (
 	"github.com/dacort/assistant-gateway/internal/github"
 	"github.com/dacort/assistant-gateway/internal/google"
 	"github.com/dacort/assistant-gateway/internal/policy"
+	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -25,20 +26,42 @@ type Deps struct {
 	Policy *policy.File
 	Audit  *audit.Log
 	Google *google.Accounts // nil when Google isn't configured
-	GitHub *github.Client
+	GitHub *github.Accounts
 	Logger *slog.Logger
 	// Approvals releases withheld items on the owner's say-so; nil disables it.
 	Approvals *approval.Store
 	PublicURL string
 }
 
+// caller is who is calling: the gateway user, through which assistant client.
 type caller struct {
+	UserID     string // "" in single-owner data from before users existed
+	UserEmail  string
 	ClientID   string
 	ClientName string
 	Profile    *policy.Profile
 	// Protocol and Elicitation are what the client declared, for whoami.
 	Protocol    string
 	Elicitation []string
+}
+
+// callerFrom reads the identity the OAuth server put on the token.
+func callerFrom(ti *auth.TokenInfo) caller {
+	c := caller{ClientID: "anonymous", ClientName: "anonymous"}
+	if ti == nil {
+		return c
+	}
+	c.UserID = ti.UserID
+	if v, ok := ti.Extra["client_id"].(string); ok {
+		c.ClientID = v
+	}
+	if v, ok := ti.Extra["client_name"].(string); ok {
+		c.ClientName = v
+	}
+	if v, ok := ti.Extra["user_email"].(string); ok {
+		c.UserEmail = v
+	}
+	return c
 }
 
 // List-shaped results use {"items": [...]} so policy truncation and the
@@ -55,17 +78,15 @@ func add[In any](s *mcp.Server, d *Deps, name, desc string, h handler[In]) {
 	}
 	mcp.AddTool(s, tool, func(ctx context.Context, req *mcp.CallToolRequest, in In) (*mcp.CallToolResult, any, error) {
 		start := time.Now()
-		c := caller{ClientID: "anonymous", ClientName: "anonymous"}
-		if req.Extra != nil && req.Extra.TokenInfo != nil {
-			c.ClientID = req.Extra.TokenInfo.UserID
-			if n, ok := req.Extra.TokenInfo.Extra["client_name"].(string); ok {
-				c.ClientName = n
-			}
+		var ti *auth.TokenInfo
+		if req.Extra != nil {
+			ti = req.Extra.TokenInfo
 		}
+		c := callerFrom(ti)
 		c.Protocol = req.ProtocolVersion()
 		c.Elicitation = elicitationModes(req.ClientCapabilities())
-		c.Profile = d.Policy.ProfileFor(c.ClientID, c.ClientName)
-		e := audit.Entry{ClientID: c.ClientID, ClientName: c.ClientName, Profile: c.Profile.Name, Tool: name, Args: audit.JSON(in)}
+		c.Profile = d.Policy.ProfileFor(c.ClientID, c.ClientName, c.UserEmail)
+		e := audit.Entry{UserID: c.UserID, ClientID: c.ClientID, ClientName: c.ClientName, Profile: c.Profile.Name, Tool: name, Args: audit.JSON(in)}
 		record := func() {
 			e.DurationMS = time.Since(start).Milliseconds()
 			if err := d.Audit.Record(e); err != nil {
@@ -105,7 +126,7 @@ func add[In any](s *mcp.Server, d *Deps, name, desc string, h handler[In]) {
 					cleaned["reason"] = "the owner declined to release this item; don't ask again"
 				default:
 					r, created := d.Approvals.Open(approval.Request{
-						ClientID: c.ClientID, ClientName: c.ClientName, Tool: name, Item: item,
+						UserID: c.UserID, ClientID: c.ClientID, ClientName: c.ClientName, Tool: name, Item: item,
 						Rule: rep.RootDropped, Lift: c.Profile.Lift(rep.RootDropped), Summary: rep.Root,
 					})
 					e.Decision, e.Reason = "approval_required", rep.RootDropped+" (request "+r.ID+")"
@@ -176,7 +197,7 @@ func Register(s *mcp.Server, d *Deps) {
 				status[k.Name()] = k.Status(ctx, d, c)
 			}
 			return map[string]any{
-				"client_id": c.ClientID, "client_name": c.ClientName, "profile": c.Profile.Name,
+				"user": c.UserEmail, "client_id": c.ClientID, "client_name": c.ClientName, "profile": c.Profile.Name,
 				"allowed_tools": allowed, "connectors": status,
 				"protocol_version": c.Protocol, "elicitation": c.Elicitation,
 			}, nil

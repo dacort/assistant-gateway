@@ -97,7 +97,7 @@ func TestFullFlow(t *testing.T) {
 	}
 
 	info, err := s.VerifyToken(context.Background(), m["access_token"].(string), nil)
-	if err != nil || info.UserID != reg.ClientID || info.Extra["client_name"] != "Claude" {
+	if err != nil || info.Extra["client_id"] != reg.ClientID || info.Extra["client_name"] != "Claude" {
 		t.Fatalf("verify: %v %+v", err, info)
 	}
 
@@ -146,14 +146,22 @@ func TestAuthorizeRejectsUnregisteredRedirect(t *testing.T) {
 	}
 }
 
-// fakeLogin treats requests carrying the "signed-in" header as signed in.
+// fakeLogin signs in whoever the X-Test-User header names. The owner is "owner".
 type fakeLogin struct{ usable bool }
 
-func (f fakeLogin) Authenticated(r *http.Request) bool {
-	return r.Header.Get("X-Test-Signed-In") == "1"
+func (f fakeLogin) SessionUserID(r *http.Request) (string, bool) {
+	u := r.Header.Get("X-Test-User")
+	return u, u != ""
 }
 func (f fakeLogin) LoginURL(next string) string { return "/login?next=" + url.QueryEscape(next) }
 func (f fakeLogin) Usable() bool                { return f.usable }
+func (f fakeLogin) OwnerID() string             { return "owner" }
+func (f fakeLogin) UserEmail(id string) (string, bool) {
+	if id == "removed" {
+		return "", false
+	}
+	return id + "@example.com", true
+}
 
 func TestConsentWithSignIn(t *testing.T) {
 	s, ts := newTestServer(t)
@@ -174,7 +182,7 @@ func TestConsentWithSignIn(t *testing.T) {
 		t.Fatalf("expected redirect to sign-in, got %v %s", resp.Status, resp.Header.Get("Location"))
 	}
 
-	post := func(origin string, signedIn bool) *http.Response {
+	post := func(origin string, user string) *http.Response {
 		form := url.Values{"client_id": {reg.ClientID}, "redirect_uri": {redirect}, "state": {"xyz"},
 			"code_challenge": {"c"}, "decision": {"allow"}}
 		req, _ := http.NewRequest("POST", ts.URL+"/authorize", strings.NewReader(form.Encode()))
@@ -182,8 +190,8 @@ func TestConsentWithSignIn(t *testing.T) {
 		if origin != "" {
 			req.Header.Set("Origin", origin)
 		}
-		if signedIn {
-			req.Header.Set("X-Test-Signed-In", "1")
+		if user != "" {
+			req.Header.Set("X-Test-User", user)
 		}
 		resp, err := noRedirect.Do(req)
 		if err != nil {
@@ -191,13 +199,52 @@ func TestConsentWithSignIn(t *testing.T) {
 		}
 		return resp
 	}
-	if r := post("https://gw.example", false); r.StatusCode != 401 {
+	if r := post("https://gw.example", ""); r.StatusCode != 401 {
 		t.Fatalf("not signed in, no password: %v", r.Status)
 	}
-	if r := post("https://evil.example", true); r.StatusCode != 403 {
+	if r := post("https://evil.example", "alice"); r.StatusCode != 403 {
 		t.Fatalf("cross-origin approval: %v", r.Status)
 	}
-	if r := post("https://gw.example", true); r.StatusCode != 302 || !strings.Contains(r.Header.Get("Location"), "code=") {
+	r := post("https://gw.example", "alice")
+	if r.StatusCode != 302 || !strings.Contains(r.Header.Get("Location"), "code=") {
 		t.Fatalf("signed-in approval: %v %s", r.Status, r.Header.Get("Location"))
 	}
+	// The client is now alice's; bob can't approve it for himself.
+	if r := post("https://gw.example", "bob"); r.StatusCode != 403 {
+		t.Fatalf("second user approving someone else's client: %v", r.Status)
+	}
+	if got := s.ClientOwner(reg.ClientID); got != "alice" {
+		t.Fatalf("ClientOwner = %q", got)
+	}
+	if cs, _ := s.Clients("bob"); len(cs) != 0 {
+		t.Fatalf("bob sees alice's clients: %v", cs)
+	}
+
+	// The token carries the user, and stops working once they're removed.
+	loc, _ := url.Parse(r.Header.Get("Location"))
+	verifier := strings.Repeat("v", 50)
+	if _, err := s.db.Exec(`UPDATE codes SET challenge = ?`, pkce(verifier)); err != nil {
+		t.Fatal(err)
+	}
+	resp, _ = http.PostForm(ts.URL+"/token", url.Values{"grant_type": {"authorization_code"}, "code": {loc.Query().Get("code")},
+		"client_id": {reg.ClientID}, "redirect_uri": {redirect}, "code_verifier": {verifier}})
+	var tok struct {
+		AccessToken string `json:"access_token"`
+	}
+	json.NewDecoder(resp.Body).Decode(&tok)
+	ti, err := s.VerifyToken(context.Background(), tok.AccessToken, nil)
+	if err != nil || ti.UserID != "alice" || ti.Extra["client_id"] != reg.ClientID || ti.Extra["user_email"] != "alice@example.com" {
+		t.Fatalf("token info = %+v, %v", ti, err)
+	}
+	if _, err := s.db.Exec(`UPDATE tokens SET user_id = 'removed'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.VerifyToken(context.Background(), tok.AccessToken, nil); err == nil {
+		t.Fatal("token of a removed user still works")
+	}
+}
+
+func pkce(verifier string) string {
+	sum := sha256.Sum256([]byte(verifier))
+	return base64.RawURLEncoding.EncodeToString(sum[:])
 }

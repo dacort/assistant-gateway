@@ -57,8 +57,8 @@ func run(log *slog.Logger) error {
 	ownerEmail := strings.TrimSpace(os.Getenv("OWNER_EMAIL"))
 	mailer := smtpFromEnv()
 	if adminPW == "" && (ownerEmail == "" || mailer == nil) {
-		// Without one of these there'd be no way to sign in the first time.
-		return errors.New("set ADMIN_PASSWORD, or OWNER_EMAIL plus SMTP_HOST and SMTP_FROM for email sign-in")
+		// Setup is then open: whoever reaches /setup first becomes the owner.
+		log.Warn("no ADMIN_PASSWORD, and no OWNER_EMAIL with SMTP: the first person to open /setup becomes the owner")
 	}
 	if err := os.MkdirAll(dataDir, 0o700); err != nil {
 		return err
@@ -92,14 +92,41 @@ func run(log *slog.Logger) error {
 	}
 	defer signin.Close()
 	oauth.SetLogin(signin)
-	gclient, conns, err := openGoogle(log, dataDir, publicURL)
+	conns, err := openConnections(log, dataDir)
 	if err != nil {
 		return err
 	}
 	if conns != nil {
 		defer conns.Close()
 	}
-	gh := github.New(os.Getenv("GITHUB_TOKEN"))
+	gclient, err := openGoogle(log, dataDir, publicURL, conns, signin.OwnerID)
+	if err != nil {
+		return err
+	}
+	gh := github.NewAccounts(conns, os.Getenv("GITHUB_TOKEN"))
+	gh.OwnerID = signin.OwnerID
+	// Connections saved before users existed belong to the owner.
+	adopt := func(owner string) {
+		if conns != nil {
+			if err := conns.Adopt(owner); err != nil {
+				log.Error("cannot give old connections to the owner", "err", err)
+			}
+		}
+	}
+	if owner := signin.OwnerID(); owner != "" {
+		adopt(owner)
+	}
+	signin.OnOwnerCreated = adopt
+	signin.OnRemoveUser = func(id string) {
+		if conns != nil {
+			if err := conns.DeleteUser(id); err != nil {
+				log.Error("cannot delete removed user's connections", "err", err, "user", id)
+			}
+		}
+		if err := oauth.RevokeUser(id); err != nil {
+			log.Error("cannot revoke removed user's clients", "err", err, "user", id)
+		}
+	}
 
 	catalog, err := skills.Load()
 	if err != nil {
@@ -107,7 +134,7 @@ func run(log *slog.Logger) error {
 	}
 	server := mcp.NewServer(&mcp.Implementation{Name: "assistant-gateway", Title: "Private assistant gateway", Version: version},
 		&mcp.ServerOptions{
-			Instructions: "Read-only access to the owner's mail, calendar and GitHub, filtered by policy. Every call is logged. The owner may have several Google accounts connected; whoami lists them, and mail and calendar tools take an optional account.\n\n" + catalog.Instructions(),
+			Instructions: "Read-only access to the signed-in user's mail, calendar and GitHub, filtered by policy. Every call is logged. The user may have several Google accounts connected; whoami lists them, and mail and calendar tools take an optional account.\n\n" + catalog.Instructions(),
 			Capabilities: skills.Capabilities(),
 		})
 	approvals := approval.NewStore()
@@ -121,7 +148,8 @@ func run(log *slog.Logger) error {
 		func(r *http.Request, method, uri string, ok bool) {
 			e := audit.Entry{ClientID: "anonymous", ClientName: "anonymous", Profile: "-", Tool: method, Decision: "allow"}
 			if ti := auth.TokenInfoFromContext(r.Context()); ti != nil {
-				e.ClientID = ti.UserID
+				e.UserID = ti.UserID
+				e.ClientID, _ = ti.Extra["client_id"].(string)
 				e.ClientName, _ = ti.Extra["client_name"].(string)
 			}
 			if uri != "" {
@@ -153,9 +181,9 @@ func run(log *slog.Logger) error {
 	mux.Handle("/.well-known/oauth-protected-resource", prm)
 	mux.Handle("/.well-known/oauth-protected-resource/mcp", prm)
 	oauth.Routes(mux)
-	adm := &admin.Admin{OAuth: oauth, Audit: auditLog, Google: gclient, Approvals: approvals, Login: signin, Secure: strings.HasPrefix(publicURL, "https://")}
+	adm := &admin.Admin{OAuth: oauth, Audit: auditLog, Google: gclient, GitHub: gh, Approvals: approvals, Login: signin, Secure: strings.HasPrefix(publicURL, "https://")}
 	adm.Routes(mux)
-	signin.Routes(mux, adm.Protect)
+	signin.Routes(mux, adm.Member, adm.Owner)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok\n")) })
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain")
@@ -171,7 +199,7 @@ func run(log *slog.Logger) error {
 		defer cancel()
 		_ = srv.Shutdown(shutdown)
 	}()
-	log.Info("listening", "addr", addr, "mcp", mcpURL, "google", gclient != nil, "github", gh.Configured())
+	log.Info("listening", "addr", addr, "mcp", mcpURL, "google", gclient != nil, "github_env_token", os.Getenv("GITHUB_TOKEN") != "", "token_storage", conns != nil)
 	if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
@@ -188,45 +216,55 @@ func smtpFromEnv() *login.SMTP {
 		Password: os.Getenv("SMTP_PASSWORD"), From: from}
 }
 
-// openGoogle sets up connected-account storage and the Google OAuth client.
-// Both are nil when Google isn't configured.
-func openGoogle(log *slog.Logger, dataDir, publicURL string) (*google.Accounts, *connections.Store, error) {
-	id, secret := os.Getenv("GOOGLE_CLIENT_ID"), os.Getenv("GOOGLE_CLIENT_SECRET")
-	if id == "" || secret == "" {
-		return nil, nil, nil
-	}
+// openConnections opens the sealed store for connected accounts (Google
+// accounts, users' GitHub tokens). It is nil without GATEWAY_ENCRYPTION_KEY.
+func openConnections(log *slog.Logger, dataDir string) (*connections.Store, error) {
 	key := os.Getenv("GATEWAY_ENCRYPTION_KEY")
 	if key == "" {
-		return nil, nil, errors.New("GATEWAY_ENCRYPTION_KEY must be set to store Google tokens")
+		return nil, nil
 	}
 	keys, err := secrets.NewKeyring(key, os.Getenv("GATEWAY_ENCRYPTION_KEY_PREVIOUS"))
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	conns, err := connections.Open(filepath.Join(dataDir, "connections.db"), keys)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	if n, err := conns.Rotate(); err != nil {
 		conns.Close()
-		return nil, nil, fmt.Errorf("re-sealing connections with the current key: %w", err)
+		return nil, fmt.Errorf("re-sealing connections with the current key: %w", err)
 	} else if n > 0 {
 		log.Info("re-sealed connections with the current encryption key; GATEWAY_ENCRYPTION_KEY_PREVIOUS can be removed", "count", n)
 	}
+	return conns, nil
+}
+
+// openGoogle sets up the Google OAuth client, or returns nil when Google
+// isn't configured.
+func openGoogle(log *slog.Logger, dataDir, publicURL string, conns *connections.Store, ownerID func() string) (*google.Accounts, error) {
+	id, secret := os.Getenv("GOOGLE_CLIENT_ID"), os.Getenv("GOOGLE_CLIENT_SECRET")
+	if id == "" || secret == "" {
+		return nil, nil
+	}
+	if conns == nil {
+		return nil, errors.New("GATEWAY_ENCRYPTION_KEY must be set to store Google tokens")
+	}
 	g := google.New(id, secret, publicURL+"/admin/google/callback", conns)
+	g.OwnerID = ownerID
 	// Single-account token file from before connections existed.
-	if err := g.ImportLegacy(filepath.Join(dataDir, "google-token.enc"), key); err != nil {
-		log.Error("cannot import old Google token; reconnect at /admin", "err", err)
+	if err := g.ImportLegacy(filepath.Join(dataDir, "google-token.enc"), os.Getenv("GATEWAY_ENCRYPTION_KEY")); err != nil {
+		log.Error("cannot import old Google token; reconnect at /account", "err", err)
 	}
 	// Per-account token files from the interim multi-account build.
-	n, err := g.ImportDir(filepath.Join(dataDir, "google"), key)
+	n, err := g.ImportDir(filepath.Join(dataDir, "google"), os.Getenv("GATEWAY_ENCRYPTION_KEY"))
 	if err != nil {
-		log.Error("some Google token files were not imported; reconnect those accounts at /admin", "err", err)
+		log.Error("some Google token files were not imported; reconnect those accounts at /account", "err", err)
 	}
 	if n > 0 {
 		log.Info("imported Google accounts", "count", n)
 	}
-	return g, conns, nil
+	return g, nil
 }
 
 func logRequests(log *slog.Logger, next http.Handler) http.Handler {
