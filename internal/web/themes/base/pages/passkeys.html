@@ -1,0 +1,33 @@
+{{define "page"}}{{template "card" .}}{{end}}
+{{define "content"}}{{with .Data}}
+<p class="muted"><a href="/account">{{label "back.account"}}</a></p>
+<h2>Passkeys</h2>
+<p class="muted">Signed in as {{.Email}}</p>
+<p class="muted">Each passkey can sign in to this gateway. Add one per device or password manager.</p>
+<table>{{range .Passkeys}}<tr><td>{{.Name}}<div class="muted">added {{date .Created}}{{if not .LastUsed.IsZero}}, last used {{date .LastUsed}}{{end}}</div></td>
+<td style="text-align:right"><form method="post" action="/account/passkeys/delete" onsubmit="return confirm('Remove {{.Name}}?')"><input type="hidden" name="id" value="{{.ID}}"><button class="secondary">Remove</button></form></td></tr>
+{{else}}<tr><td class="muted">No passkeys yet.</td></tr>{{end}}</table>
+<hr>
+<p id="err" class="err"></p>
+<label>Name<input type="text" id="name" placeholder="e.g. MacBook, iPhone, 1Password" maxlength="80"></label>
+<button id="add" type="button">Add a passkey</button>
+<hr>
+<form method="post" action="/logout"><button class="secondary">Sign out</button></form>
+{{end}}{{end}}
+{{define "page-script"}}<script>
+document.getElementById('add').onclick = async () => {
+  show('');
+  try {
+    const opts = (await post('/account/passkeys/begin')).publicKey;
+    opts.challenge = dec(opts.challenge);
+    opts.user.id = dec(opts.user.id);
+    (opts.excludeCredentials || []).forEach(c => c.id = dec(c.id));
+    const c = await navigator.credentials.create({publicKey: opts});
+    const name = encodeURIComponent(document.getElementById('name').value);
+    await post('/account/passkeys/finish?name=' + name, {id: c.id, rawId: enc(c.rawId), type: c.type, response: {
+      clientDataJSON: enc(c.response.clientDataJSON), attestationObject: enc(c.response.attestationObject),
+      transports: c.response.getTransports ? c.response.getTransports() : []}});
+    location.reload();
+  } catch (e) { show(e.name === 'InvalidStateError' ? 'That device already has a passkey here.' : e.name === 'NotAllowedError' ? 'Cancelled.' : e.message); }
+};
+</script>{{end}}

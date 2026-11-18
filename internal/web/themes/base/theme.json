@@ -1,0 +1,13 @@
+{
+  "name": "base",
+  "description": "The gateway's plain built-in look. Every theme extends it.",
+  "labels": {
+    "site.name": "assistant gateway",
+    "nav.account": "Your account",
+    "nav.audit": "Your audit log",
+    "nav.passkeys": "Passkeys",
+    "nav.household": "Household",
+    "nav.signout": "Sign out",
+    "back.account": "← Your account"
+  }
+}

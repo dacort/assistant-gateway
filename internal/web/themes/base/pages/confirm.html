@@ -1,0 +1,5 @@
+{{define "page"}}{{template "card" .}}{{end}}
+{{define "content"}}
+<h2>Sign in</h2><p>Continue to your assistant gateway.</p>
+<form method="post" action="/login/email/confirm"><input type="hidden" name="token" value="{{.Data.Token}}"><button>Sign in</button></form>
+{{end}}

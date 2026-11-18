@@ -7,7 +7,6 @@ import (
 
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/dacort/assistant-gateway/internal/audit"
 	"github.com/dacort/assistant-gateway/internal/login"
@@ -17,18 +16,26 @@ import (
 
 func TestApprovalPageRenders(t *testing.T) {
 	for _, st := range []approval.Status{approval.Pending, approval.Approved} {
-		var b strings.Builder
-		err := tmpl.ExecuteTemplate(&b, "approval", map[string]any{"Title": "t", "Grant": "10m0s", "Req": approval.Request{
-			ID: "abc", ClientName: "Claude", Tool: "read_thread", Rule: "sign_in_code", Status: st,
-			Summary: map[string]string{"subject": "Your <b>code</b>"}, Expires: time.Now(),
-		}})
-		if err != nil {
-			t.Fatal(err)
+		store := approval.NewStore()
+		req, _ := store.Open(approval.Request{UserID: "alice", ClientID: "c1", ClientName: "Claude", Tool: "read_thread",
+			Item: "me@x:t1", Rule: "sign_in_code", Summary: map[string]string{"subject": "Your <b>code</b>"}})
+		if st != approval.Pending {
+			_, _ = store.Decide(req.ID, true)
 		}
-		if strings.Contains(b.String(), "<b>code</b>") {
+		a := &Admin{Approvals: store}
+		r := httptest.NewRequest(http.MethodGet, "/account/approvals/"+req.ID, nil)
+		r.SetPathValue("id", req.ID)
+		r = r.WithContext(login.WithUser(r.Context(), &login.User{ID: "alice", Role: login.RoleMember}))
+		w := httptest.NewRecorder()
+		a.approvalPage(w, r)
+		body := w.Body.String()
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s: %d %s", st, w.Code, body)
+		}
+		if strings.Contains(body, "<b>code</b>") {
 			t.Fatal("summary must be escaped")
 		}
-		if hasForm := strings.Contains(b.String(), `value="approve"`); hasForm != (st == approval.Pending) {
+		if hasForm := strings.Contains(body, `value="approve"`); hasForm != (st == approval.Pending) {
 			t.Fatalf("%s: approve form shown = %v", st, hasForm)
 		}
 	}

@@ -10,7 +10,6 @@ import (
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/base64"
-	"html/template"
 	"net/http"
 
 	"github.com/dacort/assistant-gateway/internal/approval"
@@ -19,6 +18,7 @@ import (
 	"github.com/dacort/assistant-gateway/internal/google"
 	"github.com/dacort/assistant-gateway/internal/login"
 	"github.com/dacort/assistant-gateway/internal/oauthserver"
+	"github.com/dacort/assistant-gateway/internal/web"
 )
 
 type Admin struct {
@@ -28,7 +28,8 @@ type Admin struct {
 	GitHub    *github.Accounts
 	Approvals *approval.Store
 	Login     *login.Server
-	Secure    bool // set cookies Secure (true when served over HTTPS)
+	Secure    bool          // set cookies Secure (true when served over HTTPS)
+	Web       *web.Renderer // nil means the base theme
 }
 
 // GoogleCallbackPath is the redirect URI registered with Google.
@@ -117,90 +118,20 @@ func auditUsers(u *login.User) []string {
 	return []string{u.ID}
 }
 
-var tmpl = template.Must(template.New("").Parse(`
-{{define "head"}}<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{{.Title}}</title><style>
-:root{--bg:#fff;--fg:#1a1a1a;--muted:#666;--line:#e3e3e3;--deny:#b00020;--warn:#9a6700;--ok:#1a7f37}
-@media (prefers-color-scheme: dark){:root{--bg:#121212;--fg:#eee;--muted:#999;--line:#2c2c2c;--deny:#ff6b81;--warn:#e3b341;--ok:#56d364}}
-body{font:14px/1.45 system-ui,sans-serif;background:var(--bg);color:var(--fg);margin:0;padding:1.5rem 1rem;max-width:72rem;margin:auto}
-a{color:inherit}h1{font-size:1.3rem}nav a{margin-right:1rem}
-table{border-collapse:collapse;width:100%;font-size:13px}th,td{text-align:left;padding:.35rem .5rem;border-bottom:1px solid var(--line);vertical-align:top}
-td.args{font-family:ui-monospace,monospace;max-width:28rem;overflow-wrap:anywhere}
-.deny,.error,.denied{color:var(--deny)}.withheld,.approval_required,.pending{color:var(--warn)}.allow,.approved{color:var(--ok)}
-button{font:inherit;padding:.4rem .9rem}dl{display:grid;grid-template-columns:max-content 1fr;gap:.3rem 1rem}dt{color:var(--muted)}dd{margin:0;overflow-wrap:anywhere}.muted{color:var(--muted)}
-.wrap{overflow-x:auto}input[type=password]{padding:.3rem;width:22rem;max-width:100%}
-nav form{display:inline}nav button{font:inherit;background:none;border:0;padding:0;color:inherit;text-decoration:underline;cursor:pointer}
-</style></head><body><nav><a href="/account">Your account</a><a href="/account/audit">Your audit log</a><a href="/account/passkeys">Passkeys</a>
-{{if .Me.IsOwner}}<a href="/account/household">Household</a>{{end}}
-<form method="post" action="/logout"><button>Sign out</button></form> <span class="muted">{{.Me.Email}}</span></nav>{{end}}
-
-{{define "clients"}}<div class="wrap"><table><tr><th>Assistant</th><th>Client ID</th><th>Registered</th><th>Calls</th><th>Last call</th><th></th></tr>
-{{range .Clients}}<tr><td>{{.Name}}</td><td><a href="{{$.AuditPath}}?client={{.ID}}">{{.ID}}</a></td><td>{{.CreatedAt}}</td>
-<td>{{index $.Calls .ID}}</td><td>{{index $.Last .ID}}</td>
-<td><form method="post" action="{{$.RevokePath}}" onsubmit="return confirm('Disconnect {{.Name}}? It will need to be added again.')"><input type="hidden" name="client_id" value="{{.ID}}"><button>Disconnect</button></form></td></tr>
-{{else}}<tr><td colspan="7" class="muted">No assistants connected yet. Add this gateway's /mcp URL as a custom connector in Claude or ChatGPT.</td></tr>{{end}}
-</table></div>{{end}}
-
-{{define "account"}}{{template "head" .}}
-<h1>Your account</h1>
-{{if .Error}}<p class="deny">{{.Error}}</p>{{end}}
-<h2>Google</h2>
-{{if not .GoogleConfigured}}<p class="muted">Not configured on this gateway (the owner sets GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET).</p>
-{{else}}
-<div class="wrap"><table><tr><th>Account</th><th>Connected</th><th></th><th></th></tr>
-{{range .GoogleAccounts}}<tr><td>{{.Account}}{{with .Name}} <span class="muted">({{.}})</span>{{end}}{{if .Default}} <span class="muted">(default)</span>{{end}}</td><td>{{.CreatedAt.UTC.Format "2006-01-02"}}</td>
-<td>{{if not .Default}}<form method="post" action="/account/google/default"><input type="hidden" name="id" value="{{.ID}}"><button>Make default</button></form>{{end}}</td>
-<td><form method="post" action="/account/google/disconnect" onsubmit="return confirm('Disconnect {{.Account}}? Its token is deleted here and its access revoked at Google.')"><input type="hidden" name="id" value="{{.ID}}"><button>Disconnect</button></form></td></tr>
-{{else}}<tr><td colspan="4" class="muted">No accounts connected.</td></tr>{{end}}
-</table></div>
-<p><a href="/account/google">Connect a Google account</a> <span class="muted">(reconnecting an existing account refreshes its token)</span></p>{{end}}
-
-<h2>GitHub</h2>
-{{if eq .GitHubSource "token"}}<p class="allow">Connected as {{.GitHubLogin}}.</p>
-<form method="post" action="/account/github/disconnect"><button>Remove token</button></form>
-{{else if eq .GitHubSource "GITHUB_TOKEN"}}<p>Using the gateway's GITHUB_TOKEN. Save your own token below to use that instead.</p>
-{{else}}<p class="muted">Not connected.</p>{{end}}
-{{if .GitHubCanStore}}<form method="post" action="/account/github">
-<p><input type="password" name="token" placeholder="github_pat_..." autocomplete="off" required> <button>Save token</button></p>
-<p class="muted">Create a <a href="https://github.com/settings/personal-access-tokens/new">fine-grained token</a> with read-only Contents, Issues, Pull requests and Metadata on the repos you want assistants to see. A GitHub App is planned to replace this.</p>
-</form>{{end}}
-
-{{if .Approvals}}<h2>Waiting for your approval</h2><ul>{{range .Approvals}}<li><a href="/account/approvals/{{.ID}}">{{.ClientName}}: {{.Rule}}{{with index .Summary "subject"}}, {{.}}{{end}}</a></li>{{end}}</ul>{{end}}
-<h2>Your assistants</h2>
-{{template "clients" .}}
-</body></html>{{end}}
-
-{{define "approval"}}{{template "head" .}}
-<h1>Release a withheld item?</h1>
-{{with .Req}}<dl><dt>Client</dt><dd>{{.ClientName}} <span class="muted">({{.ClientID}})</span></dd>
-<dt>Tool</dt><dd>{{.Tool}}</dd><dt>Withheld by</dt><dd>{{.Rule}}</dd>
-{{range $k, $v := .Summary}}<dt>{{$k}}</dt><dd>{{$v}}</dd>{{end}}
-<dt>Status</dt><dd class="{{.Status}}">{{.Status}}</dd></dl>
-{{if eq .Status "pending"}}<p>Approving lets this client read this one item, unfiltered except for rules that are never released (magic links, card numbers), for {{$.Grant}}.</p>
-<form method="post"><button name="decision" value="approve">Approve</button> <button name="decision" value="deny">Deny</button></form>
-{{else}}<p>Decided. You can go back to your assistant.</p>{{end}}{{end}}
-</body></html>{{end}}
-
-{{define "audit"}}{{template "head" .}}
-<h1>{{.Heading}} {{if .Client}}<span class="muted">for {{.Client}}</span> <a href="{{.AuditPath}}">(all)</a>{{end}}</h1>
-<p class="muted">Latest {{len .Entries}} calls, newest first.</p>
-<div class="wrap"><table><tr><th>Time (UTC)</th><th>Assistant</th><th>Tool</th><th>Args</th><th>Decision</th><th>Items</th><th>Bytes</th><th>Redactions</th><th>ms</th></tr>
-{{range .Entries}}<tr><td>{{.Time.UTC.Format "2006-01-02 15:04:05"}}</td>
-<td><a href="{{$.AuditPath}}?client={{.ClientID}}">{{.ClientName}}</a><div class="muted">{{.Profile}}</div></td>
-<td>{{.Tool}}</td><td class="args">{{.Args}}</td>
-<td class="{{.Decision}}">{{.Decision}}{{if .Reason}}<div class="muted">{{.Reason}}</div>{{end}}</td>
-<td>{{.ResultN}}</td><td>{{.ResultB}}</td><td class="args">{{.Redactions}}</td><td>{{.DurationMS}}</td></tr>
-{{else}}<tr><td colspan="10" class="muted">No calls yet.</td></tr>{{end}}
-</table></div></body></html>{{end}}
-`))
-
-func (a *Admin) render(w http.ResponseWriter, r *http.Request, name string, data map[string]any) {
-	data["Me"] = login.UserFrom(r.Context())
-	_ = tmpl.ExecuteTemplate(w, name, data)
+func (a *Admin) render(w http.ResponseWriter, r *http.Request, status int, name, title, errMsg string, data any) {
+	page := web.Page{Title: title, Error: errMsg, Data: data}
+	if u := login.UserFrom(r.Context()); u != nil {
+		page.Me = &web.Viewer{Email: u.Email, IsOwner: u.IsOwner()}
+	}
+	v := a.Web
+	if v == nil {
+		v = web.Default()
+	}
+	v.Render(w, r, status, name, page)
 }
 
-// clientData fills the "clients" template for one user.
-func (a *Admin) clientData(userID string, users []string) (map[string]any, error) {
+// assistants lists a user's assistants with their call counts.
+func (a *Admin) assistants(userID string, users []string) ([]web.Assistant, error) {
 	clients, err := a.OAuth.Clients(userID)
 	if err != nil {
 		return nil, err
@@ -210,36 +141,44 @@ func (a *Admin) clientData(userID string, users []string) (map[string]any, error
 	for _, s := range sums {
 		calls[s.ClientID], last[s.ClientID] = s.Calls, s.Last
 	}
-	return map[string]any{"Clients": clients, "Calls": calls, "Last": last}, nil
+	out := make([]web.Assistant, 0, len(clients))
+	for _, c := range clients {
+		out = append(out, web.Assistant{ID: c.ID, Name: c.Name, Registered: c.CreatedAt, Calls: calls[c.ID], LastCall: last[c.ID]})
+	}
+	return out, nil
 }
 
 func (a *Admin) account(w http.ResponseWriter, r *http.Request) {
-	a.renderAccount(w, r, "")
+	a.renderAccount(w, r, http.StatusOK, "")
 }
 
-func (a *Admin) renderAccount(w http.ResponseWriter, r *http.Request, errMsg string) {
+func (a *Admin) renderAccount(w http.ResponseWriter, r *http.Request, status int, errMsg string) {
 	me := login.UserFrom(r.Context())
-	data, err := a.clientData(me.ID, auditUsers(me))
+	asst, err := a.assistants(me.ID, auditUsers(me))
 	if err != nil {
 		http.Error(w, err.Error(), 500)
 		return
 	}
-	data["Title"], data["Error"] = "Your account", errMsg
-	data["Approvals"] = a.pending(me)
-	data["AuditPath"], data["RevokePath"] = "/account/audit", "/account/clients/revoke"
-	data["GoogleConfigured"] = a.Google != nil
+	v := web.AccountView{Assistants: asst, AuditPath: "/account/audit", RevokePath: "/account/clients/revoke",
+		GoogleConfigured: a.Google != nil}
+	for _, p := range a.pending(me) {
+		v.Approvals = append(v.Approvals, web.PendingApproval{ID: p.ID, ClientName: p.ClientName, Rule: p.Rule, Subject: p.Summary["subject"]})
+	}
 	if a.Google != nil {
 		accts, err := a.Google.List(r.Context(), me.ID)
 		if err != nil && errMsg == "" {
-			data["Error"] = err.Error()
+			errMsg = err.Error()
 		}
-		data["GoogleAccounts"] = accts
+		for _, c := range accts {
+			v.GoogleAccounts = append(v.GoogleAccounts, web.GoogleAccount{ID: c.ID, Account: c.Account, Name: c.Name, Default: c.Default, Connected: c.CreatedAt})
+		}
 	}
 	if a.GitHub != nil {
-		data["GitHubLogin"], data["GitHubSource"] = a.GitHub.Status(me.ID)
-		data["GitHubCanStore"] = a.GitHub.CanStore()
+		v.GitHub.Configured = true
+		v.GitHub.Login, v.GitHub.Source = a.GitHub.Status(me.ID)
+		v.GitHub.CanStore = a.GitHub.CanStore()
 	}
-	a.render(w, r, "account", data)
+	a.render(w, r, status, "account", "Your account", errMsg, v)
 }
 
 func (a *Admin) myAudit(w http.ResponseWriter, r *http.Request) {
@@ -254,9 +193,13 @@ func (a *Admin) renderAudit(w http.ResponseWriter, r *http.Request, heading, pat
 		http.Error(w, err.Error(), 500)
 		return
 	}
-	data := map[string]any{"Title": heading, "Heading": heading, "Entries": entries, "Client": f.ClientID,
-		"AuditPath": path}
-	a.render(w, r, "audit", data)
+	v := web.AuditView{Heading: heading, Client: f.ClientID, AuditPath: path, Entries: make([]web.AuditEntry, 0, len(entries))}
+	for _, e := range entries {
+		v.Entries = append(v.Entries, web.AuditEntry{Time: e.Time, ClientID: e.ClientID, ClientName: e.ClientName, Profile: e.Profile,
+			Tool: e.Tool, Args: e.Args, Decision: e.Decision, Reason: e.Reason, Items: e.ResultN, Bytes: e.ResultB,
+			Redactions: e.Redactions, DurationMS: e.DurationMS})
+	}
+	a.render(w, r, http.StatusOK, "audit", heading, "", v)
 }
 
 func (a *Admin) revokeMine(w http.ResponseWriter, r *http.Request) {
@@ -279,8 +222,7 @@ func (a *Admin) githubConnect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, err := a.GitHub.Connect(r.Context(), login.UserFrom(r.Context()).ID, r.FormValue("token")); err != nil {
-		w.WriteHeader(http.StatusBadRequest)
-		a.renderAccount(w, r, err.Error())
+		a.renderAccount(w, r, http.StatusBadRequest, err.Error())
 		return
 	}
 	http.Redirect(w, r, "/account", http.StatusSeeOther)
@@ -385,7 +327,9 @@ func (a *Admin) approvalPage(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, approval.ErrNotFound.Error(), http.StatusNotFound)
 		return
 	}
-	a.render(w, r, "approval", map[string]any{"Title": "Approve access", "Req": req, "Grant": approval.GrantTTL.String()})
+	a.render(w, r, http.StatusOK, "approval", "Approve access", "", web.ApprovalView{ID: req.ID, ClientName: req.ClientName,
+		ClientID: req.ClientID, Tool: req.Tool, Rule: req.Rule, Summary: req.Summary, Status: string(req.Status),
+		Grant: approval.GrantTTL.String()})
 }
 
 func (a *Admin) approvalDecide(w http.ResponseWriter, r *http.Request) {
