@@ -1,0 +1,33 @@
+/* Base theme. Other themes' theme.css load after this, so they can change
+   the variables below and add or override rules. */
+:root{--bg:#fff;--fg:#1a1a1a;--muted:#666;--line:#e3e3e3;--deny:#b00020;--warn:#9a6700;--ok:#1a7f37;--btn:#222;--btnfg:#fff;
+  --font:system-ui,sans-serif;--mono:ui-monospace,monospace}
+@media (prefers-color-scheme: dark){:root{--bg:#121212;--fg:#eee;--muted:#999;--line:#2c2c2c;--deny:#ff6b81;--warn:#e3b341;--ok:#56d364;--btn:#eee;--btnfg:#111}}
+body{font:14px/1.45 var(--font);background:var(--bg);color:var(--fg);margin:0}
+a{color:inherit}
+.muted{color:var(--muted)}
+.deny,.error,.denied,.err{color:var(--deny)}.withheld,.approval_required,.pending{color:var(--warn)}.allow,.approved{color:var(--ok)}
+
+/* app layout */
+.layout-app{padding:1.5rem 1rem;max-width:72rem;margin:auto}
+.layout-app h1{font-size:1.3rem}
+.layout-app nav a{margin-right:1rem}
+.layout-app table{border-collapse:collapse;width:100%;font-size:13px}
+.layout-app th,.layout-app td{text-align:left;padding:.35rem .5rem;border-bottom:1px solid var(--line);vertical-align:top}
+.layout-app td.args{font-family:var(--mono);max-width:28rem;overflow-wrap:anywhere}
+.layout-app button{font:inherit;padding:.4rem .9rem}
+.layout-app dl{display:grid;grid-template-columns:max-content 1fr;gap:.3rem 1rem}.layout-app dt{color:var(--muted)}.layout-app dd{margin:0;overflow-wrap:anywhere}
+.wrap{overflow-x:auto}
+.layout-app input[type=password]{padding:.3rem;width:22rem;max-width:100%}
+.layout-app nav form{display:inline}
+.layout-app nav button{font:inherit;background:none;border:0;padding:0;color:inherit;text-decoration:underline;cursor:pointer}
+
+/* card layout */
+.layout-card{font-size:16px;line-height:1.5;max-width:28rem;margin:4rem auto;padding:0 1rem}
+.card{border:1px solid var(--line);border-radius:10px;padding:1.5rem}
+.layout-card input[type=email],.layout-card input[type=text],.layout-card input[type=password]{width:100%;padding:.6rem;font-size:1rem;box-sizing:border-box;margin:.5rem 0 1rem;background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:6px}
+.layout-card button{padding:.6rem 1.2rem;font-size:1rem;border-radius:6px;border:1px solid var(--btn);background:var(--btn);color:var(--btnfg);cursor:pointer}
+.layout-card button.secondary{background:transparent;color:var(--fg)}
+.layout-card .muted{font-size:.9rem}
+.layout-card hr{border:0;border-top:1px solid var(--line);margin:1.5rem 0}
+.layout-card table{width:100%;border-collapse:collapse;font-size:.95rem}.layout-card td{padding:.4rem 0;border-bottom:1px solid var(--line);vertical-align:top}

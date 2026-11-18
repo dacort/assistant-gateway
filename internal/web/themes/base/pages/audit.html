@@ -1,0 +1,13 @@
+{{define "page"}}{{template "app" .}}{{end}}
+{{define "content"}}{{with .Data}}
+<h1>{{.Heading}} {{if .Client}}<span class="muted">for {{.Client}}</span> <a href="{{.AuditPath}}">(all)</a>{{end}}</h1>
+<p class="muted">Latest {{len .Entries}} calls, newest first.</p>
+<div class="wrap"><table><tr><th>Time (UTC)</th><th>Assistant</th><th>Tool</th><th>Args</th><th>Decision</th><th>Items</th><th>Bytes</th><th>Redactions</th><th>ms</th></tr>
+{{range .Entries}}<tr><td>{{datetime .Time}}</td>
+<td><a href="{{$.Data.AuditPath}}?client={{.ClientID}}">{{.ClientName}}</a><div class="muted">{{.Profile}}</div></td>
+<td>{{.Tool}}</td><td class="args">{{.Args}}</td>
+<td class="{{.Decision}}">{{.Decision}}{{if .Reason}}<div class="muted">{{.Reason}}</div>{{end}}</td>
+<td>{{.Items}}</td><td>{{.Bytes}}</td><td class="args">{{.Redactions}}</td><td>{{.DurationMS}}</td></tr>
+{{else}}<tr><td colspan="10" class="muted">No calls yet.</td></tr>{{end}}
+</table></div>
+{{end}}{{end}}

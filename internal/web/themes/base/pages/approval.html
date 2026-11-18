@@ -1,0 +1,12 @@
+{{/* Locked: themes can restyle this page but not replace its body. */}}
+{{define "page"}}{{template "app" .}}{{end}}
+{{define "content"}}{{with .Data}}
+<h1>Release a withheld item?</h1>
+<dl><dt>Client</dt><dd>{{.ClientName}} <span class="muted">({{.ClientID}})</span></dd>
+<dt>Tool</dt><dd>{{.Tool}}</dd><dt>Withheld by</dt><dd>{{.Rule}}</dd>
+{{range $k, $v := .Summary}}<dt>{{$k}}</dt><dd>{{$v}}</dd>{{end}}
+<dt>Status</dt><dd class="{{.Status}}">{{.Status}}</dd></dl>
+{{if eq .Status "pending"}}<p>Approving lets this client read this one item, unfiltered except for rules that are never released (magic links, card numbers), for {{.Grant}}.</p>
+<form method="post"><button name="decision" value="approve">Approve</button> <button name="decision" value="deny">Deny</button></form>
+{{else}}<p>Decided. You can go back to your assistant.</p>{{end}}
+{{end}}{{end}}

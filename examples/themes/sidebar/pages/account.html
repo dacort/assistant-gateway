@@ -1,0 +1,27 @@
+{{/* Same data as base's account page (web.AccountView), arranged as panels with
+     assistants first. Forms post to the same URLs as base. */}}
+{{define "page"}}{{template "app" .}}{{end}}
+{{define "content"}}{{with .Data}}
+<div class="ph"><h1>Home</h1></div>
+{{if $.Error}}<div class="msg bad">{{$.Error}}</div>{{end}}
+{{range .Approvals}}<div class="msg warn"><span>{{.ClientName}} is waiting for approval: {{.Rule}}{{with .Subject}}, {{.}}{{end}}</span> <a class="btn sm" href="/account/approvals/{{.ID}}">Review</a></div>{{end}}
+
+<section class="panel"><div class="cap">Assistants</div>
+<table><tr><th>Assistant</th><th class="r">Calls</th><th>Last call</th><th></th></tr>
+{{range .Assistants}}<tr><td>{{.Name}} <a class="sub mono" href="{{$.Data.AuditPath}}?client={{.ID}}">{{.ID}}</a></td><td class="r mono">{{.Calls}}</td><td>{{.LastCall}}</td>
+<td class="r"><form method="post" action="{{$.Data.RevokePath}}" onsubmit="return confirm('Disconnect {{.Name}}? It will need to be added again.')"><input type="hidden" name="client_id" value="{{.ID}}"><button class="btn sm">Disconnect</button></form></td></tr>
+{{else}}<tr><td colspan="4" class="sub">No assistants connected yet. Add this gateway's /mcp URL as a custom connector in Claude or ChatGPT.</td></tr>{{end}}
+</table></section>
+
+<section class="panel"><div class="cap">Accounts {{if .GoogleConfigured}}<a class="link" href="/account/google">Connect Google account</a>{{end}}</div>
+<table><tr><th>Account</th><th>Access</th><th>Status</th><th></th></tr>
+{{range .GoogleAccounts}}<tr><td>{{.Account}}{{if .Default}} <span class="sub">default</span>{{end}}</td><td>Gmail, Calendar</td><td><span class="st ok">Connected</span></td>
+<td class="r">{{if not .Default}}<form method="post" action="/account/google/default"><input type="hidden" name="id" value="{{.ID}}"><button class="btn sm">Make default</button></form>{{end}}
+<form method="post" action="/account/google/disconnect" onsubmit="return confirm('Disconnect {{.Account}}?')"><input type="hidden" name="id" value="{{.ID}}"><button class="btn sm">Disconnect</button></form></td></tr>{{end}}
+{{with .GitHub}}<tr><td>{{if .Login}}{{.Login}}{{else}}GitHub{{end}}</td><td>GitHub</td>
+<td>{{if eq .Source "token"}}<span class="st ok">Your token</span>{{else if eq .Source "GITHUB_TOKEN"}}<span class="st ok">Gateway token</span>{{else}}<span class="st off">Not connected</span>{{end}}</td>
+<td class="r">{{if eq .Source "token"}}<form method="post" action="/account/github/disconnect"><button class="btn sm">Remove token</button></form>{{end}}</td></tr>{{end}}
+</table>
+{{if .GitHub.CanStore}}<form class="inline" method="post" action="/account/github"><input type="password" name="token" placeholder="github_pat_..." autocomplete="off" required> <button class="btn">Save token</button></form>{{end}}
+</section>
+{{end}}{{end}}

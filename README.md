@@ -55,6 +55,9 @@ Open http://localhost:8080/ in a browser: the first visit goes to `/setup`, wher
 password makes you the owner. Your pages are at `/account`; the owner also gets
 `/account/household` for members and invites.
 
+The look of every page comes from a theme you can replace or write yourself: see
+[docs/themes.md](docs/themes.md).
+
 Before shipping a change, run the browser end-to-end suite (`e2e/run.sh`, see
 [e2e/README.md](e2e/README.md)). It runs every user flow against a fake Google, GitHub
 and mail server.

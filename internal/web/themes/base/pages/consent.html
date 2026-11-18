@@ -1,0 +1,16 @@
+{{/* Locked: themes can restyle this page but not replace its body. */}}
+{{define "page"}}{{template "card" .}}{{end}}
+{{define "content"}}{{with .Data}}
+<h2>Connect “{{.ClientName}}”?</h2>
+<p>This client wants read-only access to your private assistant gateway. Every call it makes will be logged and filtered by policy.</p>
+<p class="muted">Client ID: {{.ClientID}}<br>Redirects to: {{.Redirect}}</p>
+{{if $.Error}}<p class="err">{{$.Error}}</p>{{end}}
+<form method="post" action="/authorize">
+{{range $k, $v := .Hidden}}<input type="hidden" name="{{$k}}" value="{{$v}}">{{end}}
+{{if .SignedIn}}<p class="muted">You're signed in.</p>
+{{else}}<label>Admin password<input type="password" name="password" autofocus autocomplete="current-password"></label>
+{{if .LoginURL}}<p class="muted"><a href="{{.LoginURL}}">Sign in with a passkey or email instead</a></p>{{end}}{{end}}
+<button name="decision" value="allow">Allow</button>
+<button class="secondary" name="decision" value="deny">Deny</button>
+</form>
+{{end}}{{end}}

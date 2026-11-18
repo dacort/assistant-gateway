@@ -1,0 +1,2 @@
+{{define "page"}}{{template "card" .}}{{end}}
+{{define "content"}}<h2>{{.Title}}</h2><p>{{.Data.Message}}</p>{{if .Data.Retry}}<p><a href="/login">Back to sign in</a></p>{{end}}{{end}}

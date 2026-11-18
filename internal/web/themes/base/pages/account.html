@@ -1,0 +1,36 @@
+{{define "page"}}{{template "app" .}}{{end}}
+{{define "content"}}{{with .Data}}
+<h1>Your account</h1>
+{{if $.Error}}<p class="deny">{{$.Error}}</p>{{end}}
+<h2>Google</h2>
+{{if not .GoogleConfigured}}<p class="muted">Not configured on this gateway (the owner sets GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET).</p>
+{{else}}
+<div class="wrap"><table><tr><th>Account</th><th>Connected</th><th></th><th></th></tr>
+{{range .GoogleAccounts}}<tr><td>{{.Account}}{{with .Name}} <span class="muted">({{.}})</span>{{end}}{{if .Default}} <span class="muted">(default)</span>{{end}}</td><td>{{date .Connected}}</td>
+<td>{{if not .Default}}<form method="post" action="/account/google/default"><input type="hidden" name="id" value="{{.ID}}"><button>Make default</button></form>{{end}}</td>
+<td><form method="post" action="/account/google/disconnect" onsubmit="return confirm('Disconnect {{.Account}}? Its token is deleted here and its access revoked at Google.')"><input type="hidden" name="id" value="{{.ID}}"><button>Disconnect</button></form></td></tr>
+{{else}}<tr><td colspan="4" class="muted">No accounts connected.</td></tr>{{end}}
+</table></div>
+<p><a href="/account/google">Connect a Google account</a> <span class="muted">(reconnecting an existing account refreshes its token)</span></p>{{end}}
+
+{{with .GitHub}}<h2>GitHub</h2>
+{{if eq .Source "token"}}<p class="allow">Connected as {{.Login}}.</p>
+<form method="post" action="/account/github/disconnect"><button>Remove token</button></form>
+{{else if eq .Source "GITHUB_TOKEN"}}<p>Using the gateway's GITHUB_TOKEN. Save your own token below to use that instead.</p>
+{{else}}<p class="muted">Not connected.</p>{{end}}
+{{if .CanStore}}<form method="post" action="/account/github">
+<p><input type="password" name="token" placeholder="github_pat_..." autocomplete="off" required> <button>Save token</button></p>
+<p class="muted">Create a <a href="https://github.com/settings/personal-access-tokens/new">fine-grained token</a> with read-only Contents, Issues, Pull requests and Metadata on the repos you want assistants to see. A GitHub App is planned to replace this.</p>
+</form>{{end}}{{end}}
+
+{{if .Approvals}}<h2>Waiting for your approval</h2><ul>{{range .Approvals}}<li><a href="/account/approvals/{{.ID}}">{{.ClientName}}: {{.Rule}}{{with .Subject}}, {{.}}{{end}}</a></li>{{end}}</ul>{{end}}
+<h2>Your assistants</h2>
+{{template "assistants" .}}
+{{end}}{{end}}
+
+{{define "assistants"}}<div class="wrap"><table><tr><th>Assistant</th><th>Client ID</th><th>Registered</th><th>Calls</th><th>Last call</th><th></th></tr>
+{{range .Assistants}}<tr><td>{{.Name}}</td><td><a href="{{$.AuditPath}}?client={{.ID}}">{{.ID}}</a></td><td>{{.Registered}}</td>
+<td>{{.Calls}}</td><td>{{.LastCall}}</td>
+<td><form method="post" action="{{$.RevokePath}}" onsubmit="return confirm('Disconnect {{.Name}}? It will need to be added again.')"><input type="hidden" name="client_id" value="{{.ID}}"><button>Disconnect</button></form></td></tr>
+{{else}}<tr><td colspan="7" class="muted">No assistants connected yet. Add this gateway's /mcp URL as a custom connector in Claude or ChatGPT.</td></tr>{{end}}
+</table></div>{{end}}
