@@ -11,13 +11,25 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"golang.org/x/oauth2"
+	"golang.org/x/oauth2/google"
 )
 
 // Overridden in tests.
 var (
 	gmailBase    = "https://gmail.googleapis.com/gmail/v1/users/me"
 	calendarBase = "https://www.googleapis.com/calendar/v3/calendars/primary"
+	endpoint     = google.Endpoint
 )
+
+// UseFakeUpstream points sign-in, Gmail and Calendar at a stand-in server
+// (see e2e/fakeupstream). Only for end-to-end tests; call before New.
+func UseFakeUpstream(base string) {
+	gmailBase = base + "/gmail/v1/users/me"
+	calendarBase = base + "/calendar/v3/calendars/primary"
+	endpoint = oauth2.Endpoint{AuthURL: base + "/google/auth", TokenURL: base + "/google/token", AuthStyle: oauth2.AuthStyleInParams}
+}
 
 // ---- Gmail ----
 

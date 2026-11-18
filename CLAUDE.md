@@ -82,6 +82,9 @@ Plan doc: https://claude.ai/artifact/WoYqsWQw6JBBcnsXUXseQi
   stored fine-grained PAT; `GITHUB_TOKEN` is the owner's only. A GitHub App will replace PATs
   behind `Accounts.Client`/`Status`.
 - `cmd/smoke`: end-to-end client (401 → discovery → DCR → consent → PKCE → MCP calls).
+- `e2e/`: Playwright regression suite (see `e2e/README.md`). Per-test gateway + `fakeupstream`
+  (Google, GitHub, SMTP) via `FAKE_UPSTREAM_URL`; virtual passkeys. Add a test for any
+  user-visible change or bug fix; `lib/flows.ts` has reusable user steps.
 
 ## Environment
 
@@ -101,6 +104,7 @@ Plan doc: https://claude.ai/artifact/WoYqsWQw6JBBcnsXUXseQi
 
 ```bash
 go test ./...
+e2e/run.sh                      # browser end-to-end suite, ~20s
 ADMIN_PASSWORD=dev GITHUB_TOKEN=$(gh auth token) go run .
 go run ./cmd/smoke -url http://localhost:8080 -password dev \
   -calls '[{"name":"list_prs","args":{"repo":"dacort/claude-os"}}]'

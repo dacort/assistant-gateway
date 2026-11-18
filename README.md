@@ -54,6 +54,10 @@ go run ./cmd/smoke -url http://localhost:8080 -password dev -calls '[{"name":"li
 Open http://localhost:8080/ in a browser: the first visit goes to `/setup`, where the admin
 password makes you the owner. Your pages are at `/account`; owner pages at `/admin`.
 
+Before shipping a change, run the browser end-to-end suite (`e2e/run.sh`, see
+[e2e/README.md](e2e/README.md)). It runs every user flow against a fake Google, GitHub
+and mail server.
+
 ## Deploy to Fly.io
 
 ```bash

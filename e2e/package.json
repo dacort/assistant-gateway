@@ -1,0 +1,13 @@
+{
+  "name": "assistant-gateway-e2e",
+  "private": true,
+  "description": "End-to-end regression tests: a real gateway, a real browser, fake Google/GitHub/SMTP.",
+  "scripts": {
+    "test": "playwright test",
+    "report": "playwright show-report"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.63.0",
+    "@types/node": "22.10.2"
+  }
+}

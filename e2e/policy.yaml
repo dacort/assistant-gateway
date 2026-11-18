@@ -1,0 +1,49 @@
+# Policy for end-to-end tests. Like the real one, minus the GitHub owner
+# limit, plus a "household" profile picked by user email.
+default_profile: default
+
+user_profiles:
+  partner@e2e.test: household
+
+profiles:
+  default:
+    tools:
+      whoami:         { allow: true }
+      search_mail:    { allow: true, max_results: 25, max_lookback_days: 365 }
+      read_thread:    { allow: true }
+      list_events:    { allow: true, max_results: 100, max_lookback_days: 365 }
+      get_event:      { allow: true }
+      search_repos:   { allow: true, max_results: 30 }
+      list_issues:    { allow: true, max_results: 50 }
+      read_issue:     { allow: true }
+      list_prs:       { allow: true, max_results: 50 }
+      read_pr:        { allow: true }
+      read_pr_file:   { allow: true }
+      read_repo_file: { allow: true }
+      search_code:    { allow: true, max_results: 30 }
+    max_response_bytes: 24000
+    drop:
+      - name: sign_in_code
+        fields:
+          subject: '(?i)(verification code|sign[- ]?in code)'
+    redact:
+      - name: one_time_code
+        pattern: '(?i)\b(code|otp|pin|passcode)\b(\s*(is|:))?\s*\d{4,8}\b'
+      - name: card_number
+        pattern: '\b(?:\d[ -]?){13,19}\b'
+
+  household:
+    tools:
+      whoami:         { allow: true }
+      search_mail:    { allow: true, max_results: 10, max_lookback_days: 30 }
+      read_thread:    { allow: true }
+      list_events:    { allow: true, max_results: 50, max_lookback_days: 30 }
+      get_event:      { allow: true }
+      list_prs:       { allow: true, max_results: 20 }
+    drop:
+      - name: sign_in_code
+        fields:
+          subject: '(?i)(verification code|sign[- ]?in code)'
+    redact:
+      - name: card_number
+        pattern: '\b(?:\d[ -]?){13,19}\b'
