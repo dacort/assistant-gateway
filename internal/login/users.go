@@ -212,8 +212,17 @@ func (s *Server) setupPage(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/login", http.StatusSeeOther)
 		return
 	}
-	s.render(w, http.StatusOK, "setup", map[string]any{"Title": "Set up your gateway",
+	s.render(w, http.StatusOK, "setup", map[string]any{"Title": "Set up your gateway", "Next": setupNext(r.URL.Query().Get("next")),
 		"Email": s.cfg.OwnerEmail, "Password": s.cfg.CheckPassword != nil, "Mail": s.EmailEnabled()})
+}
+
+// setupNext is where setup lands: back where sign-in was asked for (such as
+// an assistant's consent page), or else adding a first passkey.
+func setupNext(next string) string {
+	if next == "" {
+		return ""
+	}
+	return safeNext(next)
 }
 
 // setup creates the owner. What proves you may claim the gateway depends on
@@ -230,8 +239,13 @@ func (s *Server) setup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	email := strings.TrimSpace(r.FormValue("email"))
+	next := setupNext(r.FormValue("next"))
+	dest := next
+	if dest == "" {
+		dest = "/account/passkeys"
+	}
 	fail := func(msg string) {
-		s.render(w, http.StatusBadRequest, "setup", map[string]any{"Title": "Set up your gateway", "Error": msg,
+		s.render(w, http.StatusBadRequest, "setup", map[string]any{"Title": "Set up your gateway", "Error": msg, "Next": next,
 			"Email": email, "Password": s.cfg.CheckPassword != nil, "Mail": s.EmailEnabled()})
 	}
 	if !validEmail(email) {
@@ -249,7 +263,7 @@ func (s *Server) setup(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	case s.EmailEnabled():
-		s.emailLink(w, r, email, "", "/account/passkeys")
+		s.emailLink(w, r, email, "", dest)
 		return
 	}
 	u, err := s.createUser(email, RoleOwner)
@@ -261,7 +275,7 @@ func (s *Server) setup(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "server error", http.StatusInternalServerError)
 		return
 	}
-	http.Redirect(w, r, "/account/passkeys", http.StatusSeeOther)
+	http.Redirect(w, r, dest, http.StatusSeeOther)
 }
 
 // ---- Invites ----

@@ -3,6 +3,7 @@ package login
 import (
 	"html/template"
 	"net/http"
+	"net/url"
 )
 
 var pages = template.Must(template.New("").Parse(`
@@ -70,6 +71,7 @@ document.getElementById('pk').onclick = async () => {
 <p>The first account is the owner. The owner manages the gateway and invites everyone else.</p>
 <p class="err">{{.Error}}</p>
 <form method="post" action="/setup">
+{{if .Next}}<input type="hidden" name="next" value="{{.Next}}">{{end}}
 <label>Your email<input type="email" name="email" value="{{.Email}}" autocomplete="email" required></label>
 {{if .Password}}<label>Admin password<input type="password" name="password" autocomplete="current-password" required style="width:100%;padding:.6rem;font-size:1rem;box-sizing:border-box;margin:.5rem 0 1rem"></label>
 <button>Create owner account</button>
@@ -154,7 +156,11 @@ func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if o, err := s.Owner(); err == nil && o == nil {
-		http.Redirect(w, r, "/setup", http.StatusSeeOther)
+		to := "/setup"
+		if next := r.URL.Query().Get("next"); next != "" {
+			to += "?next=" + url.QueryEscape(safeNext(next))
+		}
+		http.Redirect(w, r, to, http.StatusSeeOther)
 		return
 	}
 	s.render(w, http.StatusOK, "login", map[string]any{
