@@ -24,6 +24,9 @@ type Profile struct {
 	Tools map[string]ToolRule `yaml:"tools"`
 	// GitHubOwners limits GitHub tools to repos under these owners. Empty means no limit.
 	GitHubOwners []string `yaml:"github_owners"`
+	// GoogleAccounts limits Gmail and Calendar tools to these connected
+	// accounts (email addresses). Empty means every connected account.
+	GoogleAccounts []string `yaml:"google_accounts"`
 	// MaxResponseBytes caps every tool result unless the tool sets max_bytes.
 	MaxResponseBytes int          `yaml:"max_response_bytes"`
 	Redact           []RedactRule `yaml:"redact"`
@@ -142,6 +145,18 @@ func (p *Profile) GitHubOwnerAllowed(repo string) bool {
 	owner, _, _ := strings.Cut(repo, "/")
 	for _, o := range p.GitHubOwners {
 		if strings.EqualFold(o, owner) {
+			return true
+		}
+	}
+	return false
+}
+
+func (p *Profile) GoogleAccountAllowed(email string) bool {
+	if len(p.GoogleAccounts) == 0 {
+		return true
+	}
+	for _, a := range p.GoogleAccounts {
+		if strings.EqualFold(strings.TrimSpace(a), email) {
 			return true
 		}
 	}

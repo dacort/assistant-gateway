@@ -22,6 +22,9 @@ profiles:
 
     github_owners: [dacort]
 
+    # Connected Google accounts this profile may use. Omit for all of them.
+    # google_accounts: [you@gmail.com]
+
     # Per-call response budget (bytes of JSON). Override per tool with max_bytes.
     # Long text is shortened first, then trailing items dropped, with a note
     # telling the assistant how to page for more.
