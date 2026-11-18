@@ -52,7 +52,7 @@ export async function signInWithEmail(page: Page, gw: Gateway, email: string) {
 
 /** Owner invites someone; returns the invite link shown on the page. */
 export async function invite(page: Page, gw: Gateway, email: string): Promise<string> {
-  await page.goto(gw.url + '/admin/users');
+  await page.goto(gw.url + '/account/household');
   await page.getByLabel('Invite someone by email').fill(email);
   await page.getByRole('button', { name: 'Create invite' }).click();
   const link = await page.locator('input[readonly]').inputValue();

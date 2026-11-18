@@ -88,17 +88,17 @@ document.getElementById('pk').onclick = async () => {
 {{template "foot" .}}{{end}}
 
 {{define "users"}}{{template "head" .}}
-<p class="muted"><a href="/admin">← Admin</a></p>
-<h2>Users</h2>
+<p class="muted"><a href="/account">← Your account</a></p>
+<h2>Household</h2>
 <p class="err">{{.Error}}</p>
 {{if .Link}}<p>Invite link (works once, expires in 7 days){{if .Mail}}, also emailed{{end}}:</p>
 <input type="text" readonly value="{{.Link}}" onclick="this.select()">{{end}}
 <table>{{range .Users}}<tr><td>{{.Email}}<div class="muted">{{.Role}} · joined {{.Created.UTC.Format "2006-01-02"}}</div></td>
-<td style="text-align:right">{{if ne .Role "owner"}}<form method="post" action="/admin/users/remove" onsubmit="return confirm('Remove {{.Email}}? Their connected accounts and assistant connections are deleted too.')"><input type="hidden" name="id" value="{{.ID}}"><button class="secondary">Remove</button></form>{{end}}</td></tr>{{end}}
+<td style="text-align:right">{{if ne .Role "owner"}}<form method="post" action="/account/household/remove" onsubmit="return confirm('Remove {{.Email}}? Their connected accounts and assistant connections are deleted too.')"><input type="hidden" name="id" value="{{.ID}}"><button class="secondary">Remove</button></form>{{end}}</td></tr>{{end}}
 {{range .Invites}}<tr><td>{{.Email}}<div class="muted">invited · expires {{.Expires.UTC.Format "2006-01-02"}}</div></td>
-<td style="text-align:right"><form method="post" action="/admin/users/invite/revoke"><input type="hidden" name="hash" value="{{.Hash}}"><button class="secondary">Cancel</button></form></td></tr>{{end}}</table>
+<td style="text-align:right"><form method="post" action="/account/household/invite/revoke"><input type="hidden" name="hash" value="{{.Hash}}"><button class="secondary">Cancel</button></form></td></tr>{{end}}</table>
 <hr>
-<form method="post" action="/admin/users/invite">
+<form method="post" action="/account/household/invite">
 <label>Invite someone by email<input type="email" name="email" required></label>
 <button>Create invite</button>
 </form>

@@ -1,8 +1,9 @@
-// Package admin serves the signed-in pages. /account is for every user: their
-// connected Google accounts, GitHub token, assistants and audit log. /admin is
-// the owner's: every user's assistants and the whole audit log (users and
-// invites are in internal/login). Pages need a sign-in session, or the admin
-// password over HTTP Basic, which acts as the owner.
+// Package admin serves the signed-in pages under /account: each user's
+// connected Google accounts, GitHub token, assistants, approvals and audit
+// log. Nobody, the owner included, sees another user's assistants or calls;
+// the owner's extra page, members and invites, is in internal/login. Pages
+// need a sign-in session, or the admin password over HTTP Basic, which acts
+// as the owner.
 package admin
 
 import (
@@ -30,8 +31,11 @@ type Admin struct {
 	Secure    bool // set cookies Secure (true when served over HTTPS)
 }
 
+// GoogleCallbackPath is the redirect URI registered with Google.
+const GoogleCallbackPath = "/admin/google/callback"
+
 func (a *Admin) Routes(mux *http.ServeMux) {
-	m, o := a.Member, a.Owner
+	m := a.Member
 	mux.Handle("GET /account", m(http.HandlerFunc(a.account)))
 	mux.Handle("GET /account/audit", m(http.HandlerFunc(a.myAudit)))
 	mux.Handle("POST /account/clients/revoke", m(http.HandlerFunc(a.revokeMine)))
@@ -41,14 +45,10 @@ func (a *Admin) Routes(mux *http.ServeMux) {
 	mux.Handle("POST /account/github/disconnect", m(http.HandlerFunc(a.githubDisconnect)))
 	mux.Handle("GET /account/approvals/{id}", m(http.HandlerFunc(a.approvalPage)))
 	mux.Handle("POST /account/approvals/{id}", m(http.HandlerFunc(a.approvalDecide)))
-	// The Google flow keeps its /admin paths because the callback URL is
-	// registered in Google Cloud Console; any user may connect their own.
-	mux.Handle("GET /admin/google", m(http.HandlerFunc(a.googleStart)))
-	mux.Handle("GET /admin/google/callback", m(http.HandlerFunc(a.googleCallback)))
-
-	mux.Handle("GET /admin", o(http.HandlerFunc(a.home)))
-	mux.Handle("GET /admin/audit", o(http.HandlerFunc(a.allAudit)))
-	mux.Handle("POST /admin/clients/revoke", o(http.HandlerFunc(a.revokeAny)))
+	mux.Handle("GET /account/google", m(http.HandlerFunc(a.googleStart)))
+	// The callback keeps its /admin path because it's registered in Google
+	// Cloud Console.
+	mux.Handle("GET "+GoogleCallbackPath, m(http.HandlerFunc(a.googleCallback)))
 }
 
 // Member lets any signed-in user through, with the user in the request context.
@@ -131,11 +131,11 @@ button{font:inherit;padding:.4rem .9rem}dl{display:grid;grid-template-columns:ma
 .wrap{overflow-x:auto}input[type=password]{padding:.3rem;width:22rem;max-width:100%}
 nav form{display:inline}nav button{font:inherit;background:none;border:0;padding:0;color:inherit;text-decoration:underline;cursor:pointer}
 </style></head><body><nav><a href="/account">Your account</a><a href="/account/audit">Your audit log</a><a href="/account/passkeys">Passkeys</a>
-{{if .Me.IsOwner}}<a href="/admin">Admin</a><a href="/admin/users">Users</a>{{end}}
+{{if .Me.IsOwner}}<a href="/account/household">Household</a>{{end}}
 <form method="post" action="/logout"><button>Sign out</button></form> <span class="muted">{{.Me.Email}}</span></nav>{{end}}
 
-{{define "clients"}}<div class="wrap"><table><tr>{{if .ShowUser}}<th>User</th>{{end}}<th>Assistant</th><th>Client ID</th><th>Registered</th><th>Calls</th><th>Last call</th><th></th></tr>
-{{range .Clients}}<tr>{{if $.ShowUser}}<td>{{index $.UserEmails .UserID}}</td>{{end}}<td>{{.Name}}</td><td><a href="{{$.AuditPath}}?client={{.ID}}">{{.ID}}</a></td><td>{{.CreatedAt}}</td>
+{{define "clients"}}<div class="wrap"><table><tr><th>Assistant</th><th>Client ID</th><th>Registered</th><th>Calls</th><th>Last call</th><th></th></tr>
+{{range .Clients}}<tr><td>{{.Name}}</td><td><a href="{{$.AuditPath}}?client={{.ID}}">{{.ID}}</a></td><td>{{.CreatedAt}}</td>
 <td>{{index $.Calls .ID}}</td><td>{{index $.Last .ID}}</td>
 <td><form method="post" action="{{$.RevokePath}}" onsubmit="return confirm('Disconnect {{.Name}}? It will need to be added again.')"><input type="hidden" name="client_id" value="{{.ID}}"><button>Disconnect</button></form></td></tr>
 {{else}}<tr><td colspan="7" class="muted">No assistants connected yet. Add this gateway's /mcp URL as a custom connector in Claude or ChatGPT.</td></tr>{{end}}
@@ -154,7 +154,7 @@ nav form{display:inline}nav button{font:inherit;background:none;border:0;padding
 <td><form method="post" action="/account/google/disconnect" onsubmit="return confirm('Disconnect {{.Account}}? Its token is deleted here and its access revoked at Google.')"><input type="hidden" name="id" value="{{.ID}}"><button>Disconnect</button></form></td></tr>
 {{else}}<tr><td colspan="4" class="muted">No accounts connected.</td></tr>{{end}}
 </table></div>
-<p><a href="/admin/google">Connect a Google account</a> <span class="muted">(reconnecting an existing account refreshes its token)</span></p>{{end}}
+<p><a href="/account/google">Connect a Google account</a> <span class="muted">(reconnecting an existing account refreshes its token)</span></p>{{end}}
 
 <h2>GitHub</h2>
 {{if eq .GitHubSource "token"}}<p class="allow">Connected as {{.GitHubLogin}}.</p>
@@ -168,13 +168,6 @@ nav form{display:inline}nav button{font:inherit;background:none;border:0;padding
 
 {{if .Approvals}}<h2>Waiting for your approval</h2><ul>{{range .Approvals}}<li><a href="/account/approvals/{{.ID}}">{{.ClientName}}: {{.Rule}}{{with index .Summary "subject"}}, {{.}}{{end}}</a></li>{{end}}</ul>{{end}}
 <h2>Your assistants</h2>
-{{template "clients" .}}
-</body></html>{{end}}
-
-{{define "home"}}{{template "head" .}}
-<h1>Admin</h1>
-<p><a href="/admin/users">Users and invites</a> · <a href="/admin/audit">Everyone's audit log</a></p>
-<h2>All assistants</h2>
 {{template "clients" .}}
 </body></html>{{end}}
 
@@ -192,9 +185,8 @@ nav form{display:inline}nav button{font:inherit;background:none;border:0;padding
 {{define "audit"}}{{template "head" .}}
 <h1>{{.Heading}} {{if .Client}}<span class="muted">for {{.Client}}</span> <a href="{{.AuditPath}}">(all)</a>{{end}}</h1>
 <p class="muted">Latest {{len .Entries}} calls, newest first.</p>
-<div class="wrap"><table><tr><th>Time (UTC)</th>{{if .ShowUser}}<th>User</th>{{end}}<th>Assistant</th><th>Tool</th><th>Args</th><th>Decision</th><th>Items</th><th>Bytes</th><th>Redactions</th><th>ms</th></tr>
+<div class="wrap"><table><tr><th>Time (UTC)</th><th>Assistant</th><th>Tool</th><th>Args</th><th>Decision</th><th>Items</th><th>Bytes</th><th>Redactions</th><th>ms</th></tr>
 {{range .Entries}}<tr><td>{{.Time.UTC.Format "2006-01-02 15:04:05"}}</td>
-{{if $.ShowUser}}<td>{{index $.UserEmails .UserID}}</td>{{end}}
 <td><a href="{{$.AuditPath}}?client={{.ClientID}}">{{.ClientName}}</a><div class="muted">{{.Profile}}</div></td>
 <td>{{.Tool}}</td><td class="args">{{.Args}}</td>
 <td class="{{.Decision}}">{{.Decision}}{{if .Reason}}<div class="muted">{{.Reason}}</div>{{end}}</td>
@@ -208,20 +200,7 @@ func (a *Admin) render(w http.ResponseWriter, r *http.Request, name string, data
 	_ = tmpl.ExecuteTemplate(w, name, data)
 }
 
-// userEmails maps user IDs to addresses for the owner's views; "" is the owner.
-func (a *Admin) userEmails() map[string]string {
-	out := map[string]string{}
-	users, _ := a.Login.Users()
-	for _, u := range users {
-		out[u.ID] = u.Email
-		if u.IsOwner() {
-			out[""] = u.Email
-		}
-	}
-	return out
-}
-
-// clientData fills the "clients" template for one user, or everyone ("" ).
+// clientData fills the "clients" template for one user.
 func (a *Admin) clientData(userID string, users []string) (map[string]any, error) {
 	clients, err := a.OAuth.Clients(userID)
 	if err != nil {
@@ -267,31 +246,12 @@ func (a *Admin) renderAccount(w http.ResponseWriter, r *http.Request, errMsg str
 	a.render(w, r, "account", data)
 }
 
-func (a *Admin) home(w http.ResponseWriter, r *http.Request) {
-	data, err := a.clientData("", nil)
-	if err != nil {
-		http.Error(w, err.Error(), 500)
-		return
-	}
-	data["Title"], data["ShowUser"], data["UserEmails"] = "Admin", true, a.userEmails()
-	data["AuditPath"], data["RevokePath"] = "/admin/audit", "/admin/clients/revoke"
-	a.render(w, r, "home", data)
-}
-
 func (a *Admin) myAudit(w http.ResponseWriter, r *http.Request) {
 	me := login.UserFrom(r.Context())
-	a.renderAudit(w, r, "Your audit log", "/account/audit", audit.Filter{Users: auditUsers(me)}, false)
+	a.renderAudit(w, r, "Your audit log", "/account/audit", audit.Filter{Users: auditUsers(me)})
 }
 
-func (a *Admin) allAudit(w http.ResponseWriter, r *http.Request) {
-	f := audit.Filter{}
-	if u := r.URL.Query().Get("user"); u != "" {
-		f.Users = []string{u}
-	}
-	a.renderAudit(w, r, "Audit log (everyone)", "/admin/audit", f, true)
-}
-
-func (a *Admin) renderAudit(w http.ResponseWriter, r *http.Request, heading, path string, f audit.Filter, showUser bool) {
+func (a *Admin) renderAudit(w http.ResponseWriter, r *http.Request, heading, path string, f audit.Filter) {
 	f.ClientID = r.URL.Query().Get("client")
 	entries, err := a.Audit.Recent(f, 200)
 	if err != nil {
@@ -299,10 +259,7 @@ func (a *Admin) renderAudit(w http.ResponseWriter, r *http.Request, heading, pat
 		return
 	}
 	data := map[string]any{"Title": heading, "Heading": heading, "Entries": entries, "Client": f.ClientID,
-		"AuditPath": path, "ShowUser": showUser}
-	if showUser {
-		data["UserEmails"] = a.userEmails()
-	}
+		"AuditPath": path}
 	a.render(w, r, "audit", data)
 }
 
@@ -318,14 +275,6 @@ func (a *Admin) revokeMine(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.Redirect(w, r, "/account", http.StatusSeeOther)
-}
-
-func (a *Admin) revokeAny(w http.ResponseWriter, r *http.Request) {
-	if err := a.OAuth.RevokeClient(r.FormValue("client_id")); err != nil {
-		http.Error(w, err.Error(), 500)
-		return
-	}
-	http.Redirect(w, r, "/admin", http.StatusSeeOther)
 }
 
 func (a *Admin) githubConnect(w http.ResponseWriter, r *http.Request) {
@@ -361,7 +310,7 @@ func (a *Admin) googleStart(w http.ResponseWriter, r *http.Request) {
 	b := make([]byte, 24)
 	_, _ = rand.Read(b)
 	state := base64.RawURLEncoding.EncodeToString(b)
-	http.SetCookie(w, &http.Cookie{Name: stateCookie, Value: state, Path: "/admin/google", MaxAge: 600,
+	http.SetCookie(w, &http.Cookie{Name: stateCookie, Value: state, Path: GoogleCallbackPath, MaxAge: 600,
 		HttpOnly: true, Secure: a.Secure, SameSite: http.SameSiteLaxMode})
 	http.Redirect(w, r, a.Google.AuthURL(state), http.StatusFound)
 }

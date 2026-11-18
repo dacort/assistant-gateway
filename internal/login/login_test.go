@@ -274,7 +274,7 @@ func TestInviteMemberAndRemove(t *testing.T) {
 	tok := linkRe.FindStringSubmatch(m.sent[0])[1]
 	ownerSess := session(do(t, "POST", ts.URL+"/login/email/confirm", url.Values{"token": {tok}}))
 
-	if r := do(t, "POST", ts.URL+"/admin/users/invite", url.Values{"email": {"spouse@example.com"}}, ownerSess); r.StatusCode != 200 || len(m.sent) != 2 {
+	if r := do(t, "POST", ts.URL+"/account/household/invite", url.Values{"email": {"spouse@example.com"}}, ownerSess); r.StatusCode != 200 || len(m.sent) != 2 {
 		t.Fatalf("invite: %d, sent %d", r.StatusCode, len(m.sent))
 	}
 	inv := regexp.MustCompile(`/invite\?token=([A-Za-z0-9_-]+)`).FindStringSubmatch(m.sent[1])[1]
@@ -287,12 +287,12 @@ func TestInviteMemberAndRemove(t *testing.T) {
 		if r := do(t, "GET", ts.URL+"/account", nil, memberSess); r.StatusCode != 200 {
 			t.Fatalf("member account: %d", r.StatusCode)
 		}
-		for _, p := range []string{"/admin", "/admin/users"} {
+		for _, p := range []string{"/admin", "/account/household"} {
 			if r := do(t, "GET", ts.URL+p, nil, memberSess); r.StatusCode != http.StatusForbidden {
 				t.Fatalf("member reached %s: %d", p, r.StatusCode)
 			}
 		}
-		if r := do(t, "POST", ts.URL+"/admin/users/invite", url.Values{"email": {"x@example.com"}}, memberSess); r.StatusCode != http.StatusForbidden {
+		if r := do(t, "POST", ts.URL+"/account/household/invite", url.Values{"email": {"x@example.com"}}, memberSess); r.StatusCode != http.StatusForbidden {
 			t.Fatalf("member invited someone: %d", r.StatusCode)
 		}
 		// Members sign in by email like the owner.
@@ -303,10 +303,10 @@ func TestInviteMemberAndRemove(t *testing.T) {
 		staleLink := linkRe.FindStringSubmatch(m.sent[2])[1]
 
 		member, _ := s.userByEmail("spouse@example.com")
-		if r := do(t, "POST", ts.URL+"/admin/users/remove", url.Values{"id": {owner.ID}}, ownerSess); r.StatusCode != 400 {
+		if r := do(t, "POST", ts.URL+"/account/household/remove", url.Values{"id": {owner.ID}}, ownerSess); r.StatusCode != 400 {
 			t.Fatalf("removing the owner: %d", r.StatusCode)
 		}
-		if r := do(t, "POST", ts.URL+"/admin/users/remove", url.Values{"id": {member.ID}}, ownerSess); r.StatusCode != http.StatusSeeOther || removed != member.ID {
+		if r := do(t, "POST", ts.URL+"/account/household/remove", url.Values{"id": {member.ID}}, ownerSess); r.StatusCode != http.StatusSeeOther || removed != member.ID {
 			t.Fatalf("remove member: %d, hook %q", r.StatusCode, removed)
 		}
 		if r := do(t, "GET", ts.URL+"/account", nil, memberSess); r.StatusCode != http.StatusUnauthorized {
