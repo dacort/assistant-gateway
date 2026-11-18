@@ -149,9 +149,11 @@ func TestAuthorizeRejectsUnregisteredRedirect(t *testing.T) {
 // fakeLogin treats requests carrying the "signed-in" header as signed in.
 type fakeLogin struct{ usable bool }
 
-func (f fakeLogin) Authenticated(r *http.Request) bool { return r.Header.Get("X-Test-Signed-In") == "1" }
-func (f fakeLogin) LoginURL(next string) string        { return "/login?next=" + url.QueryEscape(next) }
-func (f fakeLogin) Usable() bool                       { return f.usable }
+func (f fakeLogin) Authenticated(r *http.Request) bool {
+	return r.Header.Get("X-Test-Signed-In") == "1"
+}
+func (f fakeLogin) LoginURL(next string) string { return "/login?next=" + url.QueryEscape(next) }
+func (f fakeLogin) Usable() bool                { return f.usable }
 
 func TestConsentWithSignIn(t *testing.T) {
 	s, ts := newTestServer(t)
