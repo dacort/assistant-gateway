@@ -22,6 +22,7 @@ var (
 // ---- Gmail ----
 
 type ThreadSummary struct {
+	Account  string `json:"account"`
 	ThreadID string `json:"thread_id"`
 	From     string `json:"from"`
 	Subject  string `json:"subject"`
@@ -90,6 +91,7 @@ func (a *Account) SearchMail(ctx context.Context, query string, limit int, pageT
 		}
 		first, last := th.Messages[0], th.Messages[len(th.Messages)-1]
 		out = append(out, ThreadSummary{
+			Account:  a.Email,
 			ThreadID: t.ID,
 			From:     last.Payload.header("From"),
 			Subject:  first.Payload.header("Subject"),
@@ -102,6 +104,7 @@ func (a *Account) SearchMail(ctx context.Context, query string, limit int, pageT
 }
 
 type Thread struct {
+	Account  string    `json:"account"`
 	ThreadID string    `json:"thread_id"`
 	Subject  string    `json:"subject"`
 	Messages []Message `json:"messages"`
@@ -137,7 +140,7 @@ func (a *Account) ReadThread(ctx context.Context, id string, view ThreadView) (*
 	if err := a.getJSON(ctx, gmailBase+"/threads/"+url.PathEscape(id)+"?format=full", &th); err != nil {
 		return nil, err
 	}
-	out := &Thread{ThreadID: id}
+	out := &Thread{Account: a.Email, ThreadID: id}
 	found := view.MessageID == ""
 	for _, m := range th.Messages {
 		if out.Subject == "" {
@@ -235,6 +238,7 @@ func stripHTML(s string) string {
 // ---- Calendar ----
 
 type Event struct {
+	Account     string   `json:"account"`
 	ID          string   `json:"id"`
 	Summary     string   `json:"summary"`
 	Start       string   `json:"start"`
@@ -276,8 +280,8 @@ func (t gTime) String() string {
 	return t.Date
 }
 
-func (e gEvent) convert(withDetail bool) Event {
-	out := Event{ID: e.ID, Summary: e.Summary, Start: e.Start.String(), End: e.End.String(),
+func (e gEvent) convert(account string, withDetail bool) Event {
+	out := Event{Account: account, ID: e.ID, Summary: e.Summary, Start: e.Start.String(), End: e.End.String(),
 		Location: e.Location, Status: e.Status, Organizer: e.Organizer.Email}
 	if withDetail {
 		out.Description = e.Description
@@ -306,7 +310,7 @@ func (a *Account) ListEvents(ctx context.Context, start, end time.Time, limit in
 	}
 	out := make([]Event, 0, len(res.Items))
 	for _, e := range res.Items {
-		out = append(out, e.convert(false))
+		out = append(out, e.convert(a.Email, false))
 	}
 	return out, res.NextPageToken, nil
 }
@@ -316,6 +320,6 @@ func (a *Account) GetEvent(ctx context.Context, id string) (*Event, error) {
 	if err := a.getJSON(ctx, calendarBase+"/events/"+url.PathEscape(id), &e); err != nil {
 		return nil, err
 	}
-	out := e.convert(true)
+	out := e.convert(a.Email, true)
 	return &out, nil
 }

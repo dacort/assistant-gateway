@@ -49,10 +49,14 @@ Plan doc: https://claude.ai/artifact/WoYqsWQw6JBBcnsXUXseQi
   `/admin/audit?client=`, `/admin/google` (connect another account, or reconnect one),
   make-default and disconnect per account.
 - `internal/google`: Gmail + Calendar over REST with `golang.org/x/oauth2`, one `Account` per
-  connected Google account (identified by Gmail address). Mail and calendar tools take an
-  optional `account`; empty means the default, or the first one the profile allows.
-  `google_accounts` in a profile limits which accounts a client can reach. The old
-  single-account `/data/google-token.enc` is imported on first use and renamed `*.imported`.
+  connected Google account (identified by address; name via `openid email profile`, with the
+  Gmail profile as fallback for older grants). Without `account`, `search_mail` and
+  `list_events` fan out to every account the profile allows (`google_accounts`), split
+  `limit`, merge by time, and page with a cursor of base64 JSON per-account page tokens; a
+  failing account lands in `account_errors`. `read_thread`/`get_event` without `account` try
+  each allowed account, default first (`google.IsNotFound`: 400/404). Disconnect revokes at
+  Google. Imports at startup: `/data/google-token.enc` (single-account era, on first use)
+  and `/data/google/*.enc` (the interim build deployed 2026-11-17), renamed `*.imported`.
 - `internal/connections`: connected upstream accounts in `/data/connections.db`. Secrets are
   sealed by `internal/secrets` (AES-GCM, key from `GATEWAY_ENCRYPTION_KEY` via HKDF, key ID in
   each ciphertext, connection ID as associated data so a secret can't move between rows).

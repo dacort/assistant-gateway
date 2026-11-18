@@ -2,9 +2,14 @@ package tools
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net/mail"
+	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/dacort/assistant-gateway/internal/google"
@@ -17,16 +22,16 @@ type searchMailIn struct {
 	Query   string `json:"query,omitempty" jsonschema:"Gmail search query, same syntax as the Gmail search box (e.g. from:alice subject:invoice)"`
 	After   string `json:"after,omitempty" jsonschema:"Only threads after this date (YYYY-MM-DD)"`
 	Before  string `json:"before,omitempty" jsonschema:"Only threads before this date (YYYY-MM-DD)"`
-	Limit   int    `json:"limit,omitempty" jsonschema:"Max threads to return (default 10)"`
+	Limit   int    `json:"limit,omitempty" jsonschema:"Max threads to return across all accounts (default 10)"`
 	Cursor  string `json:"cursor,omitempty" jsonschema:"next_cursor from a previous call, to get the next page"`
-	Account string `json:"account,omitempty" jsonschema:"Connected Google account (email address) to use; omit for the default. whoami lists them."`
+	Account string `json:"account,omitempty" jsonschema:"Connected Google account (email address) to search; omit to search every connected account. whoami lists them."`
 }
 
 type threadIn struct {
 	ThreadID  string `json:"thread_id" jsonschema:"Gmail thread ID from search_mail"`
 	MessageID string `json:"message_id,omitempty" jsonschema:"Read just this message in full instead of previews of every message"`
 	Offset    int    `json:"offset,omitempty" jsonschema:"With message_id: character offset to continue from (use next_offset)"`
-	Account   string `json:"account,omitempty" jsonschema:"The account search_mail returned this thread from; omit for the default"`
+	Account   string `json:"account,omitempty" jsonschema:"The account field from search_mail; saves a lookup across accounts"`
 }
 
 const (
@@ -42,24 +47,21 @@ func (googleConnector) Status(ctx context.Context, d *Deps, c caller) map[string
 	if d.Google == nil {
 		return map[string]any{"configured": false}
 	}
-	conns, err := d.Google.List(ctx)
-	if err != nil {
+	accts, err := allowedAccounts(ctx, d, c)
+	if err != nil && !errors.Is(err, google.ErrNotConnected) && !errors.Is(err, errDenied) {
 		return map[string]any{"configured": true, "error": err.Error()}
 	}
-	accounts := []string{}
-	def := ""
-	for _, conn := range conns {
-		if !c.Profile.GoogleAccountAllowed(conn.Account) {
-			continue
+	list := []map[string]string{}
+	for _, a := range accts {
+		e := map[string]string{"email": a.Email}
+		if a.Name != "" {
+			e["name"] = a.Name
 		}
-		accounts = append(accounts, conn.Account)
-		if def == "" {
-			def = conn.Account // List puts the default first; else the first allowed one
-		}
+		list = append(list, e)
 	}
-	out := map[string]any{"configured": true, "accounts": accounts}
-	if def != "" {
-		out["default_account"] = def
+	out := map[string]any{"configured": true, "accounts": list}
+	if len(accts) > 0 {
+		out["default_account"] = accts[0].Email
 	}
 	return out
 }
@@ -69,46 +71,203 @@ func (googleConnector) register(s *mcp.Server, d *Deps) {
 	registerCalendar(s, d)
 }
 
-// googleAccount picks the account a call runs against. With no account
-// named, it's the default account, or the first connected account this
-// profile may use if the default is off-limits to it.
-func googleAccount(ctx context.Context, d *Deps, c caller, name string) (*google.Account, error) {
+// allowedAccounts returns the connected accounts this profile may use,
+// default first.
+func allowedAccounts(ctx context.Context, d *Deps, c caller) ([]*google.Account, error) {
 	if d.Google == nil {
 		return nil, errors.New("google is not configured on this gateway")
 	}
-	name = strings.TrimSpace(name)
-	if name == "" && len(c.Profile.GoogleAccounts) > 0 {
-		conns, err := d.Google.List(ctx)
+	conns, err := d.Google.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if len(conns) == 0 {
+		return nil, google.ErrNotConnected
+	}
+	var out []*google.Account
+	for _, conn := range conns {
+		if !c.Profile.GoogleAccountAllowed(conn.Account) {
+			continue
+		}
+		a, err := d.Google.Account(ctx, conn.Account)
 		if err != nil {
 			return nil, err
 		}
-		for _, conn := range conns {
-			if c.Profile.GoogleAccountAllowed(conn.Account) {
-				name = conn.Account
-				break
-			}
-		}
-		if name == "" && len(conns) > 0 {
-			return nil, fmt.Errorf("%w: none of the connected Google accounts are allowed for this client", errDenied)
-		}
+		out = append(out, a)
 	}
-	if name != "" && !c.Profile.GoogleAccountAllowed(name) {
-		return nil, fmt.Errorf("%w: Google account %s is not allowed for this client", errDenied, name)
+	if len(out) == 0 {
+		return nil, fmt.Errorf("%w: none of the connected Google accounts are allowed for this client", errDenied)
 	}
-	return d.Google.Account(ctx, name)
+	return out, nil
 }
 
-// accountPage is page() plus the account the results came from.
-func accountPage[T any](a *google.Account, items []T, next string) map[string]any {
+// pickAccounts resolves the optional account argument: one named account,
+// or every allowed one.
+func pickAccounts(ctx context.Context, d *Deps, c caller, name string) ([]*google.Account, error) {
+	accts, err := allowedAccounts(ctx, d, c)
+	if err != nil {
+		return nil, err
+	}
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return accts, nil
+	}
+	for _, a := range accts {
+		if strings.EqualFold(a.Email, name) {
+			return []*google.Account{a}, nil
+		}
+	}
+	// The same message whether the account is unknown or off-limits, so a
+	// client can't probe for addresses its profile doesn't cover.
+	return nil, fmt.Errorf("%w: Google account %s is not available to this client; use one of: %s", errDenied, name, emails(accts))
+}
+
+func emails(accts []*google.Account) string {
+	var s []string
+	for _, a := range accts {
+		s = append(s, a.Email)
+	}
+	return strings.Join(s, ", ")
+}
+
+// The cursor holds each account's own page token, so paging continues every
+// account where it left off. Accounts with no more pages drop out of it.
+func encodeCursor(tokens map[string]string) string {
+	if len(tokens) == 0 {
+		return ""
+	}
+	b, _ := json.Marshal(tokens)
+	return base64.RawURLEncoding.EncodeToString(b)
+}
+
+func decodeCursor(cursor string) (map[string]string, error) {
+	b, err := base64.RawURLEncoding.DecodeString(cursor)
+	tokens := map[string]string{}
+	if err == nil {
+		err = json.Unmarshal(b, &tokens)
+	}
+	if err != nil {
+		return nil, errors.New("invalid cursor; repeat the call without one")
+	}
+	return tokens, nil
+}
+
+type fetchPage[T any] func(ctx context.Context, a *google.Account, limit int, token string) ([]T, string, error)
+
+// fanOut fetches one page from each account in parallel, splitting limit
+// between them so the total stays within the profile's max_results (Apply
+// would otherwise cut items the cursor has already moved past). An account
+// that fails is reported in failed instead of failing the call.
+func fanOut[T any](ctx context.Context, accts []*google.Account, limit int, cursor string, fetch fetchPage[T]) (items []T, next string, failed map[string]string, err error) {
+	tokens := map[string]string{}
+	if cursor != "" {
+		if tokens, err = decodeCursor(cursor); err != nil {
+			return nil, "", nil, err
+		}
+		var kept []*google.Account
+		for _, a := range accts {
+			if _, ok := tokens[a.Email]; ok {
+				kept = append(kept, a)
+			}
+		}
+		if accts = kept; len(accts) == 0 {
+			return []T{}, "", nil, nil
+		}
+	}
+	per := max(1, limit/len(accts))
+	type result struct {
+		items []T
+		next  string
+		err   error
+	}
+	results := make([]result, len(accts))
+	var wg sync.WaitGroup
+	for i, a := range accts {
+		wg.Go(func() {
+			items, next, err := fetch(ctx, a, per, tokens[a.Email])
+			results[i] = result{items, next, err}
+		})
+	}
+	wg.Wait()
+
+	items, nextTokens, failed := []T{}, map[string]string{}, map[string]string{}
+	for i, r := range results {
+		email := accts[i].Email
+		if r.err != nil {
+			failed[email] = r.err.Error()
+			continue
+		}
+		items = append(items, r.items...)
+		if r.next != "" {
+			nextTokens[email] = r.next
+		}
+	}
+	if len(failed) == len(accts) {
+		return nil, "", nil, results[0].err
+	}
+	return items, encodeCursor(nextTokens), failed, nil
+}
+
+func multiPage[T any](items []T, next string, failed map[string]string) map[string]any {
 	out := page(items, next)
-	out["account"] = a.Email
+	if len(failed) > 0 {
+		out["account_errors"] = failed
+	}
 	return out
 }
 
+// sortByTime interleaves results from several accounts. Unparseable times
+// sort last.
+func sortByTime[T any](items []T, when func(T) string, newestFirst bool) {
+	key := func(i int) time.Time {
+		s := when(items[i])
+		if t, err := mail.ParseDate(s); err == nil {
+			return t
+		}
+		t, _ := parseDate(s)
+		return t
+	}
+	sort.SliceStable(items, func(i, j int) bool {
+		a, b := key(i), key(j)
+		switch {
+		case a.IsZero() || b.IsZero():
+			return !a.IsZero() && b.IsZero()
+		case newestFirst:
+			return a.After(b)
+		default:
+			return a.Before(b)
+		}
+	})
+}
+
+// findByID looks an ID up in each candidate account, default first, until
+// one has it. Assistants often drop the optional account argument, and Gmail
+// and Calendar IDs belong to a single mailbox, so the first hit is the owner.
+func findByID[T any](ctx context.Context, accts []*google.Account, get func(context.Context, *google.Account) (T, error)) (T, error) {
+	var zero T
+	var errs []error
+	for _, a := range accts {
+		v, err := get(ctx, a)
+		if err == nil {
+			return v, nil
+		}
+		if !google.IsNotFound(err) {
+			errs = append(errs, fmt.Errorf("%s: %w", a.Email, err))
+		}
+	}
+	if len(accts) == 1 && len(errs) == 1 {
+		return zero, errors.Unwrap(errs[0])
+	}
+	if len(errs) > 0 {
+		return zero, fmt.Errorf("not found, and some accounts failed: %w", errors.Join(errs...))
+	}
+	return zero, fmt.Errorf("not found in %s", emails(accts))
+}
+
 func registerMail(s *mcp.Server, d *Deps) {
-	add(s, d, "search_mail", "Search one connected Gmail account (the default unless account is given) and return thread summaries (from, subject, date, snippet). Sensitive mail such as password resets and sign-in codes is filtered by the gateway.",
+	add(s, d, "search_mail", "Search Gmail across the connected Google accounts (or one, with account) and return thread summaries (account, from, subject, date, snippet), newest first. Sensitive mail such as password resets and sign-in codes is filtered by the gateway.",
 		func(ctx context.Context, c caller, in searchMailIn) (any, error) {
-			acct, err := googleAccount(ctx, d, c, in.Account)
+			accts, err := pickAccounts(ctx, d, c, in.Account)
 			if err != nil {
 				return nil, err
 			}
@@ -126,11 +285,18 @@ func registerMail(s *mcp.Server, d *Deps) {
 			if days := c.Profile.Rule("search_mail").MaxLookbackDays; days > 0 {
 				q += fmt.Sprintf(" newer_than:%dd", days)
 			}
-			threads, next, err := acct.SearchMail(ctx, strings.TrimSpace(q), c.Profile.Limit("search_mail", in.Limit, 10), in.Cursor)
+			q = strings.TrimSpace(q)
+			threads, next, failed, err := fanOut(ctx, accts, c.Profile.Limit("search_mail", in.Limit, 10), in.Cursor,
+				func(ctx context.Context, a *google.Account, limit int, token string) ([]google.ThreadSummary, string, error) {
+					return a.SearchMail(ctx, q, limit, token)
+				})
 			if err != nil {
 				return nil, err
 			}
-			return accountPage(acct, threads, next), nil
+			if len(accts) > 1 {
+				sortByTime(threads, func(t google.ThreadSummary) string { return t.Date }, true)
+			}
+			return multiPage(threads, next, failed), nil
 		})
 
 	add(s, d, "read_thread", "Read a Gmail thread as plain text. By default returns every message with a short body preview (body_chars is the full length). Pass message_id to read one message in full, and offset=next_offset to continue a long body. Attachments are listed by name but never fetched.",
@@ -138,12 +304,14 @@ func registerMail(s *mcp.Server, d *Deps) {
 			if in.ThreadID == "" {
 				return nil, errors.New("thread_id is required")
 			}
-			acct, err := googleAccount(ctx, d, c, in.Account)
+			accts, err := pickAccounts(ctx, d, c, in.Account)
 			if err != nil {
 				return nil, err
 			}
-			return acct.ReadThread(ctx, in.ThreadID, google.ThreadView{
-				PreviewChars: previewChars, MessageID: in.MessageID, Offset: in.Offset, MaxChars: pageChars,
+			return findByID(ctx, accts, func(ctx context.Context, a *google.Account) (*google.Thread, error) {
+				return a.ReadThread(ctx, in.ThreadID, google.ThreadView{
+					PreviewChars: previewChars, MessageID: in.MessageID, Offset: in.Offset, MaxChars: pageChars,
+				})
 			})
 		})
 }
@@ -153,20 +321,20 @@ func registerMail(s *mcp.Server, d *Deps) {
 type listEventsIn struct {
 	Start   string `json:"start" jsonschema:"Range start, RFC3339 or YYYY-MM-DD"`
 	End     string `json:"end" jsonschema:"Range end, RFC3339 or YYYY-MM-DD"`
-	Limit   int    `json:"limit,omitempty" jsonschema:"Max events (default 25)"`
+	Limit   int    `json:"limit,omitempty" jsonschema:"Max events across all accounts (default 25)"`
 	Cursor  string `json:"cursor,omitempty" jsonschema:"next_cursor from a previous call, to get the next page"`
-	Account string `json:"account,omitempty" jsonschema:"Connected Google account (email address) to use; omit for the default. whoami lists them."`
+	Account string `json:"account,omitempty" jsonschema:"Connected Google account (email address) to list; omit for every connected account. whoami lists them."`
 }
 
 type eventIn struct {
 	ID      string `json:"id" jsonschema:"Event ID from list_events"`
-	Account string `json:"account,omitempty" jsonschema:"The account list_events returned this event from; omit for the default"`
+	Account string `json:"account,omitempty" jsonschema:"The account field from list_events; saves a lookup across accounts"`
 }
 
 func registerCalendar(s *mcp.Server, d *Deps) {
-	add(s, d, "list_events", "List events on the primary calendar of one connected Google account (the default unless account is given) between start and end.",
+	add(s, d, "list_events", "List events between start and end on the primary calendar of each connected Google account (or one, with account), in start order. Each event names its account.",
 		func(ctx context.Context, c caller, in listEventsIn) (any, error) {
-			acct, err := googleAccount(ctx, d, c, in.Account)
+			accts, err := pickAccounts(ctx, d, c, in.Account)
 			if err != nil {
 				return nil, err
 			}
@@ -186,11 +354,17 @@ func registerCalendar(s *mcp.Server, d *Deps) {
 			if !end.After(start) {
 				return nil, errors.New("end must be after start")
 			}
-			evs, next, err := acct.ListEvents(ctx, start, end, c.Profile.Limit("list_events", in.Limit, 25), in.Cursor)
+			evs, next, failed, err := fanOut(ctx, accts, c.Profile.Limit("list_events", in.Limit, 25), in.Cursor,
+				func(ctx context.Context, a *google.Account, limit int, token string) ([]google.Event, string, error) {
+					return a.ListEvents(ctx, start, end, limit, token)
+				})
 			if err != nil {
 				return nil, err
 			}
-			return accountPage(acct, evs, next), nil
+			if len(accts) > 1 {
+				sortByTime(evs, func(e google.Event) string { return e.Start }, false)
+			}
+			return multiPage(evs, next, failed), nil
 		})
 
 	add(s, d, "get_event", "Get one calendar event with description and attendees.",
@@ -198,10 +372,12 @@ func registerCalendar(s *mcp.Server, d *Deps) {
 			if in.ID == "" {
 				return nil, errors.New("id is required")
 			}
-			acct, err := googleAccount(ctx, d, c, in.Account)
+			accts, err := pickAccounts(ctx, d, c, in.Account)
 			if err != nil {
 				return nil, err
 			}
-			return acct.GetEvent(ctx, in.ID)
+			return findByID(ctx, accts, func(ctx context.Context, a *google.Account) (*google.Event, error) {
+				return a.GetEvent(ctx, in.ID)
+			})
 		})
 }

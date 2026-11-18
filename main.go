@@ -188,6 +188,14 @@ func openGoogle(log *slog.Logger, dataDir, publicURL string) (*google.Accounts, 
 	if err := g.ImportLegacy(filepath.Join(dataDir, "google-token.enc"), key); err != nil {
 		log.Error("cannot import old Google token; reconnect at /admin", "err", err)
 	}
+	// Per-account token files from the interim multi-account build.
+	n, err := g.ImportDir(filepath.Join(dataDir, "google"), key)
+	if err != nil {
+		log.Error("some Google token files were not imported; reconnect those accounts at /admin", "err", err)
+	}
+	if n > 0 {
+		log.Info("imported Google accounts", "count", n)
+	}
 	return g, conns, nil
 }
 

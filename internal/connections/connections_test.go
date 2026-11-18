@@ -1,6 +1,7 @@
 package connections
 
 import (
+	"database/sql"
 	"path/filepath"
 	"testing"
 
@@ -89,5 +90,36 @@ func TestRotate(t *testing.T) {
 	s = open(t, dir, "new")
 	if sec, err := s.Secret(c.ID); err != nil || string(sec) != "tok" {
 		t.Fatalf("after rotation, new key alone: %q, %v", sec, err)
+	}
+}
+
+func TestNameAndMigration(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "c.db")
+	// A database from before the name column existed.
+	old, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := old.Exec(`CREATE TABLE connections (id TEXT PRIMARY KEY, provider TEXT NOT NULL,
+		account TEXT NOT NULL COLLATE NOCASE, scopes TEXT NOT NULL, is_default INTEGER NOT NULL DEFAULT 0,
+		secret BLOB NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE(provider, account))`); err != nil {
+		t.Fatal(err)
+	}
+	old.Close()
+
+	s := open(t, dir, "k")
+	c, err := s.Save("google", "me@x", "", []byte("tok"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetName(c.ID, "Me"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Save("google", "me@x", "", []byte("tok2")); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.Get(c.ID); got.Name != "Me" {
+		t.Fatalf("reconnect should keep the name, got %q", got.Name)
 	}
 }

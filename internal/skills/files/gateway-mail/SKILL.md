@@ -26,7 +26,7 @@ An approval releases that one thread to you for 10 minutes.
 1. **Search narrowly.** Call `search_mail` with Gmail query syntax and a small
    `limit` (5 to 10). Prefer `from:`, `subject:`, `after:`/`before:` over broad words.
    See [references/QUERIES.md](references/QUERIES.md) for patterns.
-2. **Scan summaries.** Each result has `thread_id`, `from`, `subject`, `date`,
+2. **Scan summaries.** Each result has `account`, `thread_id`, `from`, `subject`, `date`,
    `snippet`, `messages`. Decide which threads matter from these alone.
 3. **Preview the thread.** `read_thread(thread_id)` returns every message with a
    1,500-character body preview. `body_chars` is the full length.
@@ -38,9 +38,11 @@ An approval releases that one thread to you for 10 minutes.
 If a response contains `_gateway.truncated`, the gateway trimmed it to fit its
 response budget. Narrow the query or use the paging arguments above.
 
-**Several accounts.** The owner may have more than one Gmail account connected.
-`whoami` lists them under `connectors.google.accounts`. Without `account`, tools use the
-default account. If the user means another one ("my work email"), pass its address as
-`account`. Search results carry `account`; pass the same value to `read_thread`.
+**Several accounts.** The owner may have more than one Gmail account connected;
+`whoami` lists them under `connectors.google.accounts` (address and name).
+`search_mail` searches all of them, newest first, unless you pass `account` (for
+"my work email", pass that address). Every result carries `account`; pass it to
+`read_thread` too, though the gateway will look in each account if you don't. If one
+account fails, its error is in `account_errors` and the rest still come back.
 
 Attachments are listed by name only and can't be fetched.

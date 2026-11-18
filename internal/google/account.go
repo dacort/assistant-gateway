@@ -10,7 +10,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -22,7 +24,10 @@ import (
 
 const Provider = "google"
 
+// The identity scopes give the account's display name for whoami; the
+// address alone comes from the Gmail profile, which older grants can reach.
 var Scopes = []string{
+	"openid", "email", "profile",
 	"https://www.googleapis.com/auth/gmail.readonly",
 	"https://www.googleapis.com/auth/calendar.readonly",
 }
@@ -76,20 +81,61 @@ func (g *Accounts) Exchange(ctx context.Context, code string) (*connections.Conn
 }
 
 func (g *Accounts) save(ctx context.Context, tok *oauth2.Token) (*connections.Connection, error) {
-	email, err := profileEmail(ctx, g.cfg.Client(ctx, tok))
-	if err != nil {
-		return nil, fmt.Errorf("looking up the connected account: %w", err)
+	hc := g.cfg.Client(ctx, tok)
+	email, name := userinfo(ctx, hc)
+	if email == "" {
+		var err error
+		if email, err = profileEmail(ctx, hc); err != nil {
+			return nil, fmt.Errorf("looking up the connected account: %w", err)
+		}
 	}
+	return g.saveAs(email, name, tok)
+}
+
+// saveAs stores a token for a known account. An empty name keeps any name
+// already stored.
+func (g *Accounts) saveAs(email, name string, tok *oauth2.Token) (*connections.Connection, error) {
 	scopes, _ := tok.Extra("scope").(string)
 	plain, _ := json.Marshal(tok)
 	c, err := g.store.Save(Provider, email, scopes, plain)
 	if err != nil {
 		return nil, err
 	}
+	if name != "" {
+		if err := g.store.SetName(c.ID, name); err != nil {
+			return nil, err
+		}
+		c.Name = name
+	}
 	g.mu.Lock()
 	delete(g.cache, c.ID)
 	g.mu.Unlock()
 	return c, nil
+}
+
+// Variables so tests can point them at a fake server.
+var (
+	userinfoURL = "https://openidconnect.googleapis.com/v1/userinfo"
+	revokeURL   = "https://oauth2.googleapis.com/revoke"
+)
+
+// userinfo returns the address and display name, or empty strings when the
+// grant predates the identity scopes.
+func userinfo(ctx context.Context, hc *http.Client) (email, name string) {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, userinfoURL, nil)
+	resp, err := hc.Do(req)
+	if err != nil {
+		return "", ""
+	}
+	defer resp.Body.Close()
+	var u struct {
+		Email string `json:"email"`
+		Name  string `json:"name"`
+	}
+	if resp.StatusCode != 200 || json.NewDecoder(resp.Body).Decode(&u) != nil {
+		return "", ""
+	}
+	return u.Email, u.Name
 }
 
 func profileEmail(ctx context.Context, hc *http.Client) (string, error) {
@@ -134,7 +180,42 @@ func (g *Accounts) Disconnect(id string) error {
 	g.mu.Lock()
 	delete(g.cache, id)
 	g.mu.Unlock()
-	return g.store.Delete(id)
+	// Revoke first, but delete regardless so the gateway stops using it; the
+	// error then tells the owner to finish at myaccount.google.com.
+	revokeErr := g.revoke(id)
+	if err := g.store.Delete(id); err != nil {
+		return err
+	}
+	if revokeErr != nil {
+		return fmt.Errorf("disconnected here, but revoking at Google failed (%v); remove the app at myaccount.google.com/permissions", revokeErr)
+	}
+	return nil
+}
+
+func (g *Accounts) revoke(id string) error {
+	plain, err := g.store.Secret(id)
+	if err != nil {
+		return err
+	}
+	var tok oauth2.Token
+	if err := json.Unmarshal(plain, &tok); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, revokeURL,
+		strings.NewReader(url.Values{"token": {tok.RefreshToken}}.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return err
+	}
+	resp.Body.Close()
+	// 400 means Google no longer knows the token, which is the goal anyway.
+	if resp.StatusCode != 200 && resp.StatusCode != 400 {
+		return fmt.Errorf("revoke returned %d", resp.StatusCode)
+	}
+	return nil
 }
 
 // Account resolves an account by email address (case-insensitive). An empty
@@ -180,7 +261,7 @@ func (g *Accounts) Account(ctx context.Context, name string) (*Account, error) {
 	if err := json.Unmarshal(plain, &tok); err != nil {
 		return nil, err
 	}
-	a := &Account{Email: pick.Account}
+	a := &Account{Email: pick.Account, Name: pick.Name}
 	a.ts = oauth2.ReuseTokenSource(&tok, &persistingSource{
 		base: g.cfg.TokenSource(context.Background(), &tok), refresh: tok.RefreshToken,
 		save: func(t *oauth2.Token) error {
@@ -220,6 +301,7 @@ func (p *persistingSource) Token() (*oauth2.Token, error) {
 // Account is one connected Google account.
 type Account struct {
 	Email string
+	Name  string
 	ts    oauth2.TokenSource
 }
 
@@ -232,7 +314,7 @@ func (a *Account) getJSON(ctx context.Context, u string, out any) error {
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 2048))
-		return fmt.Errorf("google API %d: %s", resp.StatusCode, strings.TrimSpace(string(b)))
+		return &APIError{Status: resp.StatusCode, Body: strings.TrimSpace(string(b))}
 	}
 	return json.NewDecoder(resp.Body).Decode(out)
 }
@@ -319,4 +401,96 @@ func (g *Accounts) LegacyImportPending() (bool, error) {
 		return false, nil
 	}
 	return true, g.legacy.err
+}
+
+type APIError struct {
+	Status int
+	Body   string
+}
+
+func (e *APIError) Error() string { return fmt.Sprintf("google API %d: %s", e.Status, e.Body) }
+
+// IsNotFound reports whether an ID doesn't exist in the account asked. Gmail
+// answers 400 rather than 404 for some IDs from another mailbox.
+func IsNotFound(err error) bool {
+	var e *APIError
+	return errors.As(err, &e) && (e.Status == 404 || e.Status == 400)
+}
+
+// ImportDir imports per-account token files written by the interim
+// multi-account build (<data>/google/*.enc: email, name and token, sealed
+// with SHA-256 of the encryption key). Each file names its account, so no
+// Google call is needed. An account already in the store keeps its newer
+// token. Imported files are renamed *.imported.
+func (g *Accounts) ImportDir(dir, encryptionKey string) (int, error) {
+	paths, err := filepath.Glob(filepath.Join(dir, "*.enc"))
+	if err != nil || len(paths) == 0 {
+		return 0, err
+	}
+	aead, err := legacyAEAD(encryptionKey)
+	if err != nil {
+		return 0, err
+	}
+	have := map[string]bool{}
+	conns, err := g.store.List(Provider)
+	if err != nil {
+		return 0, err
+	}
+	for _, c := range conns {
+		have[strings.ToLower(c.Account)] = true
+	}
+	n := 0
+	var errs []error
+	for _, p := range paths {
+		var f struct {
+			Email string        `json:"email"`
+			Name  string        `json:"name"`
+			Token *oauth2.Token `json:"token"`
+		}
+		plain, err := legacyOpen(aead, p)
+		if err == nil {
+			err = json.Unmarshal(plain, &f)
+		}
+		if err == nil && (f.Email == "" || f.Token == nil) {
+			err = errors.New("no account or token in file")
+		}
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", filepath.Base(p), err))
+			continue
+		}
+		if !have[strings.ToLower(f.Email)] {
+			if _, err := g.saveAs(f.Email, f.Name, f.Token); err != nil {
+				errs = append(errs, fmt.Errorf("%s: %w", filepath.Base(p), err))
+				continue
+			}
+			n++
+		}
+		_ = os.Rename(p, p+".imported")
+	}
+	return n, errors.Join(errs...)
+}
+
+func legacyAEAD(encryptionKey string) (cipher.AEAD, error) {
+	key := sha256.Sum256([]byte(encryptionKey))
+	block, err := aes.NewCipher(key[:])
+	if err != nil {
+		return nil, err
+	}
+	return cipher.NewGCM(block)
+}
+
+func legacyOpen(aead cipher.AEAD, path string) ([]byte, error) {
+	sealed, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	ns := aead.NonceSize()
+	if len(sealed) < ns {
+		return nil, errors.New("token file corrupt")
+	}
+	plain, err := aead.Open(nil, sealed[:ns], sealed[ns:], nil)
+	if err != nil {
+		return nil, errors.New("cannot decrypt token file (encryption key changed?)")
+	}
+	return plain, nil
 }

@@ -79,9 +79,9 @@ button{font:inherit;padding:.4rem .9rem}dl{display:grid;grid-template-columns:ma
 {{if .GoogleImportPending}}<p class="withheld">Importing the Google account connected by an earlier version{{if .GoogleImportErr}}: {{.GoogleImportErr}}{{end}}. It finishes on the first mail or calendar call.</p>{{end}}
 {{if .GoogleErr}}<p class="deny">{{.GoogleErr}}</p>{{end}}
 <div class="wrap"><table><tr><th>Account</th><th>Connected</th><th></th><th></th></tr>
-{{range .GoogleAccounts}}<tr><td>{{.Account}}{{if .Default}} <span class="muted">(default)</span>{{end}}</td><td>{{.CreatedAt.UTC.Format "2006-01-02"}}</td>
+{{range .GoogleAccounts}}<tr><td>{{.Account}}{{with .Name}} <span class="muted">({{.}})</span>{{end}}{{if .Default}} <span class="muted">(default)</span>{{end}}</td><td>{{.CreatedAt.UTC.Format "2006-01-02"}}</td>
 <td>{{if not .Default}}<form method="post" action="/admin/google/default"><input type="hidden" name="id" value="{{.ID}}"><button>Make default</button></form>{{end}}</td>
-<td><form method="post" action="/admin/google/disconnect" onsubmit="return confirm('Disconnect {{.Account}}? Its stored token is deleted; also remove access at myaccount.google.com/permissions.')"><input type="hidden" name="id" value="{{.ID}}"><button>Disconnect</button></form></td></tr>
+<td><form method="post" action="/admin/google/disconnect" onsubmit="return confirm('Disconnect {{.Account}}? Its token is deleted here and its access revoked at Google.')"><input type="hidden" name="id" value="{{.ID}}"><button>Disconnect</button></form></td></tr>
 {{else}}<tr><td colspan="4" class="muted">No accounts connected.</td></tr>{{end}}
 </table></div>
 <p><a href="/admin/google">Connect a Google account</a> <span class="muted">(reconnecting an existing account refreshes its token)</span></p>{{end}}

@@ -23,6 +23,7 @@ type Connection struct {
 	ID        string
 	Provider  string // "google"
 	Account   string // the upstream identity, e.g. an email address
+	Name      string // display name from the upstream, if it gave one
 	Scopes    string // space separated, as granted
 	Default   bool   // used when a tool call names no account
 	CreatedAt time.Time
@@ -39,6 +40,7 @@ CREATE TABLE IF NOT EXISTS connections (
   id TEXT PRIMARY KEY,
   provider TEXT NOT NULL,
   account TEXT NOT NULL COLLATE NOCASE,
+  name TEXT NOT NULL DEFAULT '',
   scopes TEXT NOT NULL,
   is_default INTEGER NOT NULL DEFAULT 0,
   secret BLOB NOT NULL,
@@ -55,6 +57,10 @@ func Open(path string, keys *secrets.Keyring) (*Store, error) {
 	}
 	db.SetMaxOpenConns(1)
 	if _, err := db.Exec(schema); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if err := addColumn(db, "name", `ALTER TABLE connections ADD COLUMN name TEXT NOT NULL DEFAULT ''`); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -146,12 +152,12 @@ func (s *Store) Secret(id string) ([]byte, error) {
 	return s.keys.Open(sealed, []byte(id))
 }
 
-const cols = `id, provider, account, scopes, is_default, created_at, updated_at`
+const cols = `id, provider, account, name, scopes, is_default, created_at, updated_at`
 
 func scan(row interface{ Scan(...any) error }) (*Connection, error) {
 	var c Connection
 	var created, updated string
-	if err := row.Scan(&c.ID, &c.Provider, &c.Account, &c.Scopes, &c.Default, &created, &updated); err != nil {
+	if err := row.Scan(&c.ID, &c.Provider, &c.Account, &c.Name, &c.Scopes, &c.Default, &created, &updated); err != nil {
 		return nil, err
 	}
 	c.CreatedAt, _ = time.Parse(time.RFC3339, created)
@@ -251,4 +257,40 @@ func (s *Store) Rotate() (int, error) {
 		}
 	}
 	return len(todo), nil
+}
+
+// SetName records the account's display name. Save leaves it alone, so a
+// reconnect that can't learn the name keeps the one already stored.
+func (s *Store) SetName(id, name string) error {
+	res, err := s.db.Exec(`UPDATE connections SET name = ?, updated_at = ? WHERE id = ?`, name, now(), id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// addColumn migrates databases created before the column existed.
+func addColumn(db *sql.DB, column, ddl string) error {
+	rows, err := db.Query(`SELECT name FROM pragma_table_info('connections')`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return err
+		}
+		if name == column {
+			return nil
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	_, err = db.Exec(ddl)
+	return err
 }
