@@ -52,7 +52,7 @@ func main() {
 func run(log *slog.Logger) error {
 	addr := env("LISTEN_ADDR", ":8080")
 	dataDir := env("DATA_DIR", "./data")
-	publicURL := strings.TrimRight(env("PUBLIC_URL", "http://localhost:8080"), "/")
+	publicURL := strings.TrimRight(env("PUBLIC_URL", defaultPublicURL()), "/")
 	adminPW := os.Getenv("ADMIN_PASSWORD")
 	ownerEmail := strings.TrimSpace(os.Getenv("OWNER_EMAIL"))
 	mailer := smtpFromEnv()
@@ -210,6 +210,15 @@ func run(log *slog.Logger) error {
 		return err
 	}
 	return nil
+}
+
+// defaultPublicURL is the app's fly.dev address on Fly.io, which sets
+// FLY_APP_NAME, and localhost anywhere else.
+func defaultPublicURL() string {
+	if app := os.Getenv("FLY_APP_NAME"); app != "" {
+		return "https://" + app + ".fly.dev"
+	}
+	return "http://localhost:8080"
 }
 
 // smtpFromEnv returns the mailer for sign-in links, or nil if SMTP isn't set.

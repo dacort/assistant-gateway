@@ -151,7 +151,11 @@ func TestLimitAndOwners(t *testing.T) {
 	if got := p.Limit("search_mail", 0, 10); got != 10 {
 		t.Fatalf("limit default: %d", got)
 	}
-	if !p.GitHubOwnerAllowed("dacort/foo") || !p.GitHubOwnerAllowed("DACORT/foo") || p.GitHubOwnerAllowed("someone/foo") {
+	if !p.GitHubOwnerAllowed("someone/foo") {
+		t.Fatal("the shipped policy has no owner limit, so any owner is allowed")
+	}
+	p.GitHubOwners = []string{"alice"}
+	if !p.GitHubOwnerAllowed("alice/foo") || !p.GitHubOwnerAllowed("ALICE/foo") || p.GitHubOwnerAllowed("someone/foo") {
 		t.Fatal("owner allowlist wrong")
 	}
 }

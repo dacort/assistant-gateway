@@ -1,0 +1,16 @@
+# Run the gateway with Docker Compose. Copy .env.example to .env, fill it in,
+# then `docker compose up -d`. Put it behind HTTPS before connecting an
+# assistant (see "Run it with Docker" in the README).
+services:
+  gateway:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - gateway-data:/data
+      - ./policy.yaml:/etc/assistant-gateway/policy.yaml:ro
+
+volumes:
+  gateway-data:

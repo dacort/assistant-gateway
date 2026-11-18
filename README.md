@@ -1,160 +1,306 @@
 # assistant-gateway
 
-A private, read-only MCP gateway for cloud AI assistants. Claude, ChatGPT and
-friends connect to it as a custom connector; it holds the real Gmail, Calendar
-and GitHub credentials, strips what they shouldn't see, and logs every call.
+A small, self-hosted MCP server that gives AI assistants like Claude and ChatGPT
+read-only access to your Gmail, Google Calendar and GitHub, without handing them your
+credentials.
+
+You add the gateway to your assistant as a custom connector. The gateway keeps the real
+Google and GitHub tokens, runs every result through a policy file before the assistant
+sees it, and logs every call. Password-reset emails are dropped, one-time codes and card
+numbers are masked, and you can see exactly what each assistant asked for.
 
 ```
-Claude / ChatGPT / Muse ──OAuth 2.1──▶ /mcp ──policy──▶ Gmail · Calendar · GitHub
-                                         │
-                                         └──▶ audit.db  (/account/audit)
+Claude, ChatGPT, ...  ──OAuth──▶  /mcp  ──policy──▶  Gmail, Calendar, GitHub
+                                    │
+                                    └──▶  audit log (/account/audit)
 ```
 
-## Tools (all read-only)
+It's built for one person and maybe a few people they live with. Each person signs in
+with a passkey, connects their own accounts, and sees only their own data and logs. It is
+not meant to be run as a service for strangers.
 
-| Tool | Source |
+## What assistants can do
+
+Every tool is read-only.
+
+| Tool | What it does |
 |---|---|
-| `whoami` | client identity + policy profile |
-| `search_mail`, `read_thread` | Gmail (attachments listed, never fetched) |
-| `list_events`, `get_event` | Google Calendar (primary) |
+| `whoami` | Shows which user, assistant and policy profile a connection is using, and which accounts it can reach |
+| `search_mail`, `read_thread` | Search Gmail and read threads. Attachments are listed, never downloaded |
+| `list_events`, `get_event` | Read Google Calendar (primary calendar) |
+| `search_repos`, `list_issues`, `read_issue`, `list_prs`, `read_pr`, `read_pr_file`, `read_repo_file`, `search_code` | Read GitHub with the user's own token |
 
-Each user connects as many Google accounts as they like from `/account`. Mail and calendar tools take an
-optional `account` (the Gmail address) and use the default account otherwise; `whoami`
-lists the accounts a client can reach, and `google_accounts` in `policy.yaml` limits them
-per profile.
-| `search_repos`, `list_issues`, `read_issue`, `list_prs`, `read_pr`, `read_pr_file`, `read_repo_file`, `search_code` | GitHub with the user's own token, limited to `github_owners` |
+If you connect several Google accounts, searches cover all of them unless the assistant
+names one.
 
-Results load progressively so one call can't flood an assistant's context: lists
-come a page at a time (`next_cursor`), threads come as previews until a message is
-asked for, PRs come without diffs until a file is asked for, files come in line
-windows, and every response is capped by a byte budget set in `policy.yaml`.
+Results come back in small pieces so a single call can't flood the assistant's context:
+lists are paged, threads arrive as previews until a message is asked for, pull requests
+come without diffs until a file is asked for, and every response has a size cap.
 
-It also serves three skills over the MCP [Skills Extension](https://modelcontextprotocol.io/seps/2640-skills-extension)
-(`gateway-mail`, `gateway-calendar`, `gateway-github`). Hosts see only their names and
-descriptions until a task needs one, then load its `SKILL.md`, then a reference file
-if the skill points to it. Edit them under `internal/skills/files/`.
+The gateway also serves three short skills (`gateway-mail`, `gateway-calendar`,
+`gateway-github`) that tell assistants how to use these tools well. They live in
+`internal/skills/files/`.
 
-What gets dropped or masked is in [policy.yaml](policy.yaml): password-reset and
-sign-in-code mail is removed entirely; one-time codes, card numbers, SSNs, tokens
-and magic links are masked everywhere.
+## Setting it up
 
-## Run locally
+You'll need:
+
+- A place to run it with a public HTTPS address. Assistants connect from the internet,
+  and passkeys need HTTPS. The steps below cover [Fly.io](#run-it-on-flyio) and
+  [Docker](#run-it-with-docker).
+- A Google Cloud project, for Gmail and Calendar access. It's free.
+- Optionally, a GitHub fine-grained token.
+- Optionally, an SMTP account for sign-in links and invites. Any provider works
+  (Fastmail, Resend, Postmark, a Gmail app password, and so on).
+
+Setup takes about 30 minutes, most of it in the Google Cloud console.
+
+### 1. Pick your address
+
+Decide where the gateway will live before anything else, because Google needs the
+callback URL and passkeys are tied to the hostname. On Fly.io it will be
+`https://<app-name>.fly.dev` unless you add your own domain. Below, `https://gateway.example.com`
+stands in for your address.
+
+### 2. Create a Google OAuth client
+
+1. In the [Google Cloud console](https://console.cloud.google.com/), create a project (or
+   pick one).
+2. Under **APIs & Services → Library**, enable the **Gmail API** and the **Google Calendar API**.
+3. Under **APIs & Services → OAuth consent screen**:
+   - User type: **External**.
+   - Add the scopes `gmail.readonly` and `calendar.readonly`.
+   - Add every Google account you plan to connect as a test user.
+4. Under **APIs & Services → Credentials**, choose **Create credentials → OAuth client ID**:
+   - Application type: **Web application**.
+   - Authorized redirect URI: `https://gateway.example.com/admin/google/callback`
+5. Copy the client ID and client secret.
+
+About the consent screen's publishing status: while it's in **Testing**, Google expires
+the gateway's access after 7 days and you'll have to reconnect each account. To avoid
+that, click **Publish app** to move it to **In production**. You don't need Google's
+verification for this. You'll see an "unverified app" warning when connecting an account
+and can click through it, and unverified apps are limited to 100 users, which is plenty
+here.
+
+### 3. Generate two secrets
+
+```bash
+openssl rand -base64 32   # GATEWAY_ENCRYPTION_KEY
+openssl rand -base64 24   # ADMIN_PASSWORD
+```
+
+`GATEWAY_ENCRYPTION_KEY` encrypts the stored Google and GitHub tokens. If you lose it,
+everyone has to reconnect their accounts. `ADMIN_PASSWORD` protects the first-run setup
+page and is the owner's fallback sign-in. Save both in your password manager.
+
+### 4a. Run it on Fly.io
+
+Install [flyctl](https://fly.io/docs/flyctl/install/) and sign in, then from a clone of
+this repository:
+
+```bash
+fly launch --no-deploy --copy-config --name <app-name>
+fly volumes create gateway_data --size 1
+fly secrets set \
+  GATEWAY_ENCRYPTION_KEY='...' \
+  ADMIN_PASSWORD='...' \
+  GOOGLE_CLIENT_ID='...' \
+  GOOGLE_CLIENT_SECRET='...'
+fly deploy
+```
+
+`PUBLIC_URL` defaults to `https://<app-name>.fly.dev`. If you use your own domain, set it
+under `[env]` in `fly.toml` before deploying.
+
+The machine stops when idle and starts on the next request, which takes a second or
+two. It uses about 256 MB of memory. Keep it to one machine: the data is in SQLite files
+on the volume.
+
+### 4b. Run it with Docker
+
+```bash
+cp .env.example .env    # then fill it in
+docker compose up -d
+```
+
+The compose file builds the image, stores data in a Docker volume, mounts your
+`policy.yaml`, and listens on `127.0.0.1:8080`. Put an HTTPS reverse proxy in front of it.
+With [Caddy](https://caddyserver.com/), this is the whole config:
+
+```
+gateway.example.com {
+    reverse_proxy 127.0.0.1:8080
+}
+```
+
+A Cloudflare Tunnel or Tailscale Funnel works too, as long as the address is public
+and uses HTTPS. Set `PUBLIC_URL` in `.env` to that address.
+
+To run the binary without Docker, `go build` and run it with the same environment
+variables. It stores its data in `./data` unless you set `DATA_DIR`.
+
+### 5. Finish setup in the browser
+
+Open your gateway's address. The first visit goes to `/setup`. Enter your email and the
+admin password, and you become the owner.
+
+You'll land on the passkeys page next. Add a passkey for each device or password
+manager you use. After that, `/login` signs you in with one tap.
+
+### 6. Connect your accounts
+
+On **Your account** (`/account`):
+
+- **Google:** click **Connect a Google account** and approve. Repeat for each account.
+  Reconnecting an account you already added refreshes its access.
+- **GitHub:** paste a [fine-grained token](https://github.com/settings/personal-access-tokens/new)
+  with read-only access to **Contents**, **Issues**, **Pull requests** and **Metadata** on
+  the repositories you want assistants to see. You can set the owner's token as the
+  `GITHUB_TOKEN` environment variable instead.
+
+### 7. Add it to your assistant
+
+The connector URL is your address followed by `/mcp`, for example
+`https://gateway.example.com/mcp`.
+
+- **Claude:** Settings → Connectors → Add custom connector. Paste the URL and click
+  Connect. The gateway's consent page opens; sign in if asked, then click Allow.
+- **ChatGPT:** Settings → Apps & Connectors → Advanced, and turn on Developer mode. Then
+  Create, give it a name, paste the URL, choose OAuth, and approve on the gateway's
+  consent page.
+- **Other MCP clients** that support remote servers with OAuth work the same way.
+
+Each assistant registers separately, so the audit log shows them apart, and you can
+disconnect any of them from `/account`. To check that it worked, ask the assistant to
+call `whoami`.
+
+## Adding people
+
+The owner invites people from **Household** (`/account/household`). An invite is a
+one-time link that lasts 7 days. It's emailed if SMTP is configured and is always shown
+on the page so you can send it yourself.
+
+Each person gets their own passkeys, assistants, Google accounts, GitHub token and audit
+log. Nobody can see anyone else's, the owner included, because the audit log holds
+things like mail searches. Removing someone deletes their connected accounts and cuts
+off their assistants.
+
+## Signing in
+
+- **Passkey:** the usual way.
+- **Email link:** with SMTP configured, `/login` can email a one-time link (valid for
+  15 minutes, works once).
+- **Admin password:** the owner can always sign in with `ADMIN_PASSWORD`. Ten wrong
+  attempts in 15 minutes lock out password sign-in for a while; passkeys and email links
+  still work.
+
+Passkeys belong to the gateway's hostname. If you change `PUBLIC_URL` to a different
+host, everyone has to add their passkeys again.
+
+To turn on email, set these (port 587 uses STARTTLS, 465 uses TLS):
+
+```
+OWNER_EMAIL=you@example.com
+SMTP_HOST=smtp.fastmail.com
+SMTP_PORT=465
+SMTP_USERNAME=you@example.com
+SMTP_PASSWORD=app-password
+SMTP_FROM=gateway@example.com
+```
+
+If you set neither `ADMIN_PASSWORD` nor `OWNER_EMAIL` with SMTP, whoever opens `/setup`
+first becomes the owner. The gateway logs a warning at startup when that's the case.
+
+## The policy file
+
+[`policy.yaml`](policy.yaml) decides what each assistant can call and what gets removed
+from results. The default:
+
+- allows every tool, with limits on result counts and how far back searches go;
+- drops password-reset emails entirely;
+- holds back sign-in codes and new sign-in alerts, leaving a stub. If an assistant tries
+  to read one, you get an approval request on `/account` and can release that one item
+  to that one assistant for 10 minutes;
+- masks one-time codes, card numbers (Luhn-checked), US Social Security numbers, API
+  tokens, GitHub tokens and magic links in every string.
+
+Things you'll probably want to change:
+
+- `github_owners`: limit GitHub tools to repositories owned by certain users or
+  organizations. Without it, assistants can read anything the user's token can.
+- `google_accounts`: limit a profile to some of the connected Google accounts.
+- `client_profiles` and `user_profiles`: give a particular assistant or person a different
+  profile.
+
+On Fly.io the policy file is built into the image, so a change means committing and
+running `fly deploy`. With Docker Compose it's mounted from the repository; edit it and
+run `docker compose restart`.
+
+## Configuration
+
+| Variable | Required | What it's for |
+|---|---|---|
+| `PUBLIC_URL` | yes, except on Fly.io | The gateway's public address. Used as the OAuth issuer and for passkeys |
+| `GATEWAY_ENCRYPTION_KEY` | for Google and saved GitHub tokens | Encrypts stored tokens |
+| `ADMIN_PASSWORD` | recommended | Protects `/setup`; the owner's fallback sign-in |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | for Gmail and Calendar | Your Google OAuth client |
+| `GITHUB_TOKEN` | no | The owner's GitHub token. Other people save their own on `/account` |
+| `OWNER_EMAIL` | no | Only this address can finish setup |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM` | no | Email for sign-in links and invites. `SMTP_PORT` defaults to 587 |
+| `GATEWAY_ENCRYPTION_KEY_PREVIOUS` | no | The old key while rotating (see below) |
+| `DATA_DIR` | no | Where data is stored. Default `./data`; `/data` in the Docker image |
+| `POLICY_PATH` | no | Default `policy.yaml` |
+| `LISTEN_ADDR` | no | Default `:8080` |
+
+## Keeping it running
+
+**Data.** Everything is in four SQLite files in the data directory: `login.db` (people,
+passkeys, sessions), `gateway.db` (assistants and their tokens), `connections.db`
+(encrypted Google and GitHub tokens) and `audit.db` (the call log). Back up the directory
+and your encryption key together. On Fly.io, volume snapshots are taken daily.
+
+**Upgrading.** Pull, then `fly deploy` or `docker compose up -d --build`. Database changes
+are applied at startup.
+
+**Rotating the encryption key.** Set the new key as `GATEWAY_ENCRYPTION_KEY` and the old
+one as `GATEWAY_ENCRYPTION_KEY_PREVIOUS`, then restart. The gateway re-encrypts every
+stored token and logs how many. Then remove the old key.
+
+**Health check.** `GET /healthz` returns `ok`.
+
+## Development
+
+You need Go and, for the browser tests, Node 22.
 
 ```bash
 go test ./...
-ADMIN_PASSWORD=dev GITHUB_TOKEN=$(gh auth token) go run .
+ADMIN_PASSWORD=dev go run .          # http://localhost:8080
 ```
 
-In another terminal, walk the full connector handshake and make some calls:
+In another terminal, `cmd/smoke` walks the whole connector handshake (registration,
+consent, PKCE, token) and makes a few calls:
 
 ```bash
-go run ./cmd/smoke -url http://localhost:8080 -password dev -calls '[{"name":"list_prs","args":{"repo":"dacort/claude-os"}}]'
+go run ./cmd/smoke -url http://localhost:8080 -password dev \
+  -calls '[{"name":"list_prs","args":{"repo":"owner/repo"}}]'
 ```
 
-Open http://localhost:8080/ in a browser: the first visit goes to `/setup`, where the admin
-password makes you the owner. Your pages are at `/account`; the owner also gets
-`/account/household` for members and invites.
+`e2e/run.sh` runs the browser test suite: every user flow, in a real Chromium, against
+fake Google, GitHub and mail servers. It takes about 20 seconds and needs no accounts.
+See [e2e/README.md](e2e/README.md). CI runs both on every pull request.
 
-Before shipping a change, run the browser end-to-end suite (`e2e/run.sh`, see
-[e2e/README.md](e2e/README.md)). It runs every user flow against a fake Google, GitHub
-and mail server.
+To poke at the MCP side by hand, run `npx @modelcontextprotocol/inspector`, choose
+Streamable HTTP, paste the `/mcp` URL, and use Open Auth Settings → Quick OAuth Flow.
 
-## Deploy to Fly.io
+[CLAUDE.md](CLAUDE.md) describes how the code is organized.
 
-```bash
-fly launch --no-deploy --copy-config --name dacort-assistant-gateway
-fly volumes create gateway_data --size 1 --region sjc
-fly secrets set ADMIN_PASSWORD="$(openssl rand -base64 24)" GATEWAY_ENCRYPTION_KEY="$(openssl rand -base64 32)"
-fly secrets set GITHUB_TOKEN=github_pat_...            # fine-grained, read-only
-fly secrets set GOOGLE_CLIENT_ID=... GOOGLE_CLIENT_SECRET=...
-fly deploy
-go run ./cmd/smoke -url https://dacort-assistant-gateway.fly.dev -password '<admin password>'
-```
+## Security
 
-Save the admin password somewhere (1Password); `fly secrets` won't show it again.
+See [SECURITY.md](SECURITY.md) for what the gateway protects, what it doesn't, and how to
+report a problem privately.
 
-### Google OAuth client
+## License
 
-1. Google Cloud Console → APIs & Services → enable **Gmail API** and **Google Calendar API**.
-2. OAuth consent screen: External, add yourself as a test user, scopes `gmail.readonly`
-   and `calendar.readonly`. (In "Testing" status Google expires refresh tokens after 7
-   days; publish the app to "In production" to avoid that. Unverified is fine for one user.)
-3. Credentials → Create OAuth client ID → Web application. Authorized redirect URI:
-   `https://dacort-assistant-gateway.fly.dev/admin/google/callback`.
-4. Set the two secrets, deploy, then open `/account` → **Connect a Google account** and approve.
-   Repeat for each account. In Testing status, add each account as a test user first.
-
-To rotate `GATEWAY_ENCRYPTION_KEY`, set the new value and put the old one in
-`GATEWAY_ENCRYPTION_KEY_PREVIOUS`. On start the gateway re-seals every stored token with
-the new key and logs how many; then remove the previous key.
-
-### GitHub token
-
-Each user pastes their own fine-grained token under **Your account → GitHub**; it is
-sealed like a Google token. `GITHUB_TOKEN`, if set, is the owner's token only, so members
-never read the owner's repos. Create one at github.com/settings/personal-access-tokens →
-fine-grained → all repositories (or a selection), permissions **Contents**, **Issues**,
-**Pull requests**, **Metadata**: read-only. A GitHub App (install once, no tokens to paste)
-is planned to replace this.
-
-## Owner, household members and signing in
-
-The first person to finish `/setup` becomes the owner, like most self-hosted apps.
-What setup asks for depends on configuration: the admin password if `ADMIN_PASSWORD` is
-set; otherwise an emailed link to `OWNER_EMAIL` (if SMTP is set up); otherwise nothing,
-so finish setup before sharing the URL.
-
-The owner invites people from `/account/household`. An invite is a one-time link (7 days),
-emailed if SMTP is set up and always shown on the page. Each user has their own
-assistants, Google accounts, GitHub token, passkeys and audit log under `/account`, and
-nobody sees anyone else's, the owner included: audit rows hold each call's arguments,
-such as mail searches. Removing a user deletes their connected accounts and cuts off
-their assistants.
-`user_profiles` in `policy.yaml` gives a user a different policy profile by email.
-
-Signing in:
-
-- **Passkey.** After setup you land on `/account/passkeys`; add one per device or
-  password manager. After that `/login` takes you straight in.
-- **Email link.** With an SMTP server set, `/login` can email any user a one-time link
-  (15 minutes, works once). Any SMTP provider works, e.g. Fastmail, Resend, Postmark or a
-  Gmail app password:
-
-```bash
-fly secrets set OWNER_EMAIL=you@example.com SMTP_HOST=smtp.fastmail.com SMTP_PORT=465 \
-  SMTP_USERNAME=you@example.com SMTP_PASSWORD=app-password SMTP_FROM=gateway@example.com
-```
-
-`ADMIN_PASSWORD` keeps working for the owner as a fallback (and for scripts, over HTTP
-Basic). Passkeys are tied to the gateway's domain, so changing `PUBLIC_URL` means adding
-them again.
-
-**Upgrading from the single-user version:** nothing breaks. Until someone finishes setup
-the gateway behaves as before. At setup, existing assistants, Google accounts and audit
-history become the owner's.
-
-## Connect an assistant
-
-The MCP URL is `https://dacort-assistant-gateway.fly.dev/mcp`.
-
-**Claude:** Settings → Connectors → Add custom connector → paste the URL → Connect.
-A consent page from the gateway opens; sign in if asked, then Allow.
-
-**ChatGPT (Dots):** Settings → Apps & Connectors → Advanced → enable Developer mode.
-Then Create → name it, paste the URL, authentication OAuth → Create, and approve on the
-gateway's consent page. It then shows up under Plugins.
-
-**Muse:** ask it in chat to connect the MCP server at the URL, then approve on the
-consent page.
-
-Each assistant registers as its own OAuth client and belongs to the user who approved it,
-so the audit log shows them separately. Disconnect any of them from `/account`.
-
-## MCP Inspector
-
-```bash
-npx @modelcontextprotocol/inspector
-```
-
-Choose "Streamable HTTP", paste the `/mcp` URL, and use "Open Auth Settings" →
-"Quick OAuth Flow".
+[AGPL-3.0](LICENSE). You can run, change and share it. If you run a modified version for
+other people over a network, you have to offer them your source.
