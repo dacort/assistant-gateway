@@ -2,17 +2,12 @@ package google
 
 import (
 	"context"
-	"crypto/aes"
-	"crypto/cipher"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -39,12 +34,8 @@ type Accounts struct {
 	cfg   *oauth2.Config
 	store *connections.Store
 
-	// OwnerID names the user the pre-users token file is imported for.
-	OwnerID func() string
-
-	mu     sync.Mutex
-	cache  map[string]*Account // by connection ID
-	legacy *legacyToken        // single-account token file waiting to be imported
+	mu    sync.Mutex
+	cache map[string]*Account // by connection ID
 }
 
 // New returns nil if no Google OAuth client is configured, so the gateway
@@ -165,7 +156,6 @@ func profileEmail(ctx context.Context, hc *http.Client) (string, error) {
 
 // List returns a user's connected accounts, default first.
 func (g *Accounts) List(ctx context.Context, userID string) ([]connections.Connection, error) {
-	g.importLegacy(ctx)
 	return g.store.List(userID, Provider)
 }
 
@@ -334,94 +324,6 @@ func (a *Account) getJSON(ctx context.Context, u string, out any) error {
 	return json.NewDecoder(resp.Body).Decode(out)
 }
 
-// ---- Importing the single-account token file from earlier versions ----
-
-type legacyToken struct {
-	path string
-	tok  *oauth2.Token
-	next time.Time // don't retry a failed import on every call
-	err  error     // why the last attempt failed
-}
-
-// ImportLegacy schedules the pre-connections token file (google-token.enc,
-// sealed with SHA-256 of the old encryption key) to be imported as a
-// connection. The import needs one Gmail call to learn the account's
-// address, so it runs on first use and is retried if Google is unreachable.
-// After import the file is renamed to *.imported.
-func (g *Accounts) ImportLegacy(path, encryptionKey string) error {
-	sealed, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	key := sha256.Sum256([]byte(encryptionKey))
-	block, err := aes.NewCipher(key[:])
-	if err != nil {
-		return err
-	}
-	aead, err := cipher.NewGCM(block)
-	if err != nil {
-		return err
-	}
-	ns := aead.NonceSize()
-	if len(sealed) < ns {
-		return errors.New("google: legacy token file corrupt")
-	}
-	plain, err := aead.Open(nil, sealed[:ns], sealed[ns:], nil)
-	if err != nil {
-		return errors.New("google: cannot decrypt legacy token file (encryption key changed?)")
-	}
-	var tok oauth2.Token
-	if err := json.Unmarshal(plain, &tok); err != nil {
-		return err
-	}
-	g.mu.Lock()
-	g.legacy = &legacyToken{path: path, tok: &tok}
-	g.mu.Unlock()
-	return nil
-}
-
-func (g *Accounts) importLegacy(ctx context.Context) {
-	g.mu.Lock()
-	l := g.legacy
-	if l == nil || time.Now().Before(l.next) {
-		g.mu.Unlock()
-		return
-	}
-	l.next = time.Now().Add(time.Minute)
-	g.mu.Unlock()
-
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	owner := ""
-	if g.OwnerID != nil {
-		owner = g.OwnerID()
-	}
-	if _, err := g.save(ctx, owner, l.tok); err != nil {
-		g.mu.Lock()
-		l.err = err // retried after l.next
-		g.mu.Unlock()
-		return
-	}
-	_ = os.Rename(l.path, l.path+".imported")
-	g.mu.Lock()
-	g.legacy = nil
-	g.mu.Unlock()
-}
-
-// LegacyImportPending reports whether an old token file is still waiting to
-// be imported, and why the last attempt failed, if it did.
-func (g *Accounts) LegacyImportPending() (bool, error) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if g.legacy == nil {
-		return false, nil
-	}
-	return true, g.legacy.err
-}
-
 type APIError struct {
 	Status int
 	Body   string
@@ -434,88 +336,4 @@ func (e *APIError) Error() string { return fmt.Sprintf("google API %d: %s", e.St
 func IsNotFound(err error) bool {
 	var e *APIError
 	return errors.As(err, &e) && (e.Status == 404 || e.Status == 400)
-}
-
-// ImportDir imports per-account token files written by the interim
-// multi-account build (<data>/google/*.enc: email, name and token, sealed
-// with SHA-256 of the encryption key). Each file names its account, so no
-// Google call is needed. An account already in the store keeps its newer
-// token. Imported files are renamed *.imported.
-// Like the legacy import, they belong to the owner, or to nobody until setup
-// (the owner adopts unowned rows then).
-func (g *Accounts) ImportDir(dir, encryptionKey string) (int, error) {
-	owner := ""
-	if g.OwnerID != nil {
-		owner = g.OwnerID()
-	}
-	paths, err := filepath.Glob(filepath.Join(dir, "*.enc"))
-	if err != nil || len(paths) == 0 {
-		return 0, err
-	}
-	aead, err := legacyAEAD(encryptionKey)
-	if err != nil {
-		return 0, err
-	}
-	have := map[string]bool{}
-	conns, err := g.store.List(owner, Provider)
-	if err != nil {
-		return 0, err
-	}
-	for _, c := range conns {
-		have[strings.ToLower(c.Account)] = true
-	}
-	n := 0
-	var errs []error
-	for _, p := range paths {
-		var f struct {
-			Email string        `json:"email"`
-			Name  string        `json:"name"`
-			Token *oauth2.Token `json:"token"`
-		}
-		plain, err := legacyOpen(aead, p)
-		if err == nil {
-			err = json.Unmarshal(plain, &f)
-		}
-		if err == nil && (f.Email == "" || f.Token == nil) {
-			err = errors.New("no account or token in file")
-		}
-		if err != nil {
-			errs = append(errs, fmt.Errorf("%s: %w", filepath.Base(p), err))
-			continue
-		}
-		if !have[strings.ToLower(f.Email)] {
-			if _, err := g.saveAs(owner, f.Email, f.Name, f.Token); err != nil {
-				errs = append(errs, fmt.Errorf("%s: %w", filepath.Base(p), err))
-				continue
-			}
-			n++
-		}
-		_ = os.Rename(p, p+".imported")
-	}
-	return n, errors.Join(errs...)
-}
-
-func legacyAEAD(encryptionKey string) (cipher.AEAD, error) {
-	key := sha256.Sum256([]byte(encryptionKey))
-	block, err := aes.NewCipher(key[:])
-	if err != nil {
-		return nil, err
-	}
-	return cipher.NewGCM(block)
-}
-
-func legacyOpen(aead cipher.AEAD, path string) ([]byte, error) {
-	sealed, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-	ns := aead.NonceSize()
-	if len(sealed) < ns {
-		return nil, errors.New("token file corrupt")
-	}
-	plain, err := aead.Open(nil, sealed[:ns], sealed[ns:], nil)
-	if err != nil {
-		return nil, errors.New("cannot decrypt token file (encryption key changed?)")
-	}
-	return plain, nil
 }

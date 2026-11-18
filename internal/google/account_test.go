@@ -2,14 +2,9 @@ package google
 
 import (
 	"context"
-	"crypto/aes"
-	"crypto/cipher"
-	"crypto/rand"
-	"crypto/sha256"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -50,7 +45,6 @@ func newAccounts(t *testing.T) *Accounts {
 	}
 	t.Cleanup(func() { st.Close() })
 	g := New("id", "secret", "http://localhost/cb", st)
-	g.OwnerID = func() string { return "u" }
 	return g
 }
 
@@ -92,57 +86,6 @@ func TestAccountResolution(t *testing.T) {
 	}
 	if def, _ := g.Account(ctx, "u", ""); def.Email != "Work@Example.com" {
 		t.Fatalf("default after SetDefault = %s", def.Email)
-	}
-}
-
-func TestImportLegacy(t *testing.T) {
-	fakeGmail(t, map[string]string{"old": "me@gmail.com"})
-	g := newAccounts(t)
-	ctx := context.Background()
-
-	// Write a token file the way earlier versions did.
-	path := filepath.Join(t.TempDir(), "google-token.enc")
-	key := sha256.Sum256([]byte("legacy-key"))
-	block, _ := aes.NewCipher(key[:])
-	aead, _ := cipher.NewGCM(block)
-	nonce := make([]byte, aead.NonceSize())
-	rand.Read(nonce)
-	plain, _ := json.Marshal(tok("old"))
-	if err := os.WriteFile(path, aead.Seal(nonce, nonce, plain, nil), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := g.ImportLegacy(path, "wrong-key"); err == nil {
-		t.Fatal("wrong key should fail loudly")
-	}
-	if err := g.ImportLegacy(path, "legacy-key"); err != nil {
-		t.Fatal(err)
-	}
-	if pending, _ := g.LegacyImportPending(); !pending {
-		t.Fatal("import should wait for first use")
-	}
-	a, err := g.Account(ctx, "u", "")
-	if err != nil || a.Email != "me@gmail.com" {
-		t.Fatalf("imported account = %v, %v", a, err)
-	}
-	if pending, _ := g.LegacyImportPending(); pending {
-		t.Fatal("still pending after import")
-	}
-	if _, err := os.Stat(path + ".imported"); err != nil {
-		t.Fatal("legacy file should be renamed after import")
-	}
-}
-
-func TestImportLegacyRetriesWhenGoogleUnreachable(t *testing.T) {
-	fakeGmail(t, map[string]string{}) // every profile call fails
-	g := newAccounts(t)
-	g.legacy = &legacyToken{path: filepath.Join(t.TempDir(), "x"), tok: tok("old")}
-	if _, err := g.Account(context.Background(), "u", ""); err != ErrNotConnected {
-		t.Fatalf("err = %v", err)
-	}
-	pending, err := g.LegacyImportPending()
-	if !pending || err == nil {
-		t.Fatalf("pending=%v err=%v; want pending with a reason", pending, err)
 	}
 }
 

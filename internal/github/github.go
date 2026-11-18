@@ -28,8 +28,6 @@ func New(token string) *Client {
 	return &Client{token: token, base: Base, hc: &http.Client{Timeout: 30 * time.Second}}
 }
 
-func (c *Client) Configured() bool { return c.token != "" }
-
 func (c *Client) get(ctx context.Context, path string, accept string, out any) error {
 	if c.token == "" {
 		return ErrNotConfigured

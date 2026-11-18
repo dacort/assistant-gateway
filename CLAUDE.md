@@ -76,9 +76,7 @@ Plan doc: https://claude.ai/artifact/WoYqsWQw6JBBcnsXUXseQi
   `limit`, merge by time, and page with a cursor of base64 JSON per-account page tokens; a
   failing account lands in `account_errors`. `read_thread`/`get_event` without `account` try
   each allowed account, default first (`google.IsNotFound`: 400/404). Disconnect revokes at
-  Google. Imports at startup, owned by the owner (or adopted at setup): `/data/google-token.enc`
-  (single-account era, on first use) and `/data/google/*.enc` (the interim build deployed
-  2026-11-17), renamed `*.imported`.
+  Google.
 - `internal/connections`: connected upstream accounts in `/data/connections.db`, per
   `user_id` (Google accounts, GitHub tokens). Secrets are
   sealed by `internal/secrets` (AES-GCM, key from `GATEWAY_ENCRYPTION_KEY` via HKDF, key ID in

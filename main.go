@@ -105,7 +105,7 @@ func run(log *slog.Logger) error {
 	if conns != nil {
 		defer conns.Close()
 	}
-	gclient, err := openGoogle(log, dataDir, publicURL, conns, signin.OwnerID)
+	gclient, err := openGoogle(publicURL, conns)
 	if err != nil {
 		return err
 	}
@@ -248,7 +248,7 @@ func openConnections(log *slog.Logger, dataDir string) (*connections.Store, erro
 
 // openGoogle sets up the Google OAuth client, or returns nil when Google
 // isn't configured.
-func openGoogle(log *slog.Logger, dataDir, publicURL string, conns *connections.Store, ownerID func() string) (*google.Accounts, error) {
+func openGoogle(publicURL string, conns *connections.Store) (*google.Accounts, error) {
 	id, secret := os.Getenv("GOOGLE_CLIENT_ID"), os.Getenv("GOOGLE_CLIENT_SECRET")
 	if id == "" || secret == "" {
 		return nil, nil
@@ -256,21 +256,7 @@ func openGoogle(log *slog.Logger, dataDir, publicURL string, conns *connections.
 	if conns == nil {
 		return nil, errors.New("GATEWAY_ENCRYPTION_KEY must be set to store Google tokens")
 	}
-	g := google.New(id, secret, publicURL+admin.GoogleCallbackPath, conns)
-	g.OwnerID = ownerID
-	// Single-account token file from before connections existed.
-	if err := g.ImportLegacy(filepath.Join(dataDir, "google-token.enc"), os.Getenv("GATEWAY_ENCRYPTION_KEY")); err != nil {
-		log.Error("cannot import old Google token; reconnect at /account", "err", err)
-	}
-	// Per-account token files from the interim multi-account build.
-	n, err := g.ImportDir(filepath.Join(dataDir, "google"), os.Getenv("GATEWAY_ENCRYPTION_KEY"))
-	if err != nil {
-		log.Error("some Google token files were not imported; reconnect those accounts at /account", "err", err)
-	}
-	if n > 0 {
-		log.Info("imported Google accounts", "count", n)
-	}
-	return g, nil
+	return google.New(id, secret, publicURL+admin.GoogleCallbackPath, conns), nil
 }
 
 func logRequests(log *slog.Logger, next http.Handler) http.Handler {

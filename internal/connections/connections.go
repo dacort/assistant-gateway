@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/dacort/assistant-gateway/internal/secrets"
-	_ "modernc.org/sqlite"
+	"github.com/dacort/assistant-gateway/internal/sqlitedb"
 )
 
 var ErrNotFound = errors.New("connection not found")
@@ -65,7 +65,7 @@ func migrate(db *sql.DB) error {
 	}
 	if exists == 1 {
 		// Before any rebuild, so the copy below can always carry names over.
-		if err := addColumn(db, "name", `ALTER TABLE connections ADD COLUMN name TEXT NOT NULL DEFAULT ''`); err != nil {
+		if err := sqlitedb.AddColumns(db, sqlitedb.Col("connections", "name", "TEXT NOT NULL DEFAULT ''")); err != nil {
 			return err
 		}
 	}
@@ -93,11 +93,10 @@ func migrate(db *sql.DB) error {
 }
 
 func Open(path string, keys *secrets.Keyring) (*Store, error) {
-	db, err := sql.Open("sqlite", path+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)")
+	db, err := sqlitedb.Open(path, "")
 	if err != nil {
 		return nil, err
 	}
-	db.SetMaxOpenConns(1)
 	if err := migrate(db); err != nil {
 		db.Close()
 		return nil, err
@@ -321,27 +320,4 @@ func (s *Store) SetName(id, name string) error {
 		return ErrNotFound
 	}
 	return nil
-}
-
-// addColumn migrates databases created before the column existed.
-func addColumn(db *sql.DB, column, ddl string) error {
-	rows, err := db.Query(`SELECT name FROM pragma_table_info('connections')`)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var name string
-		if err := rows.Scan(&name); err != nil {
-			return err
-		}
-		if name == column {
-			return nil
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	_, err = db.Exec(ddl)
-	return err
 }
