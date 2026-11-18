@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -16,10 +17,12 @@ import (
 
 	"github.com/dacort/assistant-gateway/internal/admin"
 	"github.com/dacort/assistant-gateway/internal/audit"
+	"github.com/dacort/assistant-gateway/internal/connections"
 	"github.com/dacort/assistant-gateway/internal/github"
 	"github.com/dacort/assistant-gateway/internal/google"
 	"github.com/dacort/assistant-gateway/internal/oauthserver"
 	"github.com/dacort/assistant-gateway/internal/policy"
+	"github.com/dacort/assistant-gateway/internal/secrets"
 	"github.com/dacort/assistant-gateway/internal/skills"
 	"github.com/dacort/assistant-gateway/internal/tools"
 	"github.com/modelcontextprotocol/go-sdk/auth"
@@ -70,10 +73,12 @@ func run(log *slog.Logger) error {
 		return err
 	}
 	defer oauth.Close()
-	gclient, err := google.New(os.Getenv("GOOGLE_CLIENT_ID"), os.Getenv("GOOGLE_CLIENT_SECRET"),
-		publicURL+"/admin/google/callback", filepath.Join(dataDir, "google-token.enc"), os.Getenv("GATEWAY_ENCRYPTION_KEY"))
+	gclient, conns, err := openGoogle(log, dataDir, publicURL)
 	if err != nil {
 		return err
+	}
+	if conns != nil {
+		defer conns.Close()
 	}
 	gh := github.New(os.Getenv("GITHUB_TOKEN"))
 
@@ -83,7 +88,7 @@ func run(log *slog.Logger) error {
 	}
 	server := mcp.NewServer(&mcp.Implementation{Name: "assistant-gateway", Title: "Private assistant gateway", Version: version},
 		&mcp.ServerOptions{
-			Instructions: "Read-only access to the owner's mail, calendar and GitHub, filtered by policy. Every call is logged.\n\n" + catalog.Instructions(),
+			Instructions: "Read-only access to the owner's mail, calendar and GitHub, filtered by policy. Every call is logged. The owner may have several Google accounts connected; whoami lists them, and mail and calendar tools take an optional account.\n\n" + catalog.Instructions(),
 			Capabilities: skills.Capabilities(),
 		})
 	deps := &tools.Deps{Policy: pol, Audit: auditLog, Google: gclient, GitHub: gh, Logger: log}
@@ -149,6 +154,39 @@ func run(log *slog.Logger) error {
 		return err
 	}
 	return nil
+}
+
+// openGoogle sets up connected-account storage and the Google OAuth client.
+// Both are nil when Google isn't configured.
+func openGoogle(log *slog.Logger, dataDir, publicURL string) (*google.Accounts, *connections.Store, error) {
+	id, secret := os.Getenv("GOOGLE_CLIENT_ID"), os.Getenv("GOOGLE_CLIENT_SECRET")
+	if id == "" || secret == "" {
+		return nil, nil, nil
+	}
+	key := os.Getenv("GATEWAY_ENCRYPTION_KEY")
+	if key == "" {
+		return nil, nil, errors.New("GATEWAY_ENCRYPTION_KEY must be set to store Google tokens")
+	}
+	keys, err := secrets.NewKeyring(key, os.Getenv("GATEWAY_ENCRYPTION_KEY_PREVIOUS"))
+	if err != nil {
+		return nil, nil, err
+	}
+	conns, err := connections.Open(filepath.Join(dataDir, "connections.db"), keys)
+	if err != nil {
+		return nil, nil, err
+	}
+	if n, err := conns.Rotate(); err != nil {
+		conns.Close()
+		return nil, nil, fmt.Errorf("re-sealing connections with the current key: %w", err)
+	} else if n > 0 {
+		log.Info("re-sealed connections with the current encryption key; GATEWAY_ENCRYPTION_KEY_PREVIOUS can be removed", "count", n)
+	}
+	g := google.New(id, secret, publicURL+"/admin/google/callback", conns)
+	// Single-account token file from before connections existed.
+	if err := g.ImportLegacy(filepath.Join(dataDir, "google-token.enc"), key); err != nil {
+		log.Error("cannot import old Google token; reconnect at /admin", "err", err)
+	}
+	return g, conns, nil
 }
 
 func logRequests(log *slog.Logger, next http.Handler) http.Handler {

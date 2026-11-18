@@ -5,7 +5,10 @@ description: Check the owner's Google Calendar through the private assistant gat
 
 # Calendar through the gateway
 
-Read-only access to the owner's primary calendar.
+Read-only access to the primary calendar of each connected Google account. Without
+`account`, tools use the default account; `whoami` lists the others. Results carry
+`account`; pass it to `get_event`. For "am I free" questions across work and personal,
+check each account.
 
 ## Workflow
 

@@ -1,165 +1,23 @@
-// Package google holds the gateway's own Google credentials and the small
-// slices of Gmail and Calendar it exposes. MCP clients never see a Google token.
+// Package google exposes small, read-only slices of Gmail and Calendar for
+// each connected Google account. MCP clients never see a Google token; see
+// account.go for how accounts are connected and their tokens stored.
 package google
 
 import (
 	"context"
-	"crypto/aes"
-	"crypto/cipher"
-	"crypto/rand"
-	"crypto/sha256"
 	"encoding/base64"
-	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
-	"net/http"
 	"net/url"
-	"os"
 	"strings"
-	"sync"
 	"time"
 	"unicode/utf8"
-
-	"golang.org/x/oauth2"
-	"golang.org/x/oauth2/google"
 )
 
-var Scopes = []string{
-	"https://www.googleapis.com/auth/gmail.readonly",
-	"https://www.googleapis.com/auth/calendar.readonly",
-}
-
-var ErrNotConnected = errors.New("google account not connected; visit /admin/google")
-
-type Client struct {
-	cfg       *oauth2.Config
-	tokenPath string
-	aead      cipher.AEAD
-
-	mu sync.Mutex
-	ts oauth2.TokenSource
-}
-
-// New returns nil if no Google OAuth client is configured, so the gateway
-// can still run with only GitHub tools.
-func New(clientID, clientSecret, redirectURL, tokenPath, encryptionKey string) (*Client, error) {
-	if clientID == "" || clientSecret == "" {
-		return nil, nil
-	}
-	if encryptionKey == "" {
-		return nil, errors.New("google: GATEWAY_ENCRYPTION_KEY required to store the refresh token")
-	}
-	key := sha256.Sum256([]byte(encryptionKey))
-	block, err := aes.NewCipher(key[:])
-	if err != nil {
-		return nil, err
-	}
-	aead, err := cipher.NewGCM(block)
-	if err != nil {
-		return nil, err
-	}
-	return &Client{
-		cfg: &oauth2.Config{
-			ClientID: clientID, ClientSecret: clientSecret, RedirectURL: redirectURL,
-			Scopes: Scopes, Endpoint: google.Endpoint,
-		},
-		tokenPath: tokenPath,
-		aead:      aead,
-	}, nil
-}
-
-// AuthURL forces consent so Google always returns a refresh token.
-func (c *Client) AuthURL(state string) string {
-	return c.cfg.AuthCodeURL(state, oauth2.AccessTypeOffline, oauth2.SetAuthURLParam("prompt", "consent"))
-}
-
-func (c *Client) Exchange(ctx context.Context, code string) error {
-	tok, err := c.cfg.Exchange(ctx, code)
-	if err != nil {
-		return err
-	}
-	if tok.RefreshToken == "" {
-		return errors.New("google returned no refresh token; remove the app at myaccount.google.com/permissions and retry")
-	}
-	if err := c.save(tok); err != nil {
-		return err
-	}
-	c.mu.Lock()
-	c.ts = nil
-	c.mu.Unlock()
-	return nil
-}
-
-func (c *Client) Connected() bool {
-	_, err := c.load()
-	return err == nil
-}
-
-func (c *Client) save(tok *oauth2.Token) error {
-	plain, _ := json.Marshal(tok)
-	nonce := make([]byte, c.aead.NonceSize())
-	if _, err := rand.Read(nonce); err != nil {
-		return err
-	}
-	sealed := c.aead.Seal(nonce, nonce, plain, nil)
-	tmp := c.tokenPath + ".tmp"
-	if err := os.WriteFile(tmp, sealed, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, c.tokenPath)
-}
-
-func (c *Client) load() (*oauth2.Token, error) {
-	sealed, err := os.ReadFile(c.tokenPath)
-	if err != nil {
-		return nil, ErrNotConnected
-	}
-	ns := c.aead.NonceSize()
-	if len(sealed) < ns {
-		return nil, errors.New("google: token file corrupt")
-	}
-	plain, err := c.aead.Open(nil, sealed[:ns], sealed[ns:], nil)
-	if err != nil {
-		return nil, errors.New("google: cannot decrypt token (encryption key changed?)")
-	}
-	var tok oauth2.Token
-	if err := json.Unmarshal(plain, &tok); err != nil {
-		return nil, err
-	}
-	return &tok, nil
-}
-
-func (c *Client) httpClient(ctx context.Context) (*http.Client, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.ts == nil {
-		tok, err := c.load()
-		if err != nil {
-			return nil, err
-		}
-		c.ts = oauth2.ReuseTokenSource(tok, c.cfg.TokenSource(context.Background(), tok))
-	}
-	return oauth2.NewClient(ctx, c.ts), nil
-}
-
-func (c *Client) getJSON(ctx context.Context, u string, out any) error {
-	hc, err := c.httpClient(ctx)
-	if err != nil {
-		return err
-	}
-	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
-	resp, err := hc.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != 200 {
-		b, _ := io.ReadAll(io.LimitReader(resp.Body, 2048))
-		return fmt.Errorf("google API %d: %s", resp.StatusCode, strings.TrimSpace(string(b)))
-	}
-	return json.NewDecoder(resp.Body).Decode(out)
-}
+// Overridden in tests.
+var (
+	gmailBase    = "https://gmail.googleapis.com/gmail/v1/users/me"
+	calendarBase = "https://www.googleapis.com/calendar/v3/calendars/primary"
+)
 
 // ---- Gmail ----
 
@@ -202,7 +60,7 @@ func (p part) header(name string) string {
 }
 
 // SearchMail returns one page of thread summaries and Gmail's token for the next page.
-func (c *Client) SearchMail(ctx context.Context, query string, limit int, pageToken string) ([]ThreadSummary, string, error) {
+func (a *Account) SearchMail(ctx context.Context, query string, limit int, pageToken string) ([]ThreadSummary, string, error) {
 	v := url.Values{"maxResults": {fmt.Sprint(limit)}}
 	if query != "" {
 		v.Set("q", query)
@@ -214,7 +72,7 @@ func (c *Client) SearchMail(ctx context.Context, query string, limit int, pageTo
 		Threads       []struct{ ID string } `json:"threads"`
 		NextPageToken string                `json:"nextPageToken"`
 	}
-	if err := c.getJSON(ctx, "https://gmail.googleapis.com/gmail/v1/users/me/threads?"+v.Encode(), &list); err != nil {
+	if err := a.getJSON(ctx, gmailBase+"/threads?"+v.Encode(), &list); err != nil {
 		return nil, "", err
 	}
 	out := make([]ThreadSummary, 0, len(list.Threads))
@@ -222,9 +80,9 @@ func (c *Client) SearchMail(ctx context.Context, query string, limit int, pageTo
 		var th struct {
 			Messages []gmailMessage `json:"messages"`
 		}
-		u := "https://gmail.googleapis.com/gmail/v1/users/me/threads/" + url.PathEscape(t.ID) +
+		u := gmailBase + "/threads/" + url.PathEscape(t.ID) +
 			"?format=metadata&metadataHeaders=From&metadataHeaders=Subject&metadataHeaders=Date"
-		if err := c.getJSON(ctx, u, &th); err != nil {
+		if err := a.getJSON(ctx, u, &th); err != nil {
 			return nil, "", err
 		}
 		if len(th.Messages) == 0 {
@@ -272,11 +130,11 @@ type ThreadView struct {
 	MaxChars     int
 }
 
-func (c *Client) ReadThread(ctx context.Context, id string, view ThreadView) (*Thread, error) {
+func (a *Account) ReadThread(ctx context.Context, id string, view ThreadView) (*Thread, error) {
 	var th struct {
 		Messages []gmailMessage `json:"messages"`
 	}
-	if err := c.getJSON(ctx, "https://gmail.googleapis.com/gmail/v1/users/me/threads/"+url.PathEscape(id)+"?format=full", &th); err != nil {
+	if err := a.getJSON(ctx, gmailBase+"/threads/"+url.PathEscape(id)+"?format=full", &th); err != nil {
 		return nil, err
 	}
 	out := &Thread{ThreadID: id}
@@ -431,7 +289,7 @@ func (e gEvent) convert(withDetail bool) Event {
 	return out
 }
 
-func (c *Client) ListEvents(ctx context.Context, start, end time.Time, limit int, pageToken string) ([]Event, string, error) {
+func (a *Account) ListEvents(ctx context.Context, start, end time.Time, limit int, pageToken string) ([]Event, string, error) {
 	v := url.Values{
 		"timeMin": {start.Format(time.RFC3339)}, "timeMax": {end.Format(time.RFC3339)},
 		"singleEvents": {"true"}, "orderBy": {"startTime"}, "maxResults": {fmt.Sprint(limit)},
@@ -443,7 +301,7 @@ func (c *Client) ListEvents(ctx context.Context, start, end time.Time, limit int
 		Items         []gEvent `json:"items"`
 		NextPageToken string   `json:"nextPageToken"`
 	}
-	if err := c.getJSON(ctx, "https://www.googleapis.com/calendar/v3/calendars/primary/events?"+v.Encode(), &res); err != nil {
+	if err := a.getJSON(ctx, calendarBase+"/events?"+v.Encode(), &res); err != nil {
 		return nil, "", err
 	}
 	out := make([]Event, 0, len(res.Items))
@@ -453,9 +311,9 @@ func (c *Client) ListEvents(ctx context.Context, start, end time.Time, limit int
 	return out, res.NextPageToken, nil
 }
 
-func (c *Client) GetEvent(ctx context.Context, id string) (*Event, error) {
+func (a *Account) GetEvent(ctx context.Context, id string) (*Event, error) {
 	var e gEvent
-	if err := c.getJSON(ctx, "https://www.googleapis.com/calendar/v3/calendars/primary/events/"+url.PathEscape(id), &e); err != nil {
+	if err := a.getJSON(ctx, calendarBase+"/events/"+url.PathEscape(id), &e); err != nil {
 		return nil, err
 	}
 	out := e.convert(true)

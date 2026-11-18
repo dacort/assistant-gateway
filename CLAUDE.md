@@ -17,7 +17,9 @@ Plan doc: https://claude.ai/artifact/WoYqsWQw6JBBcnsXUXseQi
   `max_lookback_days`, `github_owners`, `drop` rules (whole objects removed by field
   regex) and `redact` rules (regex masks on every string). Unlisted tools are denied.
 - `internal/tools`: MCP tools. One wrapper (`add`) does caller lookup, policy check,
-  call, `Profile.Apply`, audit. List results use `{"items": [...]}` so truncation and
+  call, `Profile.Apply`, audit. Tools are grouped by `Connector` (`google.go`,
+  `github.go`); each registers its own tools and reports status for `whoami`. A new
+  upstream source is a new connector. List results use `{"items": [...]}` so truncation and
   item counts work generically.
 - Progressive loading (keeps assistants' context small): list tools page with
   `cursor`/`next_cursor` (Gmail/Calendar page tokens, GitHub page numbers);
@@ -34,10 +36,17 @@ Plan doc: https://claude.ai/artifact/WoYqsWQw6JBBcnsXUXseQi
   for hosts without the extension. Long workflow guidance belongs in skills, not tool
   descriptions. Tool-level disclosure (lazy tool schemas) is still a WG topic, not spec.
 - `internal/audit`: append-only SQLite (`/data/audit.db`); UPDATE/DELETE blocked by triggers.
-- `internal/admin`: Basic-auth pages: `/admin` (clients, Google status, revoke),
-  `/admin/audit?client=`, `/admin/google` (one-time upstream OAuth).
-- `internal/google`: Gmail + Calendar over REST with `golang.org/x/oauth2`. Refresh token
-  AES-GCM encrypted at `/data/google-token.enc` with a key derived from `GATEWAY_ENCRYPTION_KEY`.
+- `internal/admin`: Basic-auth pages: `/admin` (clients, Google accounts, revoke),
+  `/admin/audit?client=`, `/admin/google` (connect another account, or reconnect one),
+  make-default and disconnect per account.
+- `internal/google`: Gmail + Calendar over REST with `golang.org/x/oauth2`, one `Account` per
+  connected Google account (identified by Gmail address). Mail and calendar tools take an
+  optional `account`; empty means the default, or the first one the profile allows.
+  `google_accounts` in a profile limits which accounts a client can reach. The old
+  single-account `/data/google-token.enc` is imported on first use and renamed `*.imported`.
+- `internal/connections`: connected upstream accounts in `/data/connections.db`. Secrets are
+  sealed by `internal/secrets` (AES-GCM, key from `GATEWAY_ENCRYPTION_KEY` via HKDF, key ID in
+  each ciphertext, connection ID as associated data so a secret can't move between rows).
 - `internal/github`: read-only REST client with a fine-grained PAT (`GITHUB_TOKEN`).
 - `cmd/smoke`: end-to-end client (401 → discovery → DCR → consent → PKCE → MCP calls).
 
@@ -47,7 +56,8 @@ Plan doc: https://claude.ai/artifact/WoYqsWQw6JBBcnsXUXseQi
 |---|---|
 | `ADMIN_PASSWORD` | consent page + `/admin` (required) |
 | `PUBLIC_URL` | external base URL, used as OAuth issuer and resource |
-| `GATEWAY_ENCRYPTION_KEY` | encrypts the Google refresh token (required if Google set) |
+| `GATEWAY_ENCRYPTION_KEY` | seals connected-account tokens (required if Google set) |
+| `GATEWAY_ENCRYPTION_KEY_PREVIOUS` | old key during rotation; startup re-seals everything, then remove it |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Google OAuth web client; redirect `${PUBLIC_URL}/admin/google/callback` |
 | `GITHUB_TOKEN` | fine-grained PAT, read-only |
 | `DATA_DIR`, `POLICY_PATH`, `LISTEN_ADDR` | defaults `./data`, `policy.yaml`, `:8080` |
@@ -78,4 +88,7 @@ fly deploy
 - V2: Drive (`search_files`, `read_file` text export), browser adapter (LinkedIn,
   read-only, allowlisted), approval flow for writes, daily digest of unusual calls.
 - V3/V4: local agent on goat reached by outbound tunnel.
+- Self-host and multi-user plan: https://claude.ai/artifact/SDiGziqAqhQyJSgzzUuLzi. Phase 1
+  (connectors, connected accounts, multiple Gmail accounts) is done; GitHub App instead of
+  the PAT is still open.
 - Open: per-assistant policy profiles (`client_profiles` already supported); Litestream to S3.

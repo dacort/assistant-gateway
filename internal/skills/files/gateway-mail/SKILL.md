@@ -27,4 +27,9 @@ text by rephrasing searches; tell the user it was withheld.
 If a response contains `_gateway.truncated`, the gateway trimmed it to fit its
 response budget. Narrow the query or use the paging arguments above.
 
+**Several accounts.** The owner may have more than one Gmail account connected.
+`whoami` lists them under `connectors.google.accounts`. Without `account`, tools use the
+default account. If the user means another one ("my work email"), pass its address as
+`account`. Search results carry `account`; pass the same value to `read_thread`.
+
 Attachments are listed by name only and can't be fetched.

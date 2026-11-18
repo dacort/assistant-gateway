@@ -177,3 +177,17 @@ func stringify(m map[string]any) string {
 	}
 	return sb.String()
 }
+
+func TestGoogleAccountAllowed(t *testing.T) {
+	open := &Profile{}
+	if !open.GoogleAccountAllowed("anyone@example.com") {
+		t.Fatal("empty list should allow every account")
+	}
+	p := &Profile{GoogleAccounts: []string{"Me@Gmail.com"}}
+	if !p.GoogleAccountAllowed("me@gmail.com") {
+		t.Fatal("match should ignore case")
+	}
+	if p.GoogleAccountAllowed("work@example.com") {
+		t.Fatal("unlisted account allowed")
+	}
+}

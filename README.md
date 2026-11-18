@@ -17,6 +17,11 @@ Claude / ChatGPT / Muse ──OAuth 2.1──▶ /mcp ──policy──▶ Gmai
 | `whoami` | client identity + policy profile |
 | `search_mail`, `read_thread` | Gmail (attachments listed, never fetched) |
 | `list_events`, `get_event` | Google Calendar (primary) |
+
+Connect as many Google accounts as you like from `/admin`. Mail and calendar tools take an
+optional `account` (the Gmail address) and use the default account otherwise; `whoami`
+lists the accounts a client can reach, and `google_accounts` in `policy.yaml` limits them
+per profile.
 | `search_repos`, `list_issues`, `read_issue`, `list_prs`, `read_pr`, `read_pr_file`, `read_repo_file`, `search_code` | GitHub, limited to `github_owners` |
 
 Results load progressively so one call can't flood an assistant's context: lists
@@ -70,7 +75,12 @@ Save the admin password somewhere (1Password); `fly secrets` won't show it again
    days; publish the app to "In production" to avoid that. Unverified is fine for one user.)
 3. Credentials → Create OAuth client ID → Web application. Authorized redirect URI:
    `https://dacort-assistant-gateway.fly.dev/admin/google/callback`.
-4. Set the two secrets, deploy, then open `/admin/google` and approve.
+4. Set the two secrets, deploy, then open `/admin` → **Connect a Google account** and approve.
+   Repeat for each account. In Testing status, add each account as a test user first.
+
+To rotate `GATEWAY_ENCRYPTION_KEY`, set the new value and put the old one in
+`GATEWAY_ENCRYPTION_KEY_PREVIOUS`. On start the gateway re-seals every stored token with
+the new key and logs how many; then remove the previous key.
 
 ### GitHub token
 

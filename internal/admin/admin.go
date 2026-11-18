@@ -17,8 +17,8 @@ import (
 type Admin struct {
 	OAuth  *oauthserver.Server
 	Audit  *audit.Log
-	Google *google.Client
-	Secure bool // set cookies Secure (true when served over HTTPS)
+	Google *google.Accounts // nil when Google isn't configured
+	Secure bool             // set cookies Secure (true when served over HTTPS)
 }
 
 func (a *Admin) Routes(mux *http.ServeMux) {
@@ -27,6 +27,8 @@ func (a *Admin) Routes(mux *http.ServeMux) {
 	mux.Handle("POST /admin/clients/revoke", a.auth(http.HandlerFunc(a.revoke)))
 	mux.Handle("GET /admin/google", a.auth(http.HandlerFunc(a.googleStart)))
 	mux.Handle("GET /admin/google/callback", a.auth(http.HandlerFunc(a.googleCallback)))
+	mux.Handle("POST /admin/google/default", a.auth(http.HandlerFunc(a.googleDefault)))
+	mux.Handle("POST /admin/google/disconnect", a.auth(http.HandlerFunc(a.googleDisconnect)))
 }
 
 func (a *Admin) auth(next http.Handler) http.Handler {
@@ -68,8 +70,16 @@ td.args{font-family:ui-monospace,monospace;max-width:28rem;overflow-wrap:anywher
 <h1>Assistant gateway</h1>
 <h2>Google</h2>
 {{if not .GoogleConfigured}}<p class="muted">Not configured (set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET).</p>
-{{else if .GoogleConnected}}<p class="allow">Connected.</p><p><a href="/admin/google">Reconnect</a></p>
-{{else}}<p class="deny">Not connected.</p><p><a href="/admin/google">Connect Google account</a></p>{{end}}
+{{else}}
+{{if .GoogleImportPending}}<p class="withheld">Importing the Google account connected by an earlier version{{if .GoogleImportErr}}: {{.GoogleImportErr}}{{end}}. It finishes on the first mail or calendar call.</p>{{end}}
+{{if .GoogleErr}}<p class="deny">{{.GoogleErr}}</p>{{end}}
+<div class="wrap"><table><tr><th>Account</th><th>Connected</th><th></th><th></th></tr>
+{{range .GoogleAccounts}}<tr><td>{{.Account}}{{if .Default}} <span class="muted">(default)</span>{{end}}</td><td>{{.CreatedAt.UTC.Format "2006-01-02"}}</td>
+<td>{{if not .Default}}<form method="post" action="/admin/google/default"><input type="hidden" name="id" value="{{.ID}}"><button>Make default</button></form>{{end}}</td>
+<td><form method="post" action="/admin/google/disconnect" onsubmit="return confirm('Disconnect {{.Account}}? Its stored token is deleted; also remove access at myaccount.google.com/permissions.')"><input type="hidden" name="id" value="{{.ID}}"><button>Disconnect</button></form></td></tr>
+{{else}}<tr><td colspan="4" class="muted">No accounts connected.</td></tr>{{end}}
+</table></div>
+<p><a href="/admin/google">Connect a Google account</a> <span class="muted">(reconnecting an existing account refreshes its token)</span></p>{{end}}
 <h2>Registered clients</h2>
 <div class="wrap"><table><tr><th>Name</th><th>Client ID</th><th>Registered</th><th>Calls</th><th>Last call</th><th></th></tr>
 {{range .Clients}}<tr><td>{{.Name}}</td><td><a href="/admin/audit?client={{.ID}}">{{.ID}}</a></td><td>{{.CreatedAt}}</td>
@@ -103,10 +113,19 @@ func (a *Admin) home(w http.ResponseWriter, r *http.Request) {
 	for _, s := range sums {
 		calls[s.ClientID], last[s.ClientID] = s.Calls, s.Last
 	}
-	_ = tmpl.ExecuteTemplate(w, "home", map[string]any{
+	data := map[string]any{
 		"Title": "Assistant gateway", "Clients": clients, "Calls": calls, "Last": last,
-		"GoogleConfigured": a.Google != nil, "GoogleConnected": a.Google != nil && a.Google.Connected(),
-	})
+		"GoogleConfigured": a.Google != nil,
+	}
+	if a.Google != nil {
+		accts, err := a.Google.List(r.Context())
+		if err != nil {
+			data["GoogleErr"] = err.Error()
+		}
+		data["GoogleAccounts"] = accts
+		data["GoogleImportPending"], data["GoogleImportErr"] = a.Google.LegacyImportPending()
+	}
+	_ = tmpl.ExecuteTemplate(w, "home", data)
 }
 
 func (a *Admin) audit(w http.ResponseWriter, r *http.Request) {
@@ -156,8 +175,28 @@ func (a *Admin) googleCallback(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Google returned error: "+e, http.StatusBadRequest)
 		return
 	}
-	if err := a.Google.Exchange(r.Context(), r.URL.Query().Get("code")); err != nil {
-		http.Error(w, "token exchange failed: "+err.Error(), http.StatusBadGateway)
+	if _, err := a.Google.Exchange(r.Context(), r.URL.Query().Get("code")); err != nil {
+		http.Error(w, "connecting Google failed: "+err.Error(), http.StatusBadGateway)
+		return
+	}
+	http.Redirect(w, r, "/admin", http.StatusSeeOther)
+}
+
+func (a *Admin) googleDefault(w http.ResponseWriter, r *http.Request) {
+	a.googleChange(w, r, a.Google.SetDefault)
+}
+
+func (a *Admin) googleDisconnect(w http.ResponseWriter, r *http.Request) {
+	a.googleChange(w, r, a.Google.Disconnect)
+}
+
+func (a *Admin) googleChange(w http.ResponseWriter, r *http.Request, change func(id string) error) {
+	if a.Google == nil {
+		http.Error(w, "Google is not configured", http.StatusNotFound)
+		return
+	}
+	if err := change(r.FormValue("id")); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 	http.Redirect(w, r, "/admin", http.StatusSeeOther)
