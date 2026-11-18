@@ -88,9 +88,9 @@ func samples() []sample {
 			GitHub:    web.GitHubStatus{Configured: true, Login: "dacort", Source: "token", CanStore: true},
 			Approvals: []web.PendingApproval{{ID: "ap_9f2", ClientName: "Claude", Rule: "sign_in_code", Subject: "Your Fastmail sign-in code"}},
 			Assistants: []web.Assistant{
-				{ID: "c_7f3a9d21e4b0", Name: "Claude", Registered: "2026-10-04 18:22", Calls: 1102, LastCall: "2026-11-18 03:24"},
-				{ID: "c_19be04aa7c55", Name: "ChatGPT", Registered: "2026-11-02 09:10", Calls: 164, LastCall: "2026-11-17 22:51"},
-				{ID: "c_e2d5f0c3318a", Name: "Muse", Registered: "2026-11-15 14:03", Calls: 18, LastCall: "2026-11-16 08:40"},
+				{ID: "c_7f3a9d21e4b0", Name: "Claude", Registered: "2026-10-04 18:22", Calls: 1102, LastCall: time.Date(2026, 11, 18, 3, 24, 0, 0, time.UTC)},
+				{ID: "c_19be04aa7c55", Name: "ChatGPT", Registered: "2026-11-02 09:10", Calls: 164, LastCall: time.Date(2026, 11, 17, 22, 51, 0, 0, time.UTC)},
+				{ID: "c_e2d5f0c3318a", Name: "Muse", Registered: "2026-11-15 14:03", Calls: 18, LastCall: time.Date(2026, 11, 16, 8, 40, 0, 0, time.UTC)},
 			},
 			AuditPath: "/account/audit", RevokePath: "/account/clients/revoke",
 		}}},

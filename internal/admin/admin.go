@@ -11,6 +11,7 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"net/http"
+	"time"
 
 	"github.com/dacort/assistant-gateway/internal/approval"
 	"github.com/dacort/assistant-gateway/internal/audit"
@@ -137,9 +138,12 @@ func (a *Admin) assistants(userID string, users []string) ([]web.Assistant, erro
 		return nil, err
 	}
 	sums, _ := a.Audit.Clients(audit.Filter{Users: users})
-	calls, last := map[string]int{}, map[string]string{}
+	calls, last := map[string]int{}, map[string]time.Time{}
 	for _, s := range sums {
-		calls[s.ClientID], last[s.ClientID] = s.Calls, s.Last
+		calls[s.ClientID] = s.Calls
+		if t, err := time.Parse(time.RFC3339Nano, s.Last); err == nil {
+			last[s.ClientID] = t
+		}
 	}
 	out := make([]web.Assistant, 0, len(clients))
 	for _, c := range clients {

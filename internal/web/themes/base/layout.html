@@ -27,6 +27,7 @@
 </aside>
 <main class="main">{{template "content" .}}</main>
 {{template "card-script" .}}
+{{template "local-times"}}
 </body></html>{{end}}
 
 {{define "nav"}}<nav class="nav">
@@ -58,3 +59,29 @@ async function post(url, body) {
 }
 function show(msg) { const e = document.getElementById('err'); if (e) e.textContent = msg; }
 </script>{{block "page-script" .}}{{end}}{{end}}
+
+{{/* local-times rewrites <time data-local> from UTC into the viewer's time zone and
+   locale. "short" is a date and time, "ago" is relative for the last week. Without
+   JavaScript the UTC text stays. */}}
+{{define "local-times"}}<script>
+(() => {
+  const short = new Intl.DateTimeFormat(undefined, {month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'});
+  const full = new Intl.DateTimeFormat(undefined, {dateStyle: 'full', timeStyle: 'long'});
+  const rel = new Intl.RelativeTimeFormat(undefined, {numeric: 'auto'});
+  const ago = d => {
+    const s = (d - Date.now()) / 1000;
+    if (s > -60) return 'just now';
+    for (const [unit, n] of [['minute', 60], ['hour', 3600], ['day', 86400]]) {
+      const next = {minute: 3600, hour: 86400, day: 7 * 86400}[unit];
+      if (-s < next) return rel.format(Math.round(s / n), unit);
+    }
+    return short.format(d);
+  };
+  for (const el of document.querySelectorAll('time[data-local]')) {
+    const d = new Date(el.dateTime);
+    if (isNaN(d)) continue;
+    el.textContent = el.dataset.local === 'ago' ? ago(d) : short.format(d);
+    el.title = full.format(d);
+  }
+})();
+</script>{{end}}

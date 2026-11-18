@@ -16,7 +16,7 @@
 <section class="panel">
   <div class="panel-h"><h2>Assistants</h2><a href="{{.AuditPath}}">View activity</a></div>
   <div class="wrap"><table class="list">
-  {{range .Assistants}}<tr><td><div class="who"><span class="chip" aria-hidden="true">{{slice .Name 0 1}}</span><span class="grow"><a class="name" href="{{$.Data.AuditPath}}?client={{.ID}}">{{.Name}}</a><small class="clip">{{.Calls}} calls{{with .LastCall}} · last {{.}}{{end}}</small></span></div></td>
+  {{range .Assistants}}<tr><td><div class="who"><span class="chip" aria-hidden="true">{{slice .Name 0 1}}</span><span class="grow"><a class="name" href="{{$.Data.AuditPath}}?client={{.ID}}">{{.Name}}</a><small class="clip">{{.Calls}} calls{{if not .LastCall.IsZero}} · last <time datetime="{{iso .LastCall}}" data-local="ago">{{.LastCall.UTC.Format "Jan 2, 15:04"}} UTC</time>{{end}}</small></span></div></td>
   <td class="acts"><form method="post" action="{{$.Data.RevokePath}}" onsubmit="return confirm('Disconnect {{.Name}}? It will need to be added again.')"><input type="hidden" name="client_id" value="{{.ID}}"><button class="btn sm">Disconnect</button></form></td></tr>
   {{else}}<tr><td class="empty">No assistants connected yet. Add this gateway's /mcp URL as a custom connector in Claude or ChatGPT.</td></tr>{{end}}
   </table></div>
