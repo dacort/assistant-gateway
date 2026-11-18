@@ -1,0 +1,13 @@
+{
+  "description": "Example theme: scenic. Navy sidebar, a mountain backdrop, white cards and a blue accent.",
+  "labels": {
+    "site.name": "assistant-gateway",
+    "site.tagline": "Your AI, on your terms.",
+    "nav.account": "Overview",
+    "nav.audit": "Activity",
+    "nav.passkeys": "Passkeys",
+    "nav.household": "People",
+    "nav.signout": "Sign out",
+    "back.account": "← Overview"
+  }
+}

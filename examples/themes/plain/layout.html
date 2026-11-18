@@ -1,0 +1,14 @@
+{{define "app"}}{{template "head" .}}<body class="layout-app pl page-{{.Name}}">
+<aside class="pl-side">
+  <div class="pl-brand">{{template "logo"}}<div><b>{{label "site.name"}}</b><small>{{label "site.tagline"}}</small></div></div>
+  {{template "nav" .}}
+  {{with .Me}}<div class="pl-me"><span>{{.Email}}</span><form method="post" action="/logout"><button>{{label "nav.signout"}}</button></form></div>{{end}}
+</aside>
+<main class="pl-content">{{template "content" .}}</main>
+</body></html>{{end}}
+
+{{define "card"}}{{template "head" .}}<body class="layout-card pl page-{{.Name}}">
+<div class="pl-brand center">{{template "logo"}}<div><b>{{label "site.name"}}</b></div></div>
+<div class="card">{{template "content" .}}</div>
+{{template "card-script" .}}
+</body></html>{{end}}

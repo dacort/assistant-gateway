@@ -1,0 +1,12 @@
+{{define "page"}}{{template "app" .}}{{end}}
+{{define "keys"}}<span>click a client to filter</span>{{end}}
+{{define "content"}}{{with .Data}}
+<div class="box filt"><span><span class="cy">filter ›</span> who:me client:{{if .Client}}{{.Client}} <a class="dim" href="{{.AuditPath}}">[clear]</a>{{else}}*{{end}} newest first</span><span class="dim">{{len .Entries}} calls</span></div>
+<div class="h"><span>time · client · tool · args · decision · items · bytes · ms</span></div>
+<div class="log">
+{{range .Entries}}<div class="ln"><span class="dim">{{.Time.UTC.Format "15:04:05"}}</span><a href="{{$.Data.AuditPath}}?client={{.ClientID}}">{{.ClientName}}</a><span class="mg">{{.Tool}}</span><span class="args" title="{{.Args}}">{{.Args}}</span>
+<span class="{{if eq .Decision "allow" "approved"}}ok{{else if eq .Decision "deny" "error" "denied"}}bad{{else}}warn{{end}}">{{.Decision}}</span><span class="r">{{.Items}}</span><span class="r dim">{{.Bytes}}</span><span class="r dim">{{.DurationMS}}</span></div>
+{{if or .Reason .Redactions}}<div class="ln why"><span></span><span>└ {{.Reason}}{{if and .Reason .Redactions}} · {{end}}{{with .Redactions}}masked {{.}}{{end}}</span></div>{{end}}
+{{else}}<div class="dim">no calls yet</div>{{end}}
+</div>
+{{end}}{{end}}
