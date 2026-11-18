@@ -197,9 +197,6 @@ func (s *Server) SessionUserID(r *http.Request) (string, bool) {
 	return "", false
 }
 
-// Authenticated reports whether the request carries a live session.
-func (s *Server) Authenticated(r *http.Request) bool { return s.SessionUser(r) != nil }
-
 // LoginURL is the sign-in page that returns to next afterwards.
 func (s *Server) LoginURL(next string) string {
 	return "/login?next=" + url.QueryEscape(safeNext(next))
