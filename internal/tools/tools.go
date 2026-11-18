@@ -126,7 +126,7 @@ func add[In any](s *mcp.Server, d *Deps, name, desc string, h handler[In]) {
 					cleaned["reason"] = "the owner declined to release this item; don't ask again"
 				default:
 					r, created := d.Approvals.Open(approval.Request{
-						ClientID: c.ClientID, ClientName: c.ClientName, Tool: name, Item: item,
+						UserID: c.UserID, ClientID: c.ClientID, ClientName: c.ClientName, Tool: name, Item: item,
 						Rule: rep.RootDropped, Lift: c.Profile.Lift(rep.RootDropped), Summary: rep.Root,
 					})
 					e.Decision, e.Reason = "approval_required", rep.RootDropped+" (request "+r.ID+")"

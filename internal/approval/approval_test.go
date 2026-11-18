@@ -41,3 +41,18 @@ func TestLifecycle(t *testing.T) {
 		t.Fatalf("the other client's request expired too: %v", s.Pending())
 	}
 }
+
+func TestPendingByUser(t *testing.T) {
+	s := NewStore()
+	s.Open(Request{UserID: "alice", ClientID: "c1", Item: "a"})
+	s.Open(Request{UserID: "", ClientID: "c2", Item: "b"})
+	if got := s.Pending("alice"); len(got) != 1 || got[0].UserID != "alice" {
+		t.Fatalf("alice sees %v", got)
+	}
+	if got := s.Pending("bob"); len(got) != 0 {
+		t.Fatalf("bob sees %v", got)
+	}
+	if got := s.Pending(); len(got) != 2 {
+		t.Fatalf("all: %v", got)
+	}
+}

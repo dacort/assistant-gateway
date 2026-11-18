@@ -39,6 +39,8 @@ func (a *Admin) Routes(mux *http.ServeMux) {
 	mux.Handle("POST /account/google/disconnect", m(http.HandlerFunc(a.googleDisconnect)))
 	mux.Handle("POST /account/github", m(http.HandlerFunc(a.githubConnect)))
 	mux.Handle("POST /account/github/disconnect", m(http.HandlerFunc(a.githubDisconnect)))
+	mux.Handle("GET /account/approvals/{id}", m(http.HandlerFunc(a.approvalPage)))
+	mux.Handle("POST /account/approvals/{id}", m(http.HandlerFunc(a.approvalDecide)))
 	// The Google flow keeps its /admin paths because the callback URL is
 	// registered in Google Cloud Console; any user may connect their own.
 	mux.Handle("GET /admin/google", m(http.HandlerFunc(a.googleStart)))
@@ -47,8 +49,6 @@ func (a *Admin) Routes(mux *http.ServeMux) {
 	mux.Handle("GET /admin", o(http.HandlerFunc(a.home)))
 	mux.Handle("GET /admin/audit", o(http.HandlerFunc(a.allAudit)))
 	mux.Handle("POST /admin/clients/revoke", o(http.HandlerFunc(a.revokeAny)))
-	mux.Handle("GET /admin/approvals/{id}", o(http.HandlerFunc(a.approvalPage)))
-	mux.Handle("POST /admin/approvals/{id}", o(http.HandlerFunc(a.approvalDecide)))
 }
 
 // Member lets any signed-in user through, with the user in the request context.
@@ -166,6 +166,7 @@ nav form{display:inline}nav button{font:inherit;background:none;border:0;padding
 <p class="muted">Create a <a href="https://github.com/settings/personal-access-tokens/new">fine-grained token</a> with read-only Contents, Issues, Pull requests and Metadata on the repos you want assistants to see. A GitHub App is planned to replace this.</p>
 </form>{{end}}
 
+{{if .Approvals}}<h2>Waiting for your approval</h2><ul>{{range .Approvals}}<li><a href="/account/approvals/{{.ID}}">{{.ClientName}}: {{.Rule}}{{with index .Summary "subject"}}, {{.}}{{end}}</a></li>{{end}}</ul>{{end}}
 <h2>Your assistants</h2>
 {{template "clients" .}}
 </body></html>{{end}}
@@ -173,7 +174,6 @@ nav form{display:inline}nav button{font:inherit;background:none;border:0;padding
 {{define "home"}}{{template "head" .}}
 <h1>Admin</h1>
 <p><a href="/admin/users">Users and invites</a> · <a href="/admin/audit">Everyone's audit log</a></p>
-{{if .Approvals}}<h2>Waiting for your approval</h2><ul>{{range .Approvals}}<li><a href="/admin/approvals/{{.ID}}">{{.ClientName}}: {{.Rule}}{{with index .Summary "subject"}}, {{.}}{{end}}</a></li>{{end}}</ul>{{end}}
 <h2>All assistants</h2>
 {{template "clients" .}}
 </body></html>{{end}}
@@ -247,6 +247,7 @@ func (a *Admin) renderAccount(w http.ResponseWriter, r *http.Request, errMsg str
 		return
 	}
 	data["Title"], data["Error"] = "Your account", errMsg
+	data["Approvals"] = a.pending(me)
 	data["AuditPath"], data["RevokePath"] = "/account/audit", "/account/clients/revoke"
 	data["GoogleConfigured"] = a.Google != nil
 	if a.Google != nil {
@@ -273,7 +274,6 @@ func (a *Admin) home(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	data["Title"], data["ShowUser"], data["UserEmails"] = "Admin", true, a.userEmails()
-	data["Approvals"] = a.pending()
 	data["AuditPath"], data["RevokePath"] = "/admin/audit", "/admin/clients/revoke"
 	a.render(w, r, "home", data)
 }
@@ -409,44 +409,58 @@ func (a *Admin) googleChange(w http.ResponseWriter, r *http.Request, change func
 	http.Redirect(w, r, "/account", http.StatusSeeOther)
 }
 
-func (a *Admin) pending() []approval.Request {
+func (a *Admin) pending(me *login.User) []approval.Request {
 	if a.Approvals == nil {
 		return nil
 	}
-	return a.Approvals.Pending()
+	return a.Approvals.Pending(auditUsers(me)...)
 }
 
-func (a *Admin) approvalPage(w http.ResponseWriter, r *http.Request) {
+// myApproval returns the request if it is the signed-in user's to decide:
+// it came from one of their assistants, or, for the owner, from before
+// setup. Anyone else gets not-found, so request IDs can't be probed.
+func (a *Admin) myApproval(r *http.Request) (approval.Request, bool) {
 	if a.Approvals == nil {
-		http.NotFound(w, r)
-		return
+		return approval.Request{}, false
 	}
 	req, err := a.Approvals.Get(r.PathValue("id"))
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusNotFound)
+		return approval.Request{}, false
+	}
+	me := login.UserFrom(r.Context())
+	if req.UserID != me.ID && !(req.UserID == "" && me.IsOwner()) {
+		return approval.Request{}, false
+	}
+	return req, true
+}
+
+func (a *Admin) approvalPage(w http.ResponseWriter, r *http.Request) {
+	req, ok := a.myApproval(r)
+	if !ok {
+		http.Error(w, approval.ErrNotFound.Error(), http.StatusNotFound)
 		return
 	}
-	_ = tmpl.ExecuteTemplate(w, "approval", map[string]any{"Title": "Approve access", "Req": req, "Grant": approval.GrantTTL.String()})
+	a.render(w, r, "approval", map[string]any{"Title": "Approve access", "Req": req, "Grant": approval.GrantTTL.String()})
 }
 
 func (a *Admin) approvalDecide(w http.ResponseWriter, r *http.Request) {
-	if a.Approvals == nil {
-		http.NotFound(w, r)
+	req, ok := a.myApproval(r)
+	if !ok {
+		http.Error(w, approval.ErrNotFound.Error(), http.StatusNotFound)
 		return
 	}
-	approve := r.FormValue("decision") == "approve"
-	req, err := a.Approvals.Decide(r.PathValue("id"), approve)
+	req, err := a.Approvals.Decide(req.ID, r.FormValue("decision") == "approve")
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusConflict)
 		return
 	}
 	if err := a.Audit.Record(audit.Entry{
-		ClientID: req.ClientID, ClientName: req.ClientName, Profile: "-", Tool: "approval",
+		UserID: req.UserID, ClientID: req.ClientID, ClientName: req.ClientName, Profile: "-", Tool: "approval",
 		Args:     audit.JSON(map[string]string{"id": req.ID, "item": req.Item, "rule": req.Rule, "tool": req.Tool}),
 		Decision: string(req.Status),
 	}); err != nil {
 		http.Error(w, "audit write failed: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
-	http.Redirect(w, r, "/admin/approvals/"+req.ID, http.StatusSeeOther)
+	http.Redirect(w, r, "/account/approvals/"+req.ID, http.StatusSeeOther)
 }

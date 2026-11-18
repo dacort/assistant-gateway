@@ -41,7 +41,9 @@ Plan doc: https://claude.ai/artifact/WoYqsWQw6JBBcnsXUXseQi
   descriptions. Tool-level disclosure (lazy tool schemas) is still a WG topic, not spec.
 - `internal/approval`: owner approvals for withheld items (in memory, 10-minute TTLs). Drop rules
   with `approvable: true` leave stubs in lists; reading the item opens a request keyed by
-  client + `account:id`, and `/admin/approvals/{id}` approves or denies it. Approval lifts that
+  client + `account:id` and records the user who owns the assistant. `/account/approvals/{id}`
+  approves or denies it, for that user only (the owner also decides pre-setup requests).
+  Pending requests are listed on `/account`. Approval lifts that
   rule plus approvable redactions for that client and item. Delivery in `tools/approval.go`:
   URL-mode elicitation as an input request (protocol >= 2026-07-28), else
   `URLElicitationRequiredError` + `elicitation/complete` on decision, else a result carrying

@@ -11,6 +11,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -33,7 +34,9 @@ const (
 )
 
 type Request struct {
-	ID         string
+	ID string
+	// UserID owns the assistant and the data; only they decide.
+	UserID     string
 	ClientID   string
 	ClientName string
 	Tool       string
@@ -154,14 +157,15 @@ func (s *Store) Decide(id string, approve bool) (Request, error) {
 	return out, nil
 }
 
-// Pending lists requests awaiting a decision, oldest first.
-func (s *Store) Pending() []Request {
+// Pending lists requests awaiting a decision, oldest first, for the given
+// users, or for everyone when none are given.
+func (s *Store) Pending(userIDs ...string) []Request {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.sweep()
 	var out []Request
 	for _, r := range s.byID {
-		if r.Status == Pending {
+		if r.Status == Pending && (len(userIDs) == 0 || slices.Contains(userIDs, r.UserID)) {
 			out = append(out, r.copy())
 		}
 	}

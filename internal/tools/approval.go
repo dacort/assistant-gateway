@@ -32,7 +32,7 @@ func itemKey(root map[string]string) string {
 // approve its own request. On the gateway's page, the owner's admin
 // password decides.
 func (d *Deps) askApproval(req *mcp.CallToolRequest, c caller, r approval.Request, created bool) (*mcp.CallToolResult, any, error) {
-	link := d.PublicURL + "/admin/approvals/" + r.ID
+	link := d.PublicURL + "/account/approvals/" + r.ID
 	what := "an item"
 	if from := r.Summary["from"]; from != "" {
 		what = "a message from " + from
