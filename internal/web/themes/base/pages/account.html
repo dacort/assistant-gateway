@@ -15,10 +15,14 @@
 <div class="cols">
 <section class="panel">
   <div class="panel-h"><h2>Assistants</h2><a href="{{.AuditPath}}">View activity</a></div>
+  {{if .MCPURL}}<div class="connect">
+    <label class="sub" for="mcp-url">To connect an assistant, add this URL as a custom connector in Claude, ChatGPT or another MCP client.</label>
+    <div class="copy"><input id="mcp-url" type="text" value="{{.MCPURL}}" readonly spellcheck="false"><button type="button" class="btn sm" data-copy="#mcp-url">Copy</button></div>
+  </div>{{end}}
   <div class="wrap"><table class="list">
   {{range .Assistants}}<tr><td><div class="who"><span class="chip" aria-hidden="true">{{slice .Name 0 1}}</span><span class="grow"><a class="name" href="{{$.Data.AuditPath}}?client={{.ID}}">{{.Name}}</a><small class="clip">{{.Calls}} calls{{if not .LastCall.IsZero}} · last <time datetime="{{iso .LastCall}}" data-local="ago">{{.LastCall.UTC.Format "Jan 2, 15:04"}} UTC</time>{{end}}</small></span></div></td>
   <td class="acts"><form method="post" action="{{$.Data.RevokePath}}" onsubmit="return confirm('Disconnect {{.Name}}? It will need to be added again.')"><input type="hidden" name="client_id" value="{{.ID}}"><button class="btn sm">Disconnect</button></form></td></tr>
-  {{else}}<tr><td class="empty">No assistants connected yet. Add this gateway's /mcp URL as a custom connector in Claude or ChatGPT.</td></tr>{{end}}
+  {{else}}<tr><td class="empty">No assistants connected yet.</td></tr>{{end}}
   </table></div>
 </section>
 
@@ -42,3 +46,15 @@
 </div>
 {{end}}{{end}}
 {{define "total-calls"}}{{$n := 0}}{{range .}}{{$n = add $n .Calls}}{{end}}{{$n}}{{end}}
+{{define "page-script"}}<script>
+for (const b of document.querySelectorAll('[data-copy]')) {
+  const field = document.querySelector(b.dataset.copy);
+  field.addEventListener('focus', () => field.select());
+  b.onclick = async () => {
+    try { await navigator.clipboard.writeText(field.value); }
+    catch { field.select(); document.execCommand('copy'); }
+    b.textContent = 'Copied';
+    setTimeout(() => { b.textContent = 'Copy'; }, 2000);
+  };
+}
+</script>{{end}}

@@ -105,6 +105,7 @@ type AccountView struct {
 	GitHub           GitHubStatus
 	Approvals        []PendingApproval
 	Assistants       []Assistant
+	MCPURL           string // the URL to add to an assistant
 	AuditPath        string // the activity page, filter with ?client=<ID>
 	RevokePath       string // POST client_id here to disconnect an assistant
 }

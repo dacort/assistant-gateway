@@ -193,12 +193,18 @@ func run(log *slog.Logger) error {
 	mux.Handle("/.well-known/oauth-protected-resource", prm)
 	mux.Handle("/.well-known/oauth-protected-resource/mcp", prm)
 	oauth.Routes(mux)
-	adm := &admin.Admin{OAuth: oauth, Audit: auditLog, Google: gclient, GitHub: gh, Approvals: approvals, Login: signin, Policy: pol, Secure: strings.HasPrefix(publicURL, "https://"), Web: views}
+	adm := &admin.Admin{OAuth: oauth, Audit: auditLog, Google: gclient, GitHub: gh, Approvals: approvals, Login: signin, Policy: pol, Secure: strings.HasPrefix(publicURL, "https://"), Web: views, MCPURL: mcpURL}
 	adm.Routes(mux)
 	signin.Routes(mux, adm.Member, adm.Owner)
 	views.Routes(mux)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok\n")) })
+	// Browsers go to Home, which sends signed-out visitors to sign in (or to
+	// setup before there's an owner). Other clients get one line of text.
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.Header.Get("Accept"), "text/html") {
+			http.Redirect(w, r, "/account", http.StatusSeeOther)
+			return
+		}
 		w.Header().Set("Content-Type", "text/plain")
 		w.Write([]byte("assistant-gateway: MCP endpoint at " + mcpURL + "\n"))
 	})

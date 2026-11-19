@@ -81,7 +81,7 @@ func samples() []sample {
 	consent := web.ConsentView{ClientName: "Claude", ClientID: "c_7f3a9d21e4b0", Redirect: "https://claude.ai/api/mcp/auth_callback",
 		SignedIn: true, Hidden: map[string]string{"client_id": "c_7f3a9d21e4b0"}}
 	return []sample{
-		{"/account", "account", true, web.Page{Title: "Your account", Data: web.AccountView{
+		{"/account", "account", true, web.Page{Title: "Your account", Data: web.AccountView{MCPURL: "https://gateway.example.net/mcp",
 			GoogleConfigured: true,
 			GoogleAccounts: []web.GoogleAccount{
 				{ID: "g1", Account: "damon@example.net", Name: "Damon", Default: true, Connected: time.Date(2026, 10, 4, 0, 0, 0, 0, time.UTC)},
