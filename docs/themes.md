@@ -1,6 +1,6 @@
 # Themes
 
-Every page the gateway shows (sign-in, setup, your account, activity, passkeys,
+Every page the gateway shows (the front page, sign-in, setup, your account, activity, passkeys,
 household, approvals and the assistant consent screen) is rendered through a
 theme. You can write your own, from a new color to a completely different
 layout, without touching Go code.
