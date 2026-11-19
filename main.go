@@ -193,12 +193,25 @@ func run(log *slog.Logger) error {
 	mux.Handle("/.well-known/oauth-protected-resource", prm)
 	mux.Handle("/.well-known/oauth-protected-resource/mcp", prm)
 	oauth.Routes(mux)
-	adm := &admin.Admin{OAuth: oauth, Audit: auditLog, Google: gclient, GitHub: gh, Approvals: approvals, Login: signin, Policy: pol, Secure: strings.HasPrefix(publicURL, "https://"), Web: views}
+	adm := &admin.Admin{OAuth: oauth, Audit: auditLog, Google: gclient, GitHub: gh, Approvals: approvals, Login: signin, Policy: pol, Secure: strings.HasPrefix(publicURL, "https://"), Web: views, MCPURL: mcpURL}
 	adm.Routes(mux)
 	signin.Routes(mux, adm.Member, adm.Owner)
 	views.Routes(mux)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok\n")) })
-	mux.Handle("GET /{$}", signin.Landing(mcpURL))
+	// The front page: Home when signed in, sign-in otherwise (or setup, before
+	// there's an owner). Clients that don't ask for HTML get one line of text.
+	home := adm.Home()
+	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case !strings.Contains(r.Header.Get("Accept"), "text/html"):
+			w.Header().Set("Content-Type", "text/plain")
+			w.Write([]byte("assistant-gateway: MCP endpoint at " + mcpURL + "\n"))
+		case signin.SessionUser(r) != nil:
+			home.ServeHTTP(w, r)
+		default:
+			signin.FrontPage(w, r)
+		}
+	})
 
 	var handler http.Handler = mux
 	if strings.HasPrefix(publicURL, "https://") {

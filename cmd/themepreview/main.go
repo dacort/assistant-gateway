@@ -78,12 +78,10 @@ type sample struct {
 func samples() []sample {
 	now := time.Date(2026, 11, 18, 3, 24, 11, 0, time.UTC)
 	ago := func(d time.Duration) time.Time { return now.Add(-d) }
-	landing := web.LandingView{MCPURL: "https://gateway.example.net/mcp", SetUp: true, HomeURL: "/account",
-		Login: web.LoginView{Next: "/account", Email: true, Password: true}}
 	consent := web.ConsentView{ClientName: "Claude", ClientID: "c_7f3a9d21e4b0", Redirect: "https://claude.ai/api/mcp/auth_callback",
 		SignedIn: true, Hidden: map[string]string{"client_id": "c_7f3a9d21e4b0"}}
 	return []sample{
-		{"/account", "account", true, web.Page{Title: "Your account", Data: web.AccountView{
+		{"/account", "account", true, web.Page{Title: "Your account", Data: web.AccountView{MCPURL: "https://gateway.example.net/mcp",
 			GoogleConfigured: true,
 			GoogleAccounts: []web.GoogleAccount{
 				{ID: "g1", Account: "damon@example.net", Name: "Damon", Default: true, Connected: time.Date(2026, 10, 4, 0, 0, 0, 0, time.UTC)},
@@ -112,9 +110,6 @@ func samples() []sample {
 			ID: "ap_9f2", ClientName: "Claude", ClientID: "c_7f3a9d21e4b0", Tool: "read_thread", Rule: "sign_in_code",
 			Summary: map[string]string{"from": "Fastmail <noreply@fastmail.com>", "subject": "Your Fastmail sign-in code"}, Status: "pending", Grant: "10m0s"}}},
 		{"/authorize", "consent", true, web.Page{Title: "Authorize Claude", Data: consent}},
-		{"/landing", "landing", false, web.Page{Title: "Private assistant gateway", Data: landing}},
-		{"/landing/signed-in", "landing", true, web.Page{Title: "Private assistant gateway", Data: web.LandingView{
-			MCPURL: landing.MCPURL, SetUp: true, HomeURL: "/account"}}},
 		{"/login", "login", false, web.Page{Title: "Sign in", Data: web.LoginView{Next: "/account", Email: true, Password: true}}},
 		{"/setup", "setup", false, web.Page{Title: "Set up your gateway", Data: web.SetupView{Email: "damon@example.net", Password: true}}},
 		{"/invite", "invite", false, web.Page{Title: "Join", Data: web.InviteView{Email: "alex@example.net", Token: "t"}}},

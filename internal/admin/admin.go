@@ -33,6 +33,7 @@ type Admin struct {
 	Policy    *policy.File  // for today's limits on the Activity page; nil hides them
 	Secure    bool          // set cookies Secure (true when served over HTTPS)
 	Web       *web.Renderer // nil means the base theme
+	MCPURL    string        // shown on Home for connecting assistants
 }
 
 // GoogleCallbackPath is the redirect URI registered with Google.
@@ -155,6 +156,9 @@ func (a *Admin) assistants(userID string, users []string) ([]web.Assistant, erro
 	return out, nil
 }
 
+// Home is the Home page as a handler, for serving it at / too.
+func (a *Admin) Home() http.Handler { return a.Member(http.HandlerFunc(a.account)) }
+
 func (a *Admin) account(w http.ResponseWriter, r *http.Request) {
 	a.renderAccount(w, r, http.StatusOK, "")
 }
@@ -166,7 +170,7 @@ func (a *Admin) renderAccount(w http.ResponseWriter, r *http.Request, status int
 		http.Error(w, err.Error(), 500)
 		return
 	}
-	v := web.AccountView{Assistants: asst, AuditPath: "/account/audit", RevokePath: "/account/clients/revoke",
+	v := web.AccountView{Assistants: asst, MCPURL: a.MCPURL, AuditPath: "/account/audit", RevokePath: "/account/clients/revoke",
 		GoogleConfigured: a.Google != nil}
 	for _, p := range a.pending(me) {
 		v.Approvals = append(v.Approvals, web.PendingApproval{ID: p.ID, ClientName: p.ClientName, Rule: p.Rule, Subject: p.Summary["subject"]})

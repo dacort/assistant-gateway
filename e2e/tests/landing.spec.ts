@@ -1,34 +1,36 @@
 import { test, expect } from '../lib/gateway';
-import { OWNER, setupOwner, addPasskey, signOut } from '../lib/flows';
+import { setupOwner, addPasskey, signOut } from '../lib/flows';
 
-test('the front page shows the MCP URL and leads to setup, sign-in, then Home', async ({ page, gw }) => {
+test('the front page is setup, then sign-in, then Home without leaving /', async ({ page, gw }) => {
   await page.goto(gw.url + '/');
-  await expect(page.getByLabel('MCP server URL')).toHaveValue(gw.url + '/mcp');
-  await page.getByRole('link', { name: 'Set up this gateway' }).click();
-  await expect(page).toHaveURL(/\/setup$/);
+  await expect(page).toHaveURL(/\/setup\?next=%2F$/);
 
   await setupOwner(page, gw);
   await addPasskey(page, 'Laptop');
   await page.goto(gw.url + '/');
-  await expect(page.getByText('Signed in as ' + OWNER)).toBeVisible();
-  await page.getByRole('link', { name: 'Go to Home' }).click();
+  await expect(page).toHaveURL(gw.url + '/');
   await expect(page.getByRole('heading', { name: 'Home', exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Home' })).toHaveAttribute('aria-current', 'page');
 
   await signOut(page);
   await page.goto(gw.url + '/');
+  await expect(page.getByLabel('MCP URL')).toHaveCount(0);
   await page.getByRole('button', { name: 'Sign in with a passkey' }).click();
-  await expect(page).toHaveURL(/\/account$/);
+  await expect(page).toHaveURL(gw.url + '/');
+  await expect(page.getByRole('heading', { name: 'Home', exact: true })).toBeVisible();
 });
 
-test('the copy button copies the MCP URL', async ({ page, gw, context }) => {
+test('Home shows the MCP URL to connect an assistant, with a copy button', async ({ page, gw, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
-  await page.goto(gw.url + '/');
+  await setupOwner(page, gw);
+  await page.goto(gw.url + '/account');
+  await expect(page.getByLabel(/To connect an assistant/)).toHaveValue(gw.url + '/mcp');
   await page.getByRole('button', { name: 'Copy' }).click();
   await expect(page.getByRole('button', { name: 'Copied' })).toBeVisible();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(gw.url + '/mcp');
 });
 
-test('clients that do not ask for HTML get plain text', async ({ request, gw }) => {
+test('clients that do not ask for HTML get plain text at /', async ({ request, gw }) => {
   const r = await request.get(gw.url + '/', { headers: { Accept: '*/*' } });
   expect(r.headers()['content-type']).toContain('text/plain');
   expect(await r.text()).toContain(gw.url + '/mcp');
