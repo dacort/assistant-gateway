@@ -213,3 +213,12 @@ button.expand[aria-expanded=true]::after{transform:rotate(90deg)}
   .list .who small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .layout-card{padding:32px 14px}
 }
+
+/* landing: the front page, a wider card */
+.page-landing.layout-card{max-width:520px}
+.page-landing .card{gap:16px}
+.page-landing h3{margin:0;font-size:17px}
+.intro{display:grid;gap:8px}
+.endpoint{display:grid;gap:8px;padding:14px;background:var(--surface-2);border:1px solid var(--line);border-radius:var(--radius-sm)}
+.copy{display:flex;gap:8px}
+.copy input{flex:1;min-width:0;font-family:var(--mono);font-size:13px}

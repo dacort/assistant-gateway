@@ -198,10 +198,7 @@ func run(log *slog.Logger) error {
 	signin.Routes(mux, adm.Member, adm.Owner)
 	views.Routes(mux)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok\n")) })
-	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/plain")
-		w.Write([]byte("assistant-gateway: MCP endpoint at " + mcpURL + "\n"))
-	})
+	mux.Handle("GET /{$}", signin.Landing(mcpURL))
 
 	var handler http.Handler = mux
 	if strings.HasPrefix(publicURL, "https://") {

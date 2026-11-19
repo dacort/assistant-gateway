@@ -1,0 +1,40 @@
+{{define "page"}}{{template "card" .}}{{end}}
+{{define "content"}}{{with .Data}}
+<div class="intro">
+<h2>{{$.Title}}</h2>
+<p class="sub">AI assistants connect here to read your mail, calendar and code. Access is read-only, every result is filtered by this gateway's policy, and every call is logged.</p>
+</div>
+<div class="endpoint">
+<label class="field" for="mcp-url">MCP server URL</label>
+<div class="copy">
+<input id="mcp-url" class="mono" type="text" value="{{.MCPURL}}" readonly spellcheck="false" aria-describedby="mcp-help">
+<button id="copy" type="button" class="btn" data-copy="#mcp-url">Copy</button>
+</div>
+<small id="mcp-help">Add it as a custom connector in Claude, ChatGPT or another MCP client. You approve each assistant the first time it connects.</small>
+</div>
+<hr>
+{{if $.Me}}
+<p>Signed in as <b>{{$.Me.Email}}</b></p>
+<a class="btn primary block" href="{{.HomeURL}}">Go to Home</a>
+{{else if not .SetUp}}
+<h3>No owner yet</h3>
+<p class="sub">The first account set up here becomes the owner, who invites everyone else.</p>
+<a class="btn primary block" href="/setup">Set up this gateway</a>
+{{else}}
+<h3>Sign in</h3>
+<p id="err" class="err" role="alert">{{$.Error}}</p>
+{{template "signin-form" .Login}}
+{{end}}
+{{end}}{{end}}
+{{define "page-script"}}<script>
+for (const b of document.querySelectorAll('[data-copy]')) {
+  const field = document.querySelector(b.dataset.copy);
+  field.addEventListener('focus', () => field.select());
+  b.onclick = async () => {
+    try { await navigator.clipboard.writeText(field.value); }
+    catch { field.select(); document.execCommand('copy'); }
+    b.textContent = 'Copied';
+    setTimeout(() => { b.textContent = 'Copy'; }, 2000);
+  };
+}
+</script>{{if and .Data.SetUp (not .Me)}}{{template "signin-script" .Data.Login}}{{end}}{{end}}

@@ -37,6 +37,15 @@ type LoginView struct {
 	Password bool   // the owner can use the admin password
 }
 
+// "landing": the front page at /. Says what the gateway is, shows the MCP
+// URL to give assistants, and offers sign-in (or a way in when signed in).
+type LandingView struct {
+	MCPURL  string    // the URL assistants connect to
+	SetUp   bool      // an owner exists; false means /setup is next
+	Login   LoginView // sign-in options, when signed out
+	HomeURL string    // where signed-in people go
+}
+
 // "message": a page with only a title and a sentence.
 type MessageView struct {
 	Message string

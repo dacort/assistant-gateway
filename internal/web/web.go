@@ -45,7 +45,7 @@ var builtin embed.FS
 const Base = "base"
 
 // Pages lists every page a theme can render, so themes are checked at startup.
-var Pages = []string{"login", "message", "setup", "invite", "confirm", "passkeys", "household",
+var Pages = []string{"landing", "login", "message", "setup", "invite", "confirm", "passkeys", "household",
 	"account", "audit", "approval", "consent"}
 
 // locked pages always take their body from base: they show what the user is
