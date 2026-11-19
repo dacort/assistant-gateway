@@ -198,19 +198,15 @@ func run(log *slog.Logger) error {
 	signin.Routes(mux, adm.Member, adm.Owner)
 	views.Routes(mux)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok\n")) })
-	// The front page: Home when signed in, sign-in otherwise (or setup, before
-	// there's an owner). Clients that don't ask for HTML get one line of text.
-	home := adm.Home()
+	// Browsers go to Home, which sends signed-out visitors to sign in (or to
+	// setup before there's an owner). Other clients get one line of text.
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case !strings.Contains(r.Header.Get("Accept"), "text/html"):
-			w.Header().Set("Content-Type", "text/plain")
-			w.Write([]byte("assistant-gateway: MCP endpoint at " + mcpURL + "\n"))
-		case signin.SessionUser(r) != nil:
-			home.ServeHTTP(w, r)
-		default:
-			signin.FrontPage(w, r)
+		if strings.Contains(r.Header.Get("Accept"), "text/html") {
+			http.Redirect(w, r, "/account", http.StatusSeeOther)
+			return
 		}
+		w.Header().Set("Content-Type", "text/plain")
+		w.Write([]byte("assistant-gateway: MCP endpoint at " + mcpURL + "\n"))
 	})
 
 	var handler http.Handler = mux

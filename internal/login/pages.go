@@ -37,15 +37,6 @@ func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) {
 		Email: s.EmailEnabled(), Password: s.cfg.CheckPassword != nil})
 }
 
-// FrontPage is sign-in at /, returning to / afterwards.
-func (s *Server) FrontPage(w http.ResponseWriter, r *http.Request) {
-	r2 := r.Clone(r.Context())
-	q := r2.URL.Query()
-	q.Set("next", "/")
-	r2.URL.RawQuery = q.Encode()
-	s.loginPage(w, r2)
-}
-
 func (s *Server) passkeysPage(w http.ResponseWriter, r *http.Request) {
 	u := UserFrom(r.Context())
 	pks, err := s.Passkeys(u.ID)

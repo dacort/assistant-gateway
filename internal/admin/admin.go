@@ -156,9 +156,6 @@ func (a *Admin) assistants(userID string, users []string) ([]web.Assistant, erro
 	return out, nil
 }
 
-// Home is the Home page as a handler, for serving it at / too.
-func (a *Admin) Home() http.Handler { return a.Member(http.HandlerFunc(a.account)) }
-
 func (a *Admin) account(w http.ResponseWriter, r *http.Request) {
 	a.renderAccount(w, r, http.StatusOK, "")
 }

@@ -31,7 +31,7 @@
 </body></html>{{end}}
 
 {{define "nav"}}<nav class="nav">
-<a href="/account"{{if or (eq .Path "/account") (eq .Path "/")}} class="on" aria-current="page"{{end}}>{{template "i-home"}}<span>{{label "nav.account"}}</span></a>
+<a href="/account"{{if eq .Path "/account"}} class="on" aria-current="page"{{end}}>{{template "i-home"}}<span>{{label "nav.account"}}</span></a>
 <a href="/account/audit"{{if active .Path "/account/audit"}} class="on" aria-current="page"{{end}}>{{template "i-activity"}}<span>{{label "nav.audit"}}</span></a>
 <a href="/account/passkeys"{{if eq .Path "/account/passkeys"}} class="on" aria-current="page"{{end}}>{{template "i-key"}}<span>{{label "nav.passkeys"}}</span></a>
 {{if .Me}}{{if .Me.IsOwner}}<div class="nav-h">{{label "nav.owner"}}</div>

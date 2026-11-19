@@ -1,23 +1,21 @@
 import { test, expect } from '../lib/gateway';
 import { setupOwner, addPasskey, signOut } from '../lib/flows';
 
-test('the front page is setup, then sign-in, then Home without leaving /', async ({ page, gw }) => {
+test('/ goes to setup, then sign-in, then Home at /account', async ({ page, gw }) => {
   await page.goto(gw.url + '/');
-  await expect(page).toHaveURL(/\/setup\?next=%2F$/);
+  await expect(page).toHaveURL(/\/setup\?next=%2Faccount$/);
 
   await setupOwner(page, gw);
   await addPasskey(page, 'Laptop');
   await page.goto(gw.url + '/');
-  await expect(page).toHaveURL(gw.url + '/');
+  await expect(page).toHaveURL(gw.url + '/account');
   await expect(page.getByRole('heading', { name: 'Home', exact: true })).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Home' })).toHaveAttribute('aria-current', 'page');
 
   await signOut(page);
   await page.goto(gw.url + '/');
-  await expect(page.getByLabel('MCP URL')).toHaveCount(0);
+  await expect(page).toHaveURL(/\/login\?next=%2Faccount$/);
   await page.getByRole('button', { name: 'Sign in with a passkey' }).click();
-  await expect(page).toHaveURL(gw.url + '/');
-  await expect(page.getByRole('heading', { name: 'Home', exact: true })).toBeVisible();
+  await expect(page).toHaveURL(gw.url + '/account');
 });
 
 test('Home shows the MCP URL to connect an assistant, with a copy button', async ({ page, gw, context }) => {
