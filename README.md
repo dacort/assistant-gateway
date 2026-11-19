@@ -113,6 +113,16 @@ fly deploy
 `PUBLIC_URL` defaults to `https://<app-name>.fly.dev`. If you use your own domain, set it
 under `[env]` in `fly.toml` before deploying.
 
+To deploy on every push to `main` once the tests pass, create a deploy token and add
+it to your fork or copy of this repository, then set the app name as a variable:
+
+```bash
+fly tokens create deploy -a <app-name> | gh secret set FLY_API_TOKEN
+gh variable set FLY_APP --body <app-name>
+```
+
+The deploy job is skipped while `FLY_APP` is unset, and it never runs for pull requests.
+
 The machine stops when idle and starts on the next request, which takes a second or
 two. It uses about 256 MB of memory. Keep it to one machine: the data is in SQLite files
 on the volume.
