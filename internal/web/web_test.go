@@ -33,7 +33,7 @@ func TestBaseRendersEveryPage(t *testing.T) {
 	r := Default()
 	views := map[string]any{"login": LoginView{}, "message": MessageView{}, "setup": SetupView{}, "invite": InviteView{},
 		"confirm": ConfirmView{}, "passkeys": PasskeysView{}, "household": HouseholdView{}, "account": AccountView{},
-		"audit": AuditView{}, "approval": ApprovalView{}, "consent": ConsentView{}}
+		"audit": AuditView{}, "approval": ApprovalView{}, "consent": ConsentView{}, "privacy": LegalView{}, "terms": LegalView{}}
 	for _, p := range Pages {
 		code, body := render(t, r, p, Page{Title: "T", Me: &Viewer{Email: "a@b"}, Data: views[p]})
 		if code != 200 || !strings.Contains(body, `href="/theme/base/theme.css"`) {

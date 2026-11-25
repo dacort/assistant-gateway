@@ -111,6 +111,8 @@ func samples() []sample {
 			Summary: map[string]string{"from": "Fastmail <noreply@fastmail.com>", "subject": "Your Fastmail sign-in code"}, Status: "pending", Grant: "10m0s"}}},
 		{"/authorize", "consent", true, web.Page{Title: "Authorize Claude", Data: consent}},
 		{"/login", "login", false, web.Page{Title: "Sign in", Data: web.LoginView{Next: "/account", Email: true, Password: true}}},
+		{"/privacy", "privacy", false, web.Page{Title: "Privacy policy", Data: web.LegalView{Contact: "damon@example.net"}}},
+		{"/terms", "terms", false, web.Page{Title: "Terms of service", Data: web.LegalView{Contact: "damon@example.net"}}},
 		{"/setup", "setup", false, web.Page{Title: "Set up your gateway", Data: web.SetupView{Email: "damon@example.net", Password: true}}},
 		{"/invite", "invite", false, web.Page{Title: "Join", Data: web.InviteView{Email: "alex@example.net", Token: "t"}}},
 		{"/login/email", "confirm", false, web.Page{Title: "Sign in", Data: web.ConfirmView{Token: "t"}}},

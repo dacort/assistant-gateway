@@ -43,6 +43,12 @@ type MessageView struct {
 	Retry   bool // offer a link back to sign-in
 }
 
+// "privacy" and "terms": public pages to link from the Google OAuth
+// consent screen's Branding settings.
+type LegalView struct {
+	Contact string // CONTACT_EMAIL, else OWNER_EMAIL; may be ""
+}
+
 // "setup": creating the owner account.
 type SetupView struct {
 	Next     string

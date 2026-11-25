@@ -197,6 +197,18 @@ func run(log *slog.Logger) error {
 	adm.Routes(mux)
 	signin.Routes(mux, adm.Member, adm.Owner)
 	views.Routes(mux)
+	// Public pages for the Google consent screen's Branding settings.
+	contact := strings.TrimSpace(os.Getenv("CONTACT_EMAIL"))
+	if contact == "" {
+		contact = ownerEmail
+	}
+	for page, title := range map[string]string{"privacy": "Privacy policy", "terms": "Terms of service"} {
+		mux.HandleFunc("GET /"+page, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("X-Frame-Options", "DENY")
+			w.Header().Set("Content-Security-Policy", "frame-ancestors 'none'")
+			views.Render(w, r, http.StatusOK, page, web.Page{Title: title, Data: web.LegalView{Contact: contact}})
+		})
+	}
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok\n")) })
 	// Browsers go to Home, which sends signed-out visitors to sign in (or to
 	// setup before there's an owner). Other clients get one line of text.

@@ -1,0 +1,13 @@
+{{define "page"}}{{template "card" .}}{{end}}
+{{define "content"}}<div class="legal">
+<h2>{{.Title}}</h2>
+<p>This gateway is a private service run by one person for themselves and the people they invite. It isn't offered to the public, and signing in needs an invitation.</p>
+<ul>
+<li>Use it only with accounts that are yours, or that you're allowed to connect.</li>
+<li>You're responsible for the assistants you connect and what you ask them to do with your data.</li>
+<li>The person who runs it can remove your access at any time, and you can disconnect your accounts at any time.</li>
+<li>It's provided as is, without warranty of any kind. It runs on open-source software licensed under the AGPL-3.0, which has the same disclaimer.</li>
+</ul>
+<p>How your data is handled is described in the <a href="/privacy">privacy policy</a>.</p>
+<p>{{with .Data.Contact}}Questions: <a href="mailto:{{.}}">{{.}}</a>.{{else}}Questions go to the person who runs this gateway.{{end}}</p>
+</div>{{end}}

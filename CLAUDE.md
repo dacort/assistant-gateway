@@ -106,6 +106,7 @@ on the code.
 |---|---|
 | `ADMIN_PASSWORD` | protects `/setup`; afterwards the owner's fallback sign-in. Without it and without email, setup is open to the first visitor |
 | `OWNER_EMAIL` | if set, only this address can finish `/setup` |
+| `CONTACT_EMAIL` | contact on the public `/privacy` and `/terms` pages (for Google's Branding settings); defaults to `OWNER_EMAIL` |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM` | mail server for sign-in links (port 587 STARTTLS by default, 465 implicit TLS) |
 | `PUBLIC_URL` | external base URL, used as OAuth issuer and resource |
 | `GATEWAY_ENCRYPTION_KEY` | seals connected-account tokens (required for Google, and for users to save GitHub tokens) |
