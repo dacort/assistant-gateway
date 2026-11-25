@@ -107,7 +107,8 @@ table{border-collapse:collapse;width:100%}
 .list .who b{overflow-wrap:break-word}
 .clip{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 @media (min-width:801px){.list td:first-child{width:100%;max-width:0}
-  .cols .list .acts form{display:block}.cols .list .acts form+form{margin-top:6px}}
+  .cols .list .acts form,.cols .list .acts>a.btn{display:flex}.cols .list .acts>*+*{margin-top:6px}
+  .cols .list .acts .btn{width:100%}}
 .list .line{display:flex;align-items:center;gap:2px;min-width:0}
 .list .line .badge{flex:none}
 .list .acts{text-align:right;white-space:nowrap;width:1%}
