@@ -122,6 +122,9 @@ type GoogleAccount struct {
 	Name      string
 	Default   bool
 	Connected time.Time
+	// NeedsReconnect: Google refused the stored token (expired or revoked);
+	// reconnect at /account/google?account=<Account>.
+	NeedsReconnect bool
 }
 
 type GitHubStatus struct {

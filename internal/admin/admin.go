@@ -178,7 +178,7 @@ func (a *Admin) renderAccount(w http.ResponseWriter, r *http.Request, status int
 			errMsg = err.Error()
 		}
 		for _, c := range accts {
-			v.GoogleAccounts = append(v.GoogleAccounts, web.GoogleAccount{ID: c.ID, Account: c.Account, Name: c.Name, Default: c.Default, Connected: c.CreatedAt})
+			v.GoogleAccounts = append(v.GoogleAccounts, web.GoogleAccount{ID: c.ID, Account: c.Account, Name: c.Name, Default: c.Default, Connected: c.CreatedAt, NeedsReconnect: c.NeedsReconnect})
 		}
 	}
 	if a.GitHub != nil {
@@ -237,7 +237,7 @@ func (a *Admin) googleStart(w http.ResponseWriter, r *http.Request) {
 	state := base64.RawURLEncoding.EncodeToString(b)
 	http.SetCookie(w, &http.Cookie{Name: stateCookie, Value: state, Path: GoogleCallbackPath, MaxAge: 600,
 		HttpOnly: true, Secure: a.Secure, SameSite: http.SameSiteLaxMode})
-	http.Redirect(w, r, a.Google.AuthURL(state), http.StatusFound)
+	http.Redirect(w, r, a.Google.AuthURL(state, r.URL.Query().Get("account")), http.StatusFound)
 }
 
 func (a *Admin) googleCallback(w http.ResponseWriter, r *http.Request) {
