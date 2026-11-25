@@ -1,0 +1,28 @@
+{{define "page"}}{{template "card" .}}{{end}}
+{{define "content"}}<div class="legal">
+<h2>{{.Title}}</h2>
+<p>This gateway is run privately by one person for themselves and the people they invite. It sits between your AI assistants (such as Claude or ChatGPT) and the accounts you choose to connect, so the assistants can read your data without ever holding your passwords or tokens.</p>
+<h3>What it reads</h3>
+<ul>
+<li>For each Google account you connect: your Gmail messages and your Google Calendar events, read-only. It also reads your name and email address to label the account.</li>
+<li>For GitHub, if you save a token: the repositories, issues and pull requests that token can see, read-only.</li>
+</ul>
+<p>It never sends mail, changes events, or writes anything back.</p>
+<h3>How it uses your data</h3>
+<ul>
+<li>Only to answer requests from assistants you connected and approved yourself. Results are filtered by the gateway's policy before an assistant sees them.</li>
+<li>It doesn't sell your data, use it for advertising, use it to train AI models, or share it with anyone else.</li>
+<li>The use of information received from Google APIs adheres to the <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>, including the Limited Use requirements.</li>
+</ul>
+<h3>What it stores</h3>
+<ul>
+<li>Access tokens for the accounts you connect, encrypted at rest.</li>
+<li>An activity log of each assistant call: which tool, its arguments (for example a mail search), and how many items came back. Only you can see your log.</li>
+<li>Mail and calendar contents pass through to your assistant and aren't stored by the gateway. Once an assistant has them, its own provider's privacy policy applies.</li>
+</ul>
+<h3>Removing access</h3>
+<p>Disconnect an account on your account page, which deletes its token here and revokes it at Google. You can also remove access at <a href="https://myaccount.google.com/permissions">myaccount.google.com/permissions</a>. To have your activity log and account deleted, ask the person who runs this gateway.</p>
+<h3>Contact</h3>
+<p>{{with .Data.Contact}}Questions: <a href="mailto:{{.}}">{{.}}</a>.{{else}}Questions go to the person who runs this gateway.{{end}}</p>
+<p class="sub"><a href="/terms">Terms of service</a></p>
+</div>{{end}}

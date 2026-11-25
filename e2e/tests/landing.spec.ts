@@ -33,3 +33,24 @@ test('clients that do not ask for HTML get plain text at /', async ({ request, g
   expect(r.headers()['content-type']).toContain('text/plain');
   expect(await r.text()).toContain(gw.url + '/mcp');
 });
+
+test('privacy policy and terms are public, linked from sign-in', async ({ page, gw }) => {
+  await page.goto(gw.url + '/privacy');
+  await expect(page.getByRole('heading', { name: 'Privacy policy' })).toBeVisible();
+  await expect(page.getByText('Limited Use requirements')).toBeVisible();
+  await expect(page.getByRole('link', { name: 'owner@e2e.test' })).toHaveCount(0);
+  await page.getByRole('link', { name: 'Terms of service' }).click();
+  await expect(page.getByRole('heading', { name: 'Terms of service' })).toBeVisible();
+
+  await page.goto(gw.url + '/');
+  await page.getByRole('link', { name: 'Privacy' }).click();
+  await expect(page).toHaveURL(gw.url + '/privacy');
+});
+
+test.describe('with a contact address', () => {
+  test.use({ gatewayEnv: { CONTACT_EMAIL: 'help@e2e.test' } });
+  test('the privacy policy names it', async ({ page, gw }) => {
+    await page.goto(gw.url + '/privacy');
+    await expect(page.getByRole('link', { name: 'help@e2e.test' })).toHaveAttribute('href', 'mailto:help@e2e.test');
+  });
+});

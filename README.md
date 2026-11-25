@@ -83,6 +83,12 @@ verification for this. You'll see an "unverified app" warning when connecting an
 and can click through it, and unverified apps are limited to 100 users, which is plenty
 here.
 
+Google's **Branding** page wants a home page, privacy policy and terms of service before
+you can publish. The gateway serves the last two itself, so use `https://gateway.example.com/`,
+`https://gateway.example.com/privacy` and `https://gateway.example.com/terms`, and add
+`gateway.example.com` under **Authorized domains**. Leave the logo empty: a logo needs
+Google's verification before it shows.
+
 ### 3. Generate two secrets
 
 ```bash
@@ -259,6 +265,7 @@ run `docker compose restart`.
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | for Gmail and Calendar | Your Google OAuth client |
 | `GITHUB_TOKEN` | no | The owner's GitHub token. Other people save their own on `/account` |
 | `OWNER_EMAIL` | no | Only this address can finish setup |
+| `CONTACT_EMAIL` | no | Contact address on `/privacy` and `/terms` (defaults to `OWNER_EMAIL`) |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM` | no | Email for sign-in links and invites. `SMTP_PORT` defaults to 587 |
 | `GATEWAY_ENCRYPTION_KEY_PREVIOUS` | no | The old key while rotating (see below) |
 | `DATA_DIR` | no | Where data is stored. Default `./data`; `/data` in the Docker image |
