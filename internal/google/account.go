@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
@@ -28,11 +29,44 @@ var Scopes = []string{
 
 var ErrNotConnected = errors.New("no Google account connected; connect one at /account")
 
+// ErrNeedsReconnect matches a ReconnectError with errors.Is.
+var ErrNeedsReconnect = errors.New("google account needs reconnecting")
+
+// ReconnectError means Google refused the account's refresh token
+// (invalid_grant): it expired, was revoked, or the password changed. Only the
+// user can fix it, by connecting the account again, so the message is
+// written for an assistant to pass on.
+type ReconnectError struct {
+	Email string
+	URL   string // where the user reconnects it
+}
+
+func (e *ReconnectError) Error() string {
+	where := "the gateway's account page"
+	if e.URL != "" {
+		where = e.URL
+	}
+	return fmt.Sprintf("Google account %s needs to be reconnected: Google says the gateway's access to it has expired or been revoked. "+
+		"This won't fix itself on retry. Ask the user to open %s and choose Reconnect next to %s.", e.Email, where, e.Email)
+}
+
+func (e *ReconnectError) Is(target error) bool { return target == ErrNeedsReconnect }
+
+// isInvalidGrant reports whether Google's token endpoint refused a refresh
+// token for good, as opposed to a network or server error worth retrying.
+func isInvalidGrant(err error) bool {
+	var re *oauth2.RetrieveError
+	return errors.As(err, &re) && re.ErrorCode == "invalid_grant"
+}
+
 // Accounts holds the gateway's Google OAuth client and hands out one Account
 // per connected Google account.
 type Accounts struct {
 	cfg   *oauth2.Config
 	store *connections.Store
+	// AccountURL is the page where users reconnect an account, named in
+	// ReconnectError messages.
+	AccountURL string
 
 	mu    sync.Mutex
 	cache map[string]*Account // by connection ID
@@ -55,9 +89,14 @@ func New(clientID, clientSecret, redirectURL string, store *connections.Store) *
 }
 
 // AuthURL forces consent so Google always returns a refresh token, and lets
-// the user pick which Google account to connect.
-func (g *Accounts) AuthURL(state string) string {
-	return g.cfg.AuthCodeURL(state, oauth2.AccessTypeOffline, oauth2.SetAuthURLParam("prompt", "consent select_account"))
+// the user pick which Google account to connect. A hint (an address being
+// reconnected) preselects that account.
+func (g *Accounts) AuthURL(state, hint string) string {
+	opts := []oauth2.AuthCodeOption{oauth2.AccessTypeOffline, oauth2.SetAuthURLParam("prompt", "consent select_account")}
+	if hint != "" {
+		opts = append(opts, oauth2.SetAuthURLParam("login_hint", hint))
+	}
+	return g.cfg.AuthCodeURL(state, opts...)
 }
 
 // Exchange finishes the OAuth flow and connects (or reconnects) the account
@@ -253,6 +292,12 @@ func (g *Accounts) Account(ctx context.Context, userID, name string) (*Account, 
 		}
 	}
 
+	if pick.NeedsReconnect {
+		// Don't ask Google again: it already said no, and only the user can
+		// fix it.
+		return &Account{Email: pick.Account, Name: pick.Name, reconnect: g.reconnectErr(pick.Account)}, nil
+	}
+
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if a, ok := g.cache[pick.ID]; ok {
@@ -267,22 +312,43 @@ func (g *Accounts) Account(ctx context.Context, userID, name string) (*Account, 
 		return nil, err
 	}
 	a := &Account{Email: pick.Account, Name: pick.Name}
+	id := pick.ID
 	a.ts = oauth2.ReuseTokenSource(&tok, &persistingSource{
 		base: g.cfg.TokenSource(context.Background(), &tok), refresh: tok.RefreshToken,
 		save: func(t *oauth2.Token) error {
 			b, _ := json.Marshal(t)
-			return g.store.UpdateSecret(pick.ID, b)
+			return g.store.UpdateSecret(id, b)
 		},
+		refused: func() { g.markNeedsReconnect(id, a.Email) },
 	})
+	a.reconnectErr = func() error { return g.reconnectErr(a.Email) }
 	g.cache[pick.ID] = a
 	return a, nil
 }
 
+func (g *Accounts) reconnectErr(email string) error {
+	return &ReconnectError{Email: email, URL: g.AccountURL}
+}
+
+// markNeedsReconnect records that Google refused the account's refresh
+// token, so the account page offers Reconnect and later calls fail fast.
+func (g *Accounts) markNeedsReconnect(id, email string) {
+	slog.Warn("google refused the refresh token; the account needs reconnecting", "account", email)
+	if err := g.store.MarkNeedsReconnect(id); err != nil && !errors.Is(err, connections.ErrNotFound) {
+		slog.Error("marking google account for reconnect", "account", email, "err", err)
+	}
+	g.mu.Lock()
+	delete(g.cache, id)
+	g.mu.Unlock()
+}
+
 // persistingSource stores the token again if Google ever rotates the refresh
-// token, so a restart doesn't fall back to a revoked one.
+// token, so a restart doesn't fall back to a revoked one, and reports when
+// Google refuses the refresh token outright.
 type persistingSource struct {
 	base    oauth2.TokenSource
 	save    func(*oauth2.Token) error
+	refused func()
 	mu      sync.Mutex
 	refresh string
 }
@@ -290,6 +356,9 @@ type persistingSource struct {
 func (p *persistingSource) Token() (*oauth2.Token, error) {
 	t, err := p.base.Token()
 	if err != nil {
+		if isInvalidGrant(err) && p.refused != nil {
+			p.refused()
+		}
 		return nil, err
 	}
 	p.mu.Lock()
@@ -308,12 +377,26 @@ type Account struct {
 	Email string
 	Name  string
 	ts    oauth2.TokenSource
+	// reconnect is set when Google already refused the account's token;
+	// calls then fail with it without asking Google.
+	reconnect    error
+	reconnectErr func() error
 }
 
+// NeedsReconnect reports whether the user has to connect the account again
+// before it can be used.
+func (a *Account) NeedsReconnect() bool { return a.reconnect != nil }
+
 func (a *Account) getJSON(ctx context.Context, u string, out any) error {
+	if a.reconnect != nil {
+		return a.reconnect
+	}
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	resp, err := oauth2.NewClient(ctx, a.ts).Do(req)
 	if err != nil {
+		if isInvalidGrant(err) && a.reconnectErr != nil {
+			return a.reconnectErr()
+		}
 		return err
 	}
 	defer resp.Body.Close()

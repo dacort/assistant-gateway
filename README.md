@@ -77,7 +77,9 @@ stands in for your address.
 5. Copy the client ID and client secret.
 
 About the consent screen's publishing status: while it's in **Testing**, Google expires
-the gateway's access after 7 days and you'll have to reconnect each account. To avoid
+the gateway's access after 7 days and you'll have to reconnect each account (your
+account page flags the account and offers **Reconnect**, and assistants are told to send
+you there). To avoid
 that, click **Publish app** to move it to **In production**. You don't need Google's
 verification for this. You'll see an "unverified app" warning when connecting an account
 and can click through it, and unverified apps are limited to 100 users, which is plenty

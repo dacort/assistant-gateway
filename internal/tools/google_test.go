@@ -64,7 +64,7 @@ func TestGoogleAccountPolicy(t *testing.T) {
 	}
 
 	st := googleConnector{}.Status(ctx, d, workOnly)
-	accts := st["accounts"].([]map[string]string)
+	accts := st["accounts"].([]map[string]any)
 	if len(accts) != 1 || accts[0]["email"] != "work@example.com" || st["default_account"] != "work@example.com" {
 		t.Fatalf("whoami should only show allowed accounts: %v", st)
 	}

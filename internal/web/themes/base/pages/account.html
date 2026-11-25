@@ -10,6 +10,8 @@
   <div class="stat{{if .Approvals}} warn{{end}}">{{template "i-alert"}}<span class="l">Waiting for you</span><b>{{len .Approvals}}</b></div>
 </div>
 
+{{range .GoogleAccounts}}{{if .NeedsReconnect}}<div class="alert warn">{{template "i-alert"}}<span class="grow"><b>Reconnect {{.Account}}.</b> Google stopped accepting the gateway's access, so assistants can't read its mail or calendar until you connect it again.</span><a class="btn" href="/account/google?account={{.Account}}">Reconnect</a></div>{{end}}{{end}}
+
 {{range .Approvals}}<div class="alert warn">{{template "i-alert"}}<span class="grow"><b>{{.ClientName}} is asking for a withheld item.</b> {{.Rule}}{{with .Subject}}: {{.}}{{end}}</span><a class="btn" href="/account/approvals/{{.ID}}">Review</a></div>{{end}}
 
 <div class="cols">
@@ -30,8 +32,8 @@
   <div class="panel-h"><h2>Connections</h2>{{if .GoogleConfigured}}<a href="/account/google">Connect Google</a>{{end}}</div>
   {{if not .GoogleConfigured}}<p class="panel-note sub">Google isn't set up on this gateway. The owner sets GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET.</p>{{end}}
   <div class="wrap"><table class="list">
-  {{if .GoogleConfigured}}{{range .GoogleAccounts}}<tr><td><div class="who"><span class="chip g" aria-hidden="true">G</span><span class="grow"><b>Gmail and Calendar</b><small class="line"><span class="clip" title="{{.Account}}">{{.Account}}</span>{{if .Default}} <span class="badge">default</span>{{end}}</small></span></div></td>
-  <td class="acts">{{if not .Default}}<form method="post" action="/account/google/default"><input type="hidden" name="id" value="{{.ID}}"><button class="btn sm ghost">Make default</button></form>{{end}}
+  {{if .GoogleConfigured}}{{range .GoogleAccounts}}<tr><td><div class="who"><span class="chip g" aria-hidden="true">G</span><span class="grow"><b>Gmail and Calendar</b><small class="line"><span class="clip" title="{{.Account}}">{{.Account}}</span>{{if .Default}} <span class="badge">default</span>{{end}}{{if .NeedsReconnect}} <span class="pill warn">needs reconnecting</span>{{end}}</small></span></div></td>
+  <td class="acts">{{if .NeedsReconnect}}<a class="btn sm primary" href="/account/google?account={{.Account}}">Reconnect</a>{{else if not .Default}}<form method="post" action="/account/google/default"><input type="hidden" name="id" value="{{.ID}}"><button class="btn sm ghost">Make default</button></form>{{end}}
   <form method="post" action="/account/google/disconnect" onsubmit="return confirm('Disconnect {{.Account}}? Its token is deleted here and its access revoked at Google.')"><input type="hidden" name="id" value="{{.ID}}"><button class="btn sm">Disconnect</button></form></td></tr>
   {{else}}<tr><td class="empty">No Google accounts connected.</td></tr>{{end}}{{end}}
   {{with .GitHub}}<tr><td><div class="who"><span class="chip gh" aria-hidden="true">GH</span><span class="grow"><b>GitHub</b>

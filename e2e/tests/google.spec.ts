@@ -46,3 +46,41 @@ test('connected accounts survive a restart (tokens stay sealed on disk)', async 
   await gw.restart();
   expect((await claude.ok('list_events', week())).items[0].summary).toBe('Standup (personal@gmail.example)');
 });
+
+test('an expired Google grant asks to reconnect, and reconnecting fixes it', async ({ page, gw }) => {
+  await setupOwner(page, gw);
+  await connectGoogle(page, gw, 'personal@gmail.example');
+  await connectGoogle(page, gw, 'expiring@gmail.example');
+  const claude = new Assistant(gw);
+  await claude.connect(page);
+  expect((await claude.ok('list_events', { ...week(), account: 'expiring@gmail.example' })).items.length).toBeGreaterThan(0);
+
+  // Google stops accepting the refresh token (a Testing-mode app after 7 days).
+  await fetch(gw.fake + '/_google/revoke?email=expiring@gmail.example', { method: 'POST' });
+
+  // The assistant gets a message it can pass on, not a raw oauth2 error.
+  const r = await claude.call('list_events', { ...week(), account: 'expiring@gmail.example' });
+  expect(r.isError).toBe(true);
+  expect(r.text).toContain('expiring@gmail.example needs to be reconnected');
+  expect(r.text).toContain(gw.url + '/account');
+  expect(r.text).not.toContain('oauth2');
+
+  // Searching every account still answers from the healthy one.
+  const all = await claude.ok('list_events', week());
+  expect(all.items.every((e: { account: string }) => e.account === 'personal@gmail.example')).toBe(true);
+  expect(all.account_errors['expiring@gmail.example']).toContain('needs to be reconnected');
+  const me = await claude.ok('whoami');
+  expect(me.connectors.google.accounts).toContainEqual(expect.objectContaining({ email: 'expiring@gmail.example', needs_reconnect: true }));
+
+  // The account page says so and offers Reconnect, which preselects the account.
+  await page.goto(gw.url + '/account');
+  await expect(page.getByText('Reconnect expiring@gmail.example.')).toBeVisible();
+  const row = page.getByRole('row', { name: /expiring@gmail\.example/ });
+  await expect(row.getByText('needs reconnecting')).toBeVisible();
+  await row.getByRole('link', { name: 'Reconnect' }).click();
+  await expect(page.getByLabel('Google account')).toHaveValue('expiring@gmail.example');
+  await page.getByRole('button', { name: 'Continue' }).click();
+  await expect(page).toHaveURL(/\/account/);
+  await expect(page.getByText('needs reconnecting')).toHaveCount(0);
+  expect((await claude.ok('list_events', { ...week(), account: 'expiring@gmail.example' })).items.length).toBeGreaterThan(0);
+});

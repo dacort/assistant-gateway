@@ -85,7 +85,7 @@ func samples() []sample {
 			GoogleConfigured: true,
 			GoogleAccounts: []web.GoogleAccount{
 				{ID: "g1", Account: "damon@example.net", Name: "Damon", Default: true, Connected: time.Date(2026, 10, 4, 0, 0, 0, 0, time.UTC)},
-				{ID: "g2", Account: "damon@work.example", Connected: time.Date(2026, 11, 12, 0, 0, 0, 0, time.UTC)},
+				{ID: "g2", Account: "damon@work.example", Connected: time.Date(2026, 11, 12, 0, 0, 0, 0, time.UTC), NeedsReconnect: true},
 			},
 			GitHub:    web.GitHubStatus{Configured: true, Login: "dacort", Source: "token", CanStore: true},
 			Approvals: []web.PendingApproval{{ID: "ap_9f2", ClientName: "Claude", Rule: "sign_in_code", Subject: "Your Fastmail sign-in code"}},

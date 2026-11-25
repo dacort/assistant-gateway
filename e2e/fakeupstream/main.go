@@ -6,7 +6,10 @@
 // It prints one JSON line with the addresses it bound, then serves:
 //
 //   - /google/auth, /google/token: Google OAuth. The consent page asks which
-//     address to "sign in" as; tokens are "g-<address>".
+//     address to "sign in" as (prefilled from login_hint); tokens are
+//     "g-<address>". Access tokens for expiring* addresses are already
+//     stale, and POST /_google/revoke?email=<address> makes Google refuse
+//     that address's refresh token (invalid_grant) until it is connected again.
 //   - /gmail/v1/users/me/..., /calendar/v3/calendars/primary/...: a few
 //     threads and events per account, including ones the default policy drops
 //     or redacts. IDs and subjects carry the account so tests can tell which
@@ -75,6 +78,11 @@ func main() {
 		mu.Unlock()
 		writeJSON(w, got)
 	})
+	mux.HandleFunc("POST /_google/revoke", func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		revoked[r.URL.Query().Get("email")] = true
+		mu.Unlock()
+	})
 	mux.HandleFunc("GET /google/auth", googleAuth)
 	mux.HandleFunc("GET /google/auth/done", googleAuthDone)
 	mux.HandleFunc("POST /google/token", googleToken)
@@ -105,7 +113,7 @@ var chooser = template.Must(template.New("c").Parse(`<!doctype html><title>Fake 
 <h1>Choose an account</h1>
 <form method="get" action="/google/auth/done">
 <input type="hidden" name="redirect_uri" value="{{.Redirect}}"><input type="hidden" name="state" value="{{.State}}">
-<label>Google account <input name="email" type="email" required></label>
+<label>Google account <input name="email" type="email" value="{{.Hint}}" required></label>
 <button>Continue</button></form>`))
 
 func googleAuth(w http.ResponseWriter, r *http.Request) {
@@ -114,8 +122,12 @@ func googleAuth(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "gateway must ask for offline access", 400)
 		return
 	}
-	chooser.Execute(w, map[string]string{"Redirect": q.Get("redirect_uri"), "State": q.Get("state")})
+	chooser.Execute(w, map[string]string{"Redirect": q.Get("redirect_uri"), "State": q.Get("state"), "Hint": q.Get("login_hint")})
 }
+
+// revoked holds accounts whose refresh tokens Google now refuses, like a
+// Testing-mode grant after 7 days.
+var revoked = map[string]bool{}
 
 func googleToken(w http.ResponseWriter, r *http.Request) {
 	r.ParseForm()
@@ -128,14 +140,32 @@ func googleToken(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		acct = string(b)
+		mu.Lock()
+		delete(revoked, acct) // a new grant works again
+		mu.Unlock()
 	case "refresh_token":
 		acct = strings.TrimPrefix(r.PostForm.Get("refresh_token"), "gr-")
+		mu.Lock()
+		refused := revoked[acct]
+		mu.Unlock()
+		if refused {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(400)
+			w.Write([]byte(`{"error":"invalid_grant","error_description":"Token has been expired or revoked."}`))
+			return
+		}
 	default:
 		http.Error(w, `{"error":"unsupported_grant_type"}`, 400)
 		return
 	}
+	// Accounts named expiring* get access tokens that are already stale, so
+	// every call refreshes and /_google/revoke takes effect at once.
+	expires := 3600
+	if strings.HasPrefix(acct, "expiring") {
+		expires = 1
+	}
 	writeJSON(w, map[string]any{"access_token": "g-" + acct, "refresh_token": "gr-" + acct,
-		"token_type": "Bearer", "expires_in": 3600, "scope": "gmail.readonly calendar.readonly"})
+		"token_type": "Bearer", "expires_in": expires, "scope": "gmail.readonly calendar.readonly"})
 }
 
 func withGoogle(h func(http.ResponseWriter, *http.Request, string)) http.HandlerFunc {

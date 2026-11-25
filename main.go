@@ -282,7 +282,9 @@ func openGoogle(publicURL string, conns *connections.Store) (*google.Accounts, e
 	if conns == nil {
 		return nil, errors.New("GATEWAY_ENCRYPTION_KEY must be set to store Google tokens")
 	}
-	return google.New(id, secret, publicURL+admin.GoogleCallbackPath, conns), nil
+	g := google.New(id, secret, publicURL+admin.GoogleCallbackPath, conns)
+	g.AccountURL = publicURL + "/account"
+	return g, nil
 }
 
 // hsts tells browsers to use HTTPS only, so session cookies and sign-in

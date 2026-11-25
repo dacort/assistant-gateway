@@ -80,7 +80,11 @@ on the code.
   `limit`, merge by time, and page with a cursor of base64 JSON per-account page tokens; a
   failing account lands in `account_errors`. `read_thread`/`get_event` without `account` try
   each allowed account, default first (`google.IsNotFound`: 400/404). Disconnect revokes at
-  Google.
+  Google. When Google refuses a refresh token (`invalid_grant`: Testing-mode 7-day expiry,
+  revoked, password change) the connection is marked `needs_reconnect`, calls fail fast with
+  `google.ReconnectError` (a message for the assistant naming `/account`), whoami shows
+  `needs_reconnect`, and `/account` offers Reconnect (`/account/google?account=` sets
+  `login_hint`). Connecting the account again clears the mark.
 - `internal/connections`: connected upstream accounts in `/data/connections.db`, per
   `user_id` (Google accounts, GitHub tokens). Secrets are
   sealed by `internal/secrets` (AES-GCM, key from `GATEWAY_ENCRYPTION_KEY` via HKDF, key ID in

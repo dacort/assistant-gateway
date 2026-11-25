@@ -51,11 +51,14 @@ func (googleConnector) Status(ctx context.Context, d *Deps, c caller) map[string
 	if err != nil && !errors.Is(err, google.ErrNotConnected) && !errors.Is(err, errDenied) {
 		return map[string]any{"configured": true, "error": err.Error()}
 	}
-	list := []map[string]string{}
+	list := []map[string]any{}
 	for _, a := range accts {
-		e := map[string]string{"email": a.Email}
+		e := map[string]any{"email": a.Email}
 		if a.Name != "" {
 			e["name"] = a.Name
+		}
+		if a.NeedsReconnect() {
+			e["needs_reconnect"] = true
 		}
 		list = append(list, e)
 	}
@@ -203,9 +206,25 @@ func fanOut[T any](ctx context.Context, accts []*google.Account, limit int, curs
 		}
 	}
 	if len(failed) == len(accts) {
-		return nil, "", nil, results[0].err
+		if len(accts) == 1 {
+			return nil, "", nil, results[0].err
+		}
+		errs := make([]error, len(results))
+		for i, r := range results {
+			errs[i] = accountErr(accts[i].Email, r.err)
+		}
+		return nil, "", nil, errors.Join(errs...)
 	}
 	return items, encodeCursor(nextTokens), failed, nil
+}
+
+// accountErr names the account an error came from, unless the error
+// already does.
+func accountErr(email string, err error) error {
+	if errors.Is(err, google.ErrNeedsReconnect) {
+		return err
+	}
+	return fmt.Errorf("%s: %w", email, err)
 }
 
 func multiPage[T any](items []T, next string, failed map[string]string) map[string]any {
@@ -252,10 +271,13 @@ func findByID[T any](ctx context.Context, accts []*google.Account, get func(cont
 			return v, nil
 		}
 		if !google.IsNotFound(err) {
-			errs = append(errs, fmt.Errorf("%s: %w", a.Email, err))
+			errs = append(errs, accountErr(a.Email, err))
 		}
 	}
 	if len(accts) == 1 && len(errs) == 1 {
+		if errors.Is(errs[0], google.ErrNeedsReconnect) {
+			return zero, errs[0]
+		}
 		return zero, errors.Unwrap(errs[0])
 	}
 	if len(errs) > 0 {
