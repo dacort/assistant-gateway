@@ -124,9 +124,14 @@ func (a *Account) ProbeMCP(ctx context.Context, endpoint string, calls []ProbeCa
 	return r
 }
 
-// errorRecorder keeps the body of every non-2xx response (Google puts the
-// reason, such as a disabled API or a missing scope, there) and passes the
-// response on unchanged.
+// errorRecorder notes every non-2xx response: status, response headers,
+// the MCP request headers we sent, and the start and end of the body (Google
+// puts reasons such as a disabled API or a missing scope there).
+//
+// Google's Workspace MCP servers have been seen answering tools/list with a
+// complete JSON-RPC result under HTTP 403. The MCP client drops any non-2xx
+// response, so the probe passes such a response on as 200 (and says so) to
+// learn whether the tool calls themselves work.
 type errorRecorder struct {
 	base http.RoundTripper
 	mu   sync.Mutex
@@ -138,14 +143,56 @@ func (e *errorRecorder) RoundTrip(req *http.Request) (*http.Response, error) {
 	if err != nil || resp.StatusCode < 300 {
 		return resp, err
 	}
-	b, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+	b, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	resp.Body.Close()
 	resp.Body = io.NopCloser(bytes.NewReader(b))
+	note := fmt.Sprintf("%s %s: %d; sent %s; headers %s; body %s", req.Method, req.URL.Path, resp.StatusCode,
+		mcpHeaders(req.Header), responseHeaders(resp.Header), ends(strings.TrimSpace(string(b)), 400, 800))
+	var rpc struct {
+		Result json.RawMessage `json:"result"`
+	}
+	if resp.StatusCode == http.StatusForbidden && json.Unmarshal(b, &rpc) == nil && len(rpc.Result) > 0 {
+		resp.StatusCode, resp.Status = http.StatusOK, "200 OK"
+		note += " (carried a JSON-RPC result, so the probe used it as 200)"
+	}
 	e.mu.Lock()
-	e.errs = append(e.errs, fmt.Sprintf("%s %s: %d %s; www-authenticate=%q", req.Method, req.URL.Path, resp.StatusCode,
-		strings.TrimSpace(string(b)), resp.Header.Get("WWW-Authenticate")))
+	e.errs = append(e.errs, note)
 	e.mu.Unlock()
 	return resp, nil
+}
+
+// mcpHeaders shows the MCP-specific request headers, which change after
+// initialize (protocol version, session ID).
+func mcpHeaders(h http.Header) string {
+	var out []string
+	for k, v := range h {
+		if strings.HasPrefix(strings.ToLower(k), "mcp-") || k == "Accept" || k == "Content-Type" {
+			out = append(out, k+"="+strings.Join(v, ","))
+		}
+	}
+	slices.Sort(out)
+	return "[" + strings.Join(out, " ") + "]"
+}
+
+// responseHeaders shows response headers except cookies.
+func responseHeaders(h http.Header) string {
+	var out []string
+	for k, v := range h {
+		if k == "Set-Cookie" {
+			continue
+		}
+		out = append(out, k+"="+strings.Join(v, ","))
+	}
+	slices.Sort(out)
+	return "[" + strings.Join(out, " ") + "]"
+}
+
+// ends keeps the first head and last tail bytes of s.
+func ends(s string, head, tail int) string {
+	if len(s) <= head+tail {
+		return s
+	}
+	return s[:head] + fmt.Sprintf(" …(%d bytes)… ", len(s)-head-tail) + s[len(s)-tail:]
 }
 
 func grantedScopeNames(a *Account) []string {
