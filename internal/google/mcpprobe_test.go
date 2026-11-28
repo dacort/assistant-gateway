@@ -19,7 +19,7 @@ func TestProbeMCPSendsTheAccountTokenAndSummarises(t *testing.T) {
 		PageSize int    `json:"pageSize,omitempty"`
 	}
 	mcp.AddTool(srv, &mcp.Tool{Name: "search_threads"}, func(ctx context.Context, _ *mcp.CallToolRequest, a in) (*mcp.CallToolResult, map[string]any, error) {
-		return nil, map[string]any{"threads": []string{"secret subject"}, "nextPageToken": "x"}, nil
+		return nil, map[string]any{"threads": []any{"secret subject"}, "nextPageToken": "x"}, nil
 	})
 	var auth string
 	h := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, nil)
@@ -38,7 +38,7 @@ func TestProbeMCPSendsTheAccountTokenAndSummarises(t *testing.T) {
 	if !reflect.DeepEqual(r.Inputs["search_threads"], []string{"pageSize", "query*"}) {
 		t.Fatalf("inputs %v", r.Inputs)
 	}
-	if len(r.Calls) != 1 || r.Calls[0].IsError || !reflect.DeepEqual(r.Calls[0].Keys, []string{"nextPageToken", "threads"}) {
+	if len(r.Calls) != 1 || r.Calls[0].IsError || !reflect.DeepEqual(r.Calls[0].Keys, []string{"nextPageToken", "threads"}) || r.Calls[0].Counts["threads"] != 1 {
 		t.Fatalf("calls %+v", r.Calls)
 	}
 }

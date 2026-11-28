@@ -27,8 +27,9 @@ var WorkspaceMCP = map[Service]string{
 // ProbeCall is one read tool to try during a probe, with the arguments to
 // send. Results are summarised, never printed, so mail stays private.
 type ProbeCall struct {
-	Tool string
-	Args map[string]any
+	Tool  string
+	Label string // tells apart calls to the same tool
+	Args  map[string]any
 }
 
 // ProbeReport says what one Workspace MCP endpoint did with one account's
@@ -57,7 +58,10 @@ type ProbeCallResult struct {
 	// Omitted is Google's omittedContent note, which says what it left out
 	// of a result (and why); it is cut short in case it quotes content.
 	Omitted string `json:"omitted,omitempty"`
-	Bytes   int    `json:"bytes"` // size of the result, to judge paging
+	// Counts is the length of each list in the structured content, so we
+	// can compare what came back with what was withheld.
+	Counts map[string]int `json:"counts,omitempty"`
+	Bytes  int            `json:"bytes"` // size of the result, to judge paging
 }
 
 // ProbeMCP connects to endpoint (e.g. https://gmailmcp.googleapis.com/mcp/v1)
@@ -100,7 +104,7 @@ func (a *Account) ProbeMCP(ctx context.Context, endpoint string, calls []ProbeCa
 		}
 	}
 	for _, c := range calls {
-		res := ProbeCallResult{Tool: c.Tool}
+		res := ProbeCallResult{Tool: strings.TrimSpace(c.Tool + " " + c.Label)}
 		out, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: c.Tool, Arguments: c.Args})
 		if err != nil {
 			res.Error = err.Error()
@@ -116,8 +120,14 @@ func (a *Account) ProbeMCP(ctx context.Context, endpoint string, calls []ProbeCa
 				}
 			}
 			if m, ok := out.StructuredContent.(map[string]any); ok {
-				for k := range m {
+				for k, v := range m {
 					res.Keys = append(res.Keys, k)
+					if l, ok := v.([]any); ok {
+						if res.Counts == nil {
+							res.Counts = map[string]int{}
+						}
+						res.Counts[k] = len(l)
+					}
 				}
 				slices.Sort(res.Keys)
 				if o, ok := m["omittedContent"]; ok {

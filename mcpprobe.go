@@ -60,12 +60,19 @@ func mcpProbe(log *slog.Logger, args []string) error {
 		describe []string
 	}{
 		google.Gmail: {
-			calls:    []google.ProbeCall{{Tool: "search_threads", Args: map[string]any{"query": "newer_than:2d", "pageSize": 1}}},
+			// The same search with each view, plus sent mail, to see which
+			// results Google withholds as DATA_PROTECTION_POLICY.
+			calls: []google.ProbeCall{
+				{Tool: "search_threads", Args: map[string]any{"query": "newer_than:30d", "pageSize": 10}},
+				{Tool: "search_threads", Label: "ids", Args: map[string]any{"query": "newer_than:30d", "pageSize": 10, "view": "THREAD_VIEW_IDS_ONLY"}},
+				{Tool: "search_threads", Label: "metadata", Args: map[string]any{"query": "newer_than:30d", "pageSize": 10, "view": "THREAD_VIEW_METADATA_ONLY"}},
+				{Tool: "search_threads", Label: "sent", Args: map[string]any{"query": "in:sent newer_than:30d", "pageSize": 10}},
+			},
 			describe: []string{"search_threads", "get_thread", "get_message", "list_labels"},
 		},
 		google.Calendar: {
 			calls: []google.ProbeCall{{Tool: "list_events", Args: map[string]any{
-				"startTime": today.Format(localTime), "endTime": today.Add(48 * time.Hour).Format(localTime), "timeZone": "UTC", "pageSize": 1}}},
+				"startTime": today.Format(localTime), "endTime": today.Add(14 * 24 * time.Hour).Format(localTime), "timeZone": "UTC", "pageSize": 10}}},
 			describe: []string{"list_events", "get_event", "search_events", "list_calendars"},
 		},
 	}
