@@ -118,7 +118,12 @@ on the code.
 - `assistant-gateway mcp-probe` (`mcpprobe.go`, `google/mcpprobe.go`): operator spike for the
   move to Google's Workspace MCP servers. Uses each stored Google token against the Gmail and
   Calendar MCP servers and prints tools, argument names and call outcomes, never content.
-  Run on the deployment: `fly ssh console -C "/assistant-gateway mcp-probe"`.
+  Run on the deployment: `fly ssh console -C "/assistant-gateway mcp-probe"`. `/mcp/v1self` (default)
+  returns only what needs no approval (Gmail search results come back as `omittedContent`
+  `DATA_PROTECTION_POLICY`); `-approve` uses `/mcp/v1`, declares form elicitation and answers
+  Google's approval forms at the terminal (`fly ssh console --pty -C ".../mcp-probe -approve"`).
+  Google sends JSON-RPC results under 4xx statuses (403 when an MCP API isn't enabled in the
+  GCP project, 400 for tool errors).
 - `cmd/smoke`: end-to-end client (401 → discovery → DCR → consent → PKCE → MCP calls).
 - `e2e/`: Playwright regression suite (see `e2e/README.md`). Per-test gateway + `fakeupstream`
   (Google, GitHub, SMTP) via `FAKE_UPSTREAM_URL`; virtual passkeys. Add a test for any

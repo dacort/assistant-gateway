@@ -27,8 +27,9 @@ var WorkspaceMCP = map[Service]string{
 // ProbeCall is one read tool to try during a probe, with the arguments to
 // send. Results are summarised, never printed, so mail stays private.
 type ProbeCall struct {
-	Tool string
-	Args map[string]any
+	Tool  string
+	Label string // tells apart calls to the same tool
+	Args  map[string]any
 }
 
 // ProbeReport says what one Workspace MCP endpoint did with one account's
@@ -47,6 +48,60 @@ type ProbeReport struct {
 	Tools      []string            `json:"tools,omitempty"`
 	Inputs     map[string][]string `json:"inputs,omitempty"` // tool → input property names (required ones end in *)
 	Calls      []ProbeCallResult   `json:"calls,omitempty"`
+	// Approvals lists the confirmation forms Google sent (on /mcp/v1) and
+	// what was answered, without the form's message.
+	Approvals []ProbeApproval `json:"approvals,omitempty"`
+}
+
+// ProbeApproval is one form elicitation from a Workspace MCP server.
+type ProbeApproval struct {
+	Mode    string              `json:"mode"`
+	Choices map[string][]string `json:"choices,omitempty"` // field → enum values offered
+	Action  string              `json:"action"`            // accept, decline, cancel
+	Answer  map[string]any      `json:"answer,omitempty"`
+}
+
+// Elicit answers a server's elicitation, e.g. by asking the operator.
+type Elicit func(context.Context, *mcp.ElicitParams) (*mcp.ElicitResult, error)
+
+// clientCapabilitiesMeta declares form elicitation on each request, as
+// Google's /mcp/v1 asks ("include _meta inside params on every tools/list
+// and tools/call request").
+func clientCapabilitiesMeta() mcp.Meta {
+	return mcp.Meta{mcp.MetaKeyClientCapabilities: map[string]any{"elicitation": map[string]any{"form": map[string]any{}}}}
+}
+
+// EnumChoices returns each top-level property of a form schema that offers
+// fixed values, with those values and their labels (enumNames) if given.
+func EnumChoices(schema any) map[string][][2]string {
+	b, _ := json.Marshal(schema)
+	var s struct {
+		Properties map[string]struct {
+			Enum      []any    `json:"enum"`
+			EnumNames []string `json:"enumNames"`
+			OneOf     []struct {
+				Const any    `json:"const"`
+				Title string `json:"title"`
+			} `json:"oneOf"`
+		} `json:"properties"`
+	}
+	if json.Unmarshal(b, &s) != nil {
+		return nil
+	}
+	out := map[string][][2]string{}
+	for k, p := range s.Properties {
+		for i, e := range p.Enum {
+			label := ""
+			if i < len(p.EnumNames) {
+				label = p.EnumNames[i]
+			}
+			out[k] = append(out[k], [2]string{fmt.Sprint(e), label})
+		}
+		for _, o := range p.OneOf {
+			out[k] = append(out[k], [2]string{fmt.Sprint(o.Const), o.Title})
+		}
+	}
+	return out
 }
 
 type ProbeCallResult struct {
@@ -57,21 +112,49 @@ type ProbeCallResult struct {
 	// Omitted is Google's omittedContent note, which says what it left out
 	// of a result (and why); it is cut short in case it quotes content.
 	Omitted string `json:"omitted,omitempty"`
-	Bytes   int    `json:"bytes"` // size of the result, to judge paging
+	// Counts is the length of each list in the structured content, so we
+	// can compare what came back with what was withheld.
+	Counts map[string]int `json:"counts,omitempty"`
+	Bytes  int            `json:"bytes"` // size of the result, to judge paging
 }
 
 // ProbeMCP connects to endpoint (e.g. https://gmailmcp.googleapis.com/mcp/v1)
 // with the account's own token, lists its tools and makes the given read
 // calls. It never fails: problems go in the report.
-func (a *Account) ProbeMCP(ctx context.Context, endpoint string, calls []ProbeCall, describe []string) (r ProbeReport) {
+//
+// With elicit set, the client declares form elicitation (needed on /mcp/v1,
+// where Google asks the user to approve calls) and elicit answers each form.
+func (a *Account) ProbeMCP(ctx context.Context, endpoint string, calls []ProbeCall, describe []string, elicit Elicit) (r ProbeReport) {
 	r = ProbeReport{Account: a.Email, Endpoint: endpoint, Scopes: grantedScopeNames(a)}
 	if a.reconnect != nil {
 		r.Error = a.reconnect.Error()
 		return r
 	}
-	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	timeout := 45 * time.Second
+	var opts *mcp.ClientOptions
+	var meta mcp.Meta
+	if elicit != nil {
+		timeout = 10 * time.Minute // a person is answering
+		meta = clientCapabilitiesMeta()
+		opts = &mcp.ClientOptions{ElicitationHandler: func(ctx context.Context, req *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+			ap := ProbeApproval{Mode: req.Params.Mode, Choices: map[string][]string{}}
+			for k, cs := range EnumChoices(req.Params.RequestedSchema) {
+				for _, c := range cs {
+					ap.Choices[k] = append(ap.Choices[k], c[0])
+				}
+			}
+			res, err := elicit(ctx, req.Params)
+			if err != nil {
+				return nil, err
+			}
+			ap.Action, ap.Answer = res.Action, res.Content
+			r.Approvals = append(r.Approvals, ap)
+			return res, nil
+		}}
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	client := mcp.NewClient(&mcp.Implementation{Name: "assistant-gateway-probe", Version: "0"}, nil)
+	client := mcp.NewClient(&mcp.Implementation{Name: "assistant-gateway-probe", Version: "0"}, opts)
 	hc := oauth2.NewClient(ctx, a.ts)
 	rec := &errorRecorder{base: hc.Transport}
 	hc.Transport = rec
@@ -87,7 +170,7 @@ func (a *Account) ProbeMCP(ctx context.Context, endpoint string, calls []ProbeCa
 	if init := cs.InitializeResult(); init != nil && init.ServerInfo != nil {
 		r.Server = init.ServerInfo.Name + " " + init.ServerInfo.Version
 	}
-	tl, err := cs.ListTools(ctx, nil)
+	tl, err := cs.ListTools(ctx, &mcp.ListToolsParams{Meta: meta})
 	if err != nil {
 		r.Error = "tools/list: " + err.Error()
 		return r
@@ -100,8 +183,8 @@ func (a *Account) ProbeMCP(ctx context.Context, endpoint string, calls []ProbeCa
 		}
 	}
 	for _, c := range calls {
-		res := ProbeCallResult{Tool: c.Tool}
-		out, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: c.Tool, Arguments: c.Args})
+		res := ProbeCallResult{Tool: strings.TrimSpace(c.Tool + " " + c.Label)}
+		out, err := cs.CallTool(ctx, &mcp.CallToolParams{Meta: meta, Name: c.Tool, Arguments: c.Args})
 		if err != nil {
 			res.Error = err.Error()
 		} else {
@@ -116,8 +199,14 @@ func (a *Account) ProbeMCP(ctx context.Context, endpoint string, calls []ProbeCa
 				}
 			}
 			if m, ok := out.StructuredContent.(map[string]any); ok {
-				for k := range m {
+				for k, v := range m {
 					res.Keys = append(res.Keys, k)
+					if l, ok := v.([]any); ok {
+						if res.Counts == nil {
+							res.Counts = map[string]int{}
+						}
+						res.Counts[k] = len(l)
+					}
 				}
 				slices.Sort(res.Keys)
 				if o, ok := m["omittedContent"]; ok {
