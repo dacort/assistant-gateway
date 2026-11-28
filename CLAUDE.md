@@ -106,6 +106,10 @@ on the code.
   bodies are always base's. Callers set security headers before `Render`. Base is the
   "Gateway Plain" design system (https://claude.ai/artifact/6zSimoKau26GmpG7SWRtVQ): keep its
   tokens and voice rules in step with `themes/base/static/theme.css`.
+- `assistant-gateway mcp-probe` (`mcpprobe.go`, `google/mcpprobe.go`): operator spike for the
+  move to Google's Workspace MCP servers. Uses each stored Google token against the Gmail and
+  Calendar MCP servers and prints tools, argument names and call outcomes, never content.
+  Run on the deployment: `fly ssh console -C "/assistant-gateway mcp-probe"`.
 - `cmd/smoke`: end-to-end client (401 → discovery → DCR → consent → PKCE → MCP calls).
 - `e2e/`: Playwright regression suite (see `e2e/README.md`). Per-test gateway + `fakeupstream`
   (Google, GitHub, SMTP) via `FAKE_UPSTREAM_URL`; virtual passkeys. Add a test for any
