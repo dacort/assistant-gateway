@@ -76,13 +76,23 @@ func ghFor(d *Deps, c caller) (*github.Client, error) {
 	return d.GitHub.Client(c.UserID)
 }
 
-func (githubConnector) Status(_ context.Context, d *Deps, c caller) map[string]any {
+func (githubConnector) Status(ctx context.Context, d *Deps, c caller) map[string]any {
 	out := map[string]any{"configured": false}
 	if d.GitHub != nil {
-		login, source := d.GitHub.Status(c.UserID)
-		out["configured"] = source != ""
-		if login != "" {
-			out["login"] = login
+		st := d.GitHub.State(c.UserID)
+		out["configured"] = st.Source != ""
+		if st.Login != "" {
+			out["login"] = st.Login
+		}
+		if st.Source == github.SourceApp {
+			out["via"] = "github_app"
+			out["access"] = st.Level
+			if st.NeedsReconnect {
+				out["needs_reconnect"] = true
+			} else if ins, err := d.GitHub.Installations(ctx, c.UserID); err == nil {
+				// Where the App is installed is what the user's assistants can see.
+				out["installed_on"] = ins
+			}
 		}
 	}
 	if len(c.Profile.GitHubOwners) > 0 {

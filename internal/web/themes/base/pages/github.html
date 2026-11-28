@@ -1,0 +1,14 @@
+{{define "page"}}{{template "app" .}}{{end}}
+{{define "content"}}{{with .Data}}
+<header class="ph"><h1>{{if .Reconnect}}Reconnect GitHub{{else}}Connect GitHub{{end}}</h1>
+<p class="sub">{{if .Login}}Connected as {{.Login}}. {{end}}Choose what assistants can do. You pick which repos on GitHub.</p></header>
+{{if $.Error}}<div class="alert bad" role="alert">{{template "i-alert"}}<span class="grow">{{$.Error}}</span></div>{{end}}
+<form class="panel narrow" method="get" action="/account/github">
+<div class="wrap"><table class="list">
+{{range .Levels}}<tr><td><div class="who"><span class="grow"><b>{{.Label}}</b><small class="sub">{{.Description}}</small></span></div></td>
+<td class="acts">{{if .Available}}{{if .Selected}}<input type="hidden" name="level" value="{{.Name}}">{{end}}<span class="pill ok">Included</span>{{else}}<span class="pill">Coming later</span>{{end}}</td></tr>{{end}}
+</table></div>
+<p class="panel-note sub">Next, GitHub asks you to authorize the gateway. If its app isn't installed on your account yet, GitHub then asks where to install it: pick your account (or an organization) and the repos assistants may see. You can change the repos on GitHub at any time.</p>
+<div class="panel-f actions"><a class="btn ghost" href="/account">Cancel</a><button class="btn primary">Continue to GitHub</button></div>
+</form>
+{{end}}{{end}}

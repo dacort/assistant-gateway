@@ -49,7 +49,8 @@ You'll need:
   and passkeys need HTTPS. The steps below cover [Fly.io](#run-it-on-flyio) and
   [Docker](#run-it-with-docker).
 - A Google Cloud project, for Gmail and Calendar access. It's free.
-- Optionally, a GitHub fine-grained token.
+- Optionally, for GitHub, your own GitHub App (five minutes, see
+  [docs/github-app.md](docs/github-app.md)) or a fine-grained token.
 - Optionally, an SMTP account for sign-in links and invites. Any provider works
   (Fastmail, Resend, Postmark, a Gmail app password, and so on).
 
@@ -174,10 +175,12 @@ On **Your account** (`/account`):
 
 - **Google:** click **Connect a Google account** and approve. Repeat for each account.
   Reconnecting an account you already added refreshes its access.
-- **GitHub:** paste a [fine-grained token](https://github.com/settings/personal-access-tokens/new)
-  with read-only access to **Contents**, **Issues**, **Pull requests** and **Metadata** on
-  the repositories you want assistants to see. You can set the owner's token as the
-  `GITHUB_TOKEN` environment variable instead.
+- **GitHub:** with a GitHub App configured ([docs/github-app.md](docs/github-app.md)),
+  click **Connect GitHub**, authorize the app, and install it on the repositories you
+  want assistants to see. Without one, paste a
+  [fine-grained token](https://github.com/settings/personal-access-tokens/new) with
+  read-only access to **Contents**, **Issues**, **Pull requests** and **Metadata** on those
+  repositories, or set the owner's token as the `GITHUB_TOKEN` environment variable.
 
 ### 7. Add it to your assistant
 
@@ -201,7 +204,7 @@ The owner invites people from **Household** (`/account/household`). An invite is
 one-time link that lasts 7 days. It's emailed if SMTP is configured and is always shown
 on the page so you can send it yourself.
 
-Each person gets their own passkeys, assistants, Google accounts, GitHub token and audit
+Each person gets their own passkeys, assistants, Google accounts, GitHub connection and audit
 log. Nobody can see anyone else's, the owner included, because the audit log holds
 things like mail searches. Removing someone deletes their connected accounts and cuts
 off their assistants.
@@ -264,9 +267,10 @@ run `docker compose restart`.
 | Variable | Required | What it's for |
 |---|---|---|
 | `PUBLIC_URL` | yes, except on Fly.io | The gateway's public address. Used as the OAuth issuer and for passkeys |
-| `GATEWAY_ENCRYPTION_KEY` | for Google and saved GitHub tokens | Encrypts stored tokens |
+| `GATEWAY_ENCRYPTION_KEY` | for Google, the GitHub App and saved GitHub tokens | Encrypts stored tokens |
 | `ADMIN_PASSWORD` | recommended | Protects `/setup`; the owner's fallback sign-in |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | for Gmail and Calendar | Your Google OAuth client |
+| `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET`, `GITHUB_APP_SLUG` | no | Your GitHub App, so people connect GitHub with a click (see [docs/github-app.md](docs/github-app.md)) |
 | `GITHUB_TOKEN` | no | The owner's GitHub token. Other people save their own on `/account` |
 | `OWNER_EMAIL` | no | Only this address can finish setup |
 | `CONTACT_EMAIL` | no | Contact address on `/privacy` and `/terms` (defaults to `OWNER_EMAIL`) |

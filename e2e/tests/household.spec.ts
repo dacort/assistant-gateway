@@ -64,7 +64,7 @@ test.describe('a household member', () => {
     // GITHUB_TOKEN is the owner's: a member needs their own.
     const noToken = await memberClaude.call('list_prs', { repo: 'someone/demo' });
     expect(noToken.isError).toBe(true);
-    expect(noToken.text).toContain('no GitHub token');
+    expect(noToken.text).toContain('no GitHub account');
     await member.goto(gw.url + '/account');
     await expect(member.getByText("Using the gateway's GITHUB_TOKEN")).toHaveCount(0);
     await member.getByPlaceholder('github_pat_...').fill('ghp_e2e_partner');

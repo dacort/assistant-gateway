@@ -89,3 +89,28 @@ export async function connectGoogle(page: Page, gw: Gateway, account: string,
   const heading = opts.heading ?? 'Gmail and Calendar';
   await expect(page.getByRole('cell', { name: new RegExp('^' + heading + ' ' + account.replace('.', '\\.')) })).toBeVisible();
 }
+
+/**
+ * Connects GitHub through the gateway's GitHub App: the connect page, the
+ * (fake) GitHub authorize screen, and, when the App isn't installed for that
+ * login yet, GitHub's install page, on all repos or only `repo`.
+ */
+export async function connectGitHubApp(page: Page, gw: Gateway, login: string, opts: { repo?: string; reconnect?: boolean } = {}) {
+  await page.goto(gw.url + '/account');
+  await page.getByRole('link', { name: opts.reconnect ? 'Reconnect' : 'Connect GitHub' }).first().click();
+  await expect(page.getByRole('heading', { name: opts.reconnect ? 'Reconnect GitHub' : 'Connect GitHub' })).toBeVisible();
+  await page.getByRole('button', { name: 'Continue to GitHub' }).click();
+  await page.getByLabel('GitHub login').fill(login);
+  await page.getByRole('button', { name: 'Authorize' }).click();
+  if (!opts.reconnect) {
+    await expect(page.getByRole('heading', { name: 'Install e2e-gateway' })).toBeVisible();
+    await page.getByLabel('Install on login').fill(login);
+    if (opts.repo) await page.getByLabel('Only this repo').fill(opts.repo);
+    await page.getByRole('button', { name: 'Install' }).click();
+    await expect(page.getByRole('heading', { name: 'Installed' })).toBeVisible();
+    // GitHub then opens the App's Setup URL, the account page.
+    await page.goto(gw.url + '/account');
+  }
+  await expect(page).toHaveURL(/\/account$/);
+  await expect(page.getByText(`Connected as ${login}, read only.`)).toBeVisible();
+}
