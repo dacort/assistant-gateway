@@ -247,6 +247,25 @@ func (s *Store) List(userID, provider string) ([]Connection, error) {
 	return out, rows.Err()
 }
 
+// ListProvider returns every user's connections for a provider, for
+// maintenance commands run by the operator.
+func (s *Store) ListProvider(provider string) ([]Connection, error) {
+	rows, err := s.db.Query(`SELECT `+cols+` FROM connections WHERE provider = ? ORDER BY user_id, created_at, account`, provider)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Connection
+	for rows.Next() {
+		c, err := scan(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *c)
+	}
+	return out, rows.Err()
+}
+
 func (s *Store) SetDefault(id string) error {
 	c, err := s.Get(id)
 	if err != nil {
