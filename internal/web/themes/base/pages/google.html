@@ -1,0 +1,17 @@
+{{define "page"}}{{template "app" .}}{{end}}
+{{define "content"}}{{with .Data}}
+<header class="ph"><h1>{{if .Account}}Add access for {{.Account}}{{else}}Connect a Google account{{end}}</h1>
+<p class="sub">Choose what assistants can read. Google only asks you about what you pick here, and you can add the rest later.</p></header>
+<form class="panel narrow" method="get" action="/account/google">
+{{with .Account}}<input type="hidden" name="account" value="{{.}}">{{end}}
+<div class="wrap"><table class="list">
+{{range .Services}}<tr><td><div class="who"><span class="grow"><b>{{.Label}}</b><small class="sub">{{.Description}}</small></span></div></td>
+<td class="acts">{{if .Granted}}<span class="pill ok">Read</span>{{else}}<fieldset class="seg"><legend class="sr">{{.Label}}</legend>
+<label><input type="radio" name="{{.Name}}" value="off"{{if not .Read}} checked{{end}}><span>Off</span></label>
+<label><input type="radio" name="{{.Name}}" value="read"{{if .Read}} checked{{end}}><span>Read</span></label>
+</fieldset>{{end}}</td></tr>{{end}}
+</table></div>
+<div class="panel-f actions"><a class="btn ghost" href="/account">Cancel</a><button class="btn primary">Continue to Google</button></div>
+</form>
+<p class="sub">Assistants can't change anything in your mail or calendar yet. On Google's screen, leave every box you picked ticked; anything you untick stays off.</p>
+{{end}}{{end}}

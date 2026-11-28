@@ -80,6 +80,9 @@ func (p part) header(name string) string {
 
 // SearchMail returns one page of thread summaries and Gmail's token for the next page.
 func (a *Account) SearchMail(ctx context.Context, query string, limit int, pageToken string) ([]ThreadSummary, string, error) {
+	if err := a.Need(Gmail); err != nil {
+		return nil, "", err
+	}
 	v := url.Values{"maxResults": {fmt.Sprint(limit)}}
 	if query != "" {
 		v.Set("q", query)
@@ -154,6 +157,9 @@ type ThreadView struct {
 }
 
 func (a *Account) ReadThread(ctx context.Context, id string, view ThreadView) (*Thread, error) {
+	if err := a.Need(Gmail); err != nil {
+		return nil, err
+	}
 	var th struct {
 		Messages []gmailMessage `json:"messages"`
 	}
@@ -314,6 +320,9 @@ func (e gEvent) convert(account string, withDetail bool) Event {
 }
 
 func (a *Account) ListEvents(ctx context.Context, start, end time.Time, limit int, pageToken string) ([]Event, string, error) {
+	if err := a.Need(Calendar); err != nil {
+		return nil, "", err
+	}
 	v := url.Values{
 		"timeMin": {start.Format(time.RFC3339)}, "timeMax": {end.Format(time.RFC3339)},
 		"singleEvents": {"true"}, "orderBy": {"startTime"}, "maxResults": {fmt.Sprint(limit)},
@@ -336,6 +345,9 @@ func (a *Account) ListEvents(ctx context.Context, start, end time.Time, limit in
 }
 
 func (a *Account) GetEvent(ctx context.Context, id string) (*Event, error) {
+	if err := a.Need(Calendar); err != nil {
+		return nil, err
+	}
 	var e gEvent
 	if err := a.getJSON(ctx, calendarBase+"/events/"+url.PathEscape(id), &e); err != nil {
 		return nil, err

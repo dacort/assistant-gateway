@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -18,14 +19,6 @@ import (
 )
 
 const Provider = "google"
-
-// The identity scopes give the account's display name for whoami; the
-// address alone comes from the Gmail profile, which older grants can reach.
-var Scopes = []string{
-	"openid", "email", "profile",
-	"https://www.googleapis.com/auth/gmail.readonly",
-	"https://www.googleapis.com/auth/calendar.readonly",
-}
 
 var ErrNotConnected = errors.New("no Google account connected; connect one at /account")
 
@@ -81,27 +74,36 @@ func New(clientID, clientSecret, redirectURL string, store *connections.Store) *
 	return &Accounts{
 		cfg: &oauth2.Config{
 			ClientID: clientID, ClientSecret: clientSecret, RedirectURL: redirectURL,
-			Scopes: Scopes, Endpoint: endpoint,
+			Endpoint: endpoint,
 		},
 		store: store,
 		cache: map[string]*Account{},
 	}
 }
 
-// AuthURL forces consent so Google always returns a refresh token, and lets
-// the user pick which Google account to connect. A hint (an address being
-// reconnected) preselects that account.
-func (g *Accounts) AuthURL(state, hint string) string {
-	opts := []oauth2.AuthCodeOption{oauth2.AccessTypeOffline, oauth2.SetAuthURLParam("prompt", "consent select_account")}
+// AuthURL asks Google for the identity scopes plus read access to svcs and
+// nothing else, so the consent screen only lists what the user chose.
+// include_granted_scopes keeps what the account already granted, so adding a
+// service shows only that service's checkbox. Consent is forced so Google
+// always returns a refresh token, and the user picks which Google account to
+// connect; a hint (an address being reconnected) preselects it.
+func (g *Accounts) AuthURL(state, hint string, svcs []Service) string {
+	cfg := *g.cfg
+	cfg.Scopes = ScopesFor(svcs)
+	opts := []oauth2.AuthCodeOption{oauth2.AccessTypeOffline,
+		oauth2.SetAuthURLParam("prompt", "consent select_account"),
+		oauth2.SetAuthURLParam("include_granted_scopes", "true")}
 	if hint != "" {
 		opts = append(opts, oauth2.SetAuthURLParam("login_hint", hint))
 	}
-	return g.cfg.AuthCodeURL(state, opts...)
+	return cfg.AuthCodeURL(state, opts...)
 }
 
 // Exchange finishes the OAuth flow and connects (or reconnects) the account
-// Google signed in, identified by its Gmail address, for userID.
-func (g *Accounts) Exchange(ctx context.Context, userID, code string) (*connections.Connection, error) {
+// Google signed in, identified by its Gmail address, for userID. requested
+// is what this flow asked for; it is added to what the account asked for
+// before, so a partial grant can be shown and offered again.
+func (g *Accounts) Exchange(ctx context.Context, userID, code string, requested []Service) (*connections.Connection, error) {
 	tok, err := g.cfg.Exchange(ctx, code)
 	if err != nil {
 		return nil, err
@@ -109,7 +111,20 @@ func (g *Accounts) Exchange(ctx context.Context, userID, code string) (*connecti
 	if tok.RefreshToken == "" {
 		return nil, errors.New("google returned no refresh token; remove the app at myaccount.google.com/permissions and retry")
 	}
-	return g.save(ctx, userID, tok)
+	c, err := g.save(ctx, userID, tok)
+	if err != nil {
+		return nil, err
+	}
+	all := requested
+	if !c.New {
+		all = append(Requested(c.Requested), requested...)
+	}
+	all, _ = ParseServices(JoinServices(all))
+	if err := g.store.SetRequested(c.ID, JoinServices(all)); err != nil {
+		return nil, err
+	}
+	c.Requested = JoinServices(all)
+	return c, nil
 }
 
 func (g *Accounts) save(ctx context.Context, userID string, tok *oauth2.Token) (*connections.Connection, error) {
@@ -295,7 +310,7 @@ func (g *Accounts) Account(ctx context.Context, userID, name string) (*Account, 
 	if pick.NeedsReconnect {
 		// Don't ask Google again: it already said no, and only the user can
 		// fix it.
-		return &Account{Email: pick.Account, Name: pick.Name, reconnect: g.reconnectErr(pick.Account)}, nil
+		return &Account{Email: pick.Account, Name: pick.Name, granted: Granted(pick.Scopes), reconnect: g.reconnectErr(pick.Account)}, nil
 	}
 
 	g.mu.Lock()
@@ -311,7 +326,7 @@ func (g *Accounts) Account(ctx context.Context, userID, name string) (*Account, 
 	if err := json.Unmarshal(plain, &tok); err != nil {
 		return nil, err
 	}
-	a := &Account{Email: pick.Account, Name: pick.Name}
+	a := &Account{Email: pick.Account, Name: pick.Name, granted: Granted(pick.Scopes), scopeURL: g.AccountURL}
 	id := pick.ID
 	a.ts = oauth2.ReuseTokenSource(&tok, &persistingSource{
 		base: g.cfg.TokenSource(context.Background(), &tok), refresh: tok.RefreshToken,
@@ -376,11 +391,29 @@ func (p *persistingSource) Token() (*oauth2.Token, error) {
 type Account struct {
 	Email string
 	Name  string
-	ts    oauth2.TokenSource
+	// granted lists the services the account's grant covers.
+	granted  []Service
+	scopeURL string
+	ts       oauth2.TokenSource
 	// reconnect is set when Google already refused the account's token;
 	// calls then fail with it without asking Google.
 	reconnect    error
 	reconnectErr func() error
+}
+
+// Can reports whether the account granted the gateway access to svc.
+func (a *Account) Can(svc Service) bool { return slices.Contains(a.granted, svc) }
+
+// Granted lists the services the account granted, in display order.
+func (a *Account) Granted() []Service { return slices.Clone(a.granted) }
+
+// Need fails with a ScopeError when the account didn't grant svc, so a call
+// doesn't reach Google only to be refused.
+func (a *Account) Need(svc Service) error {
+	if a.Can(svc) {
+		return nil
+	}
+	return &ScopeError{Email: a.Email, Service: svc, URL: a.scopeURL}
 }
 
 // NeedsReconnect reports whether the user has to connect the account again

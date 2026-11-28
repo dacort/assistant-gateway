@@ -68,12 +68,24 @@ export async function acceptInvite(page: Page, link: string, email: string) {
   await expect(page.getByText('Signed in as ' + email)).toBeVisible();
 }
 
-/** Connects a Google account through the (fake) Google consent screen. */
-export async function connectGoogle(page: Page, gw: Gateway, account: string) {
+/**
+ * Connects a Google account through the gateway's chooser and the (fake)
+ * Google consent screen. By default it picks every service and allows every
+ * scope; `off` turns services off in the chooser and `untick` unticks scopes
+ * (short names, e.g. 'calendar.events.readonly') on Google's screen.
+ */
+export async function connectGoogle(page: Page, gw: Gateway, account: string,
+  opts: { off?: string[]; untick?: string[]; heading?: string } = {}) {
   await page.goto(gw.url + '/account');
   await page.getByRole('link', { name: 'Connect Google' }).click();
+  for (const service of opts.off ?? []) {
+    await page.getByRole('group', { name: service }).getByText('Off').click();
+  }
+  await page.getByRole('button', { name: 'Continue to Google' }).click();
   await page.getByLabel('Google account').fill(account);
+  for (const scope of opts.untick ?? []) await page.getByLabel('Allow ' + scope).uncheck();
   await page.getByRole('button', { name: 'Continue' }).click();
   await expect(page).toHaveURL(/\/account/);
-  await expect(page.getByRole('cell', { name: new RegExp('^Gmail and Calendar ' + account.replace('.', '\\.')) })).toBeVisible();
+  const heading = opts.heading ?? 'Gmail and Calendar';
+  await expect(page.getByRole('cell', { name: new RegExp('^' + heading + ' ' + account.replace('.', '\\.')) })).toBeVisible();
 }

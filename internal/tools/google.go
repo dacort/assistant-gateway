@@ -60,6 +60,20 @@ func (googleConnector) Status(ctx context.Context, d *Deps, c caller) map[string
 		if a.NeedsReconnect() {
 			e["needs_reconnect"] = true
 		}
+		access := []string{}
+		for _, svc := range a.Granted() {
+			access = append(access, string(svc))
+		}
+		e["access"] = access
+		var missing []string
+		for _, svc := range google.Services {
+			if !a.Can(svc) {
+				missing = append(missing, string(svc))
+			}
+		}
+		if len(missing) > 0 {
+			e["not_allowed"] = missing
+		}
 		list = append(list, e)
 	}
 	out := map[string]any{"configured": true, "accounts": list}
@@ -123,6 +137,34 @@ func pickAccounts(ctx context.Context, d *Deps, c caller, name string) ([]*googl
 	// The same message whether the account is unknown or off-limits, so a
 	// client can't probe for addresses its profile doesn't cover.
 	return nil, fmt.Errorf("%w: Google account %s is not available to this client; use one of: %s", errDenied, name, emails(accts))
+}
+
+// forService keeps the accounts that granted svc. The others are returned
+// in skipped (address → note) so a fan-out can say why an account is
+// missing from the results. If no account granted it, the error says so:
+// for a single account it is that account's ScopeError, which tells the
+// user how to add the service.
+func forService(accts []*google.Account, svc google.Service) (can []*google.Account, skipped map[string]string, err error) {
+	skipped = map[string]string{}
+	var first error
+	for _, a := range accts {
+		if a.Can(svc) {
+			can = append(can, a)
+			continue
+		}
+		if first == nil {
+			first = a.Need(svc)
+		}
+		skipped[a.Email] = fmt.Sprintf("scope_not_granted: this account hasn't allowed %s access; the user can add it on the gateway's account page", svc.Label())
+	}
+	if len(can) == 0 {
+		if len(accts) == 1 {
+			return nil, nil, first
+		}
+		return nil, nil, fmt.Errorf("%w: none of the connected Google accounts (%s) has allowed %s access; the user can add it on the gateway's account page",
+			google.ErrNotGranted, emails(accts), svc.Label())
+	}
+	return can, skipped, nil
 }
 
 func emails(accts []*google.Account) string {
@@ -225,6 +267,21 @@ func accountErr(email string, err error) error {
 		return err
 	}
 	return fmt.Errorf("%s: %w", email, err)
+}
+
+// withSkipped adds accounts left out for lacking the service to the
+// per-account errors, on the first page only so later pages don't repeat it.
+func withSkipped(failed, skipped map[string]string, cursor string) map[string]string {
+	if cursor != "" || len(skipped) == 0 {
+		return failed
+	}
+	if failed == nil {
+		failed = map[string]string{}
+	}
+	for k, v := range skipped {
+		failed[k] = v
+	}
+	return failed
 }
 
 func multiPage[T any](items []T, next string, failed map[string]string) map[string]any {
@@ -330,6 +387,10 @@ func registerMail(s *mcp.Server, d *Deps) {
 			if err != nil {
 				return nil, err
 			}
+			accts, skipped, err := forService(accts, google.Gmail)
+			if err != nil {
+				return nil, err
+			}
 			q := strings.TrimSpace(in.Query)
 			for _, part := range []struct{ op, val string }{{"after", in.After}, {"before", in.Before}} {
 				if part.val == "" {
@@ -355,7 +416,7 @@ func registerMail(s *mcp.Server, d *Deps) {
 			if len(accts) > 1 {
 				sortByTime(threads, func(t google.ThreadSummary) string { return t.Date }, true)
 			}
-			return multiPage(threads, next, failed), nil
+			return multiPage(threads, next, withSkipped(failed, skipped, in.Cursor)), nil
 		})
 
 	add(s, d, "read_thread", "Read a Gmail thread as plain text. Without message_id, returns every message with a body preview of at most 1,500 characters; body_chars is each body's full length. To read a whole message, call again with its message_id, then keep calling with offset=next_offset until next_offset is absent. Attachments are listed by name but never fetched.",
@@ -364,6 +425,10 @@ func registerMail(s *mcp.Server, d *Deps) {
 				return nil, errors.New("thread_id is required")
 			}
 			accts, err := pickAccounts(ctx, d, c, in.Account)
+			if err != nil {
+				return nil, err
+			}
+			accts, _, err = forService(accts, google.Gmail)
 			if err != nil {
 				return nil, err
 			}
@@ -397,6 +462,10 @@ func registerCalendar(s *mcp.Server, d *Deps) {
 			if err != nil {
 				return nil, err
 			}
+			accts, skipped, err := forService(accts, google.Calendar)
+			if err != nil {
+				return nil, err
+			}
 			start, err := parseDate(in.Start)
 			if err != nil {
 				return nil, fmt.Errorf("start: %w", err)
@@ -423,7 +492,7 @@ func registerCalendar(s *mcp.Server, d *Deps) {
 			if len(accts) > 1 {
 				sortByTime(evs, func(e google.Event) string { return e.Start }, false)
 			}
-			return multiPage(evs, next, failed), nil
+			return multiPage(evs, next, withSkipped(failed, skipped, in.Cursor)), nil
 		})
 
 	add(s, d, "get_event", "Get one calendar event with description and attendees.",
@@ -432,6 +501,10 @@ func registerCalendar(s *mcp.Server, d *Deps) {
 				return nil, errors.New("id is required")
 			}
 			accts, err := pickAccounts(ctx, d, c, in.Account)
+			if err != nil {
+				return nil, err
+			}
+			accts, _, err = forService(accts, google.Calendar)
 			if err != nil {
 				return nil, err
 			}

@@ -139,6 +139,12 @@ table{border-collapse:collapse;width:100%}
 
 /* activity: chart, filters, expandable rows */
 .ph-row{display:flex;gap:16px;align-items:flex-start}
+.seg{display:inline-flex;border:1px solid var(--line-strong);border-radius:10px;padding:2px;gap:2px;margin:0}
+.seg label{cursor:pointer}
+.seg input{position:absolute;opacity:0;width:1px;height:1px}
+.seg span{display:block;padding:4px 12px;border-radius:8px;font-size:13px;font-weight:500;color:var(--muted)}
+.seg input:checked+span{background:var(--accent-soft);color:var(--accent);font-weight:600}
+.seg input:focus-visible+span{outline:2px solid var(--accent);outline-offset:1px}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .chart{padding:16px 18px 12px}
 .bars{display:flex;align-items:flex-end;gap:3px;height:96px}

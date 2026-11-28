@@ -46,7 +46,7 @@ const Base = "base"
 
 // Pages lists every page a theme can render, so themes are checked at startup.
 var Pages = []string{"login", "message", "setup", "invite", "confirm", "passkeys", "household",
-	"account", "audit", "approval", "consent", "privacy", "terms"}
+	"account", "google", "audit", "approval", "consent", "privacy", "terms"}
 
 // locked pages always take their body from base: they show what the user is
 // agreeing to.
@@ -252,6 +252,7 @@ func (r *Renderer) funcs() template.FuncMap {
 		"date":     func(t time.Time) string { return t.UTC().Format("2006-01-02") },
 		"datetime": func(t time.Time) string { return t.UTC().Format("2006-01-02 15:04:05") },
 		"add":      func(a, b int) int { return a + b },
+		"join":     strings.Join,
 		// kb is a byte count for people: "812 B", "8.1 KB".
 		"kb": func(n int) string {
 			if n < 1000 {

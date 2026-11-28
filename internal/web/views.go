@@ -125,6 +125,34 @@ type GoogleAccount struct {
 	// NeedsReconnect: Google refused the stored token (expired or revoked);
 	// reconnect at /account/google?account=<Account>.
 	NeedsReconnect bool
+	// Services the account granted ("Gmail", "Calendar"), in display order.
+	Granted []string
+	// NotGranted: services the user asked for that Google didn't grant
+	// (unticked on the consent screen).
+	NotGranted []string
+	// Add lists the services the account could still allow, each with the
+	// link that asks Google for just that service.
+	Add []GoogleAdd
+}
+
+type GoogleAdd struct {
+	Label string // "Calendar"
+	URL   string // /account/google?account=...&services=calendar
+}
+
+// "google": choosing what to share before connecting a Google account.
+// The form GETs /account/google with <Name>=read or <Name>=off per service.
+type GoogleConnectView struct {
+	Account  string // set when adding services to an account already connected
+	Services []GoogleServiceChoice
+}
+
+type GoogleServiceChoice struct {
+	Name        string // form field and service name, e.g. "gmail"
+	Label       string // "Gmail"
+	Description string // what read access lets assistants do
+	Read        bool   // preselected
+	Granted     bool   // the account already granted it
 }
 
 type GitHubStatus struct {

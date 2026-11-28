@@ -33,7 +33,7 @@ func TestInvalidGrantNeedsReconnect(t *testing.T) {
 	g := newAccounts(t)
 	g.AccountURL = "https://gw.example/account"
 	ctx := context.Background()
-	expired := &oauth2.Token{AccessToken: "old", RefreshToken: "r-old", Expiry: time.Now().Add(-time.Hour)}
+	expired := granting(&oauth2.Token{AccessToken: "old", RefreshToken: "r-old", Expiry: time.Now().Add(-time.Hour)})
 	if _, err := g.saveAs("u", "me@gmail.com", "", expired); err != nil {
 		t.Fatal(err)
 	}
@@ -86,10 +86,10 @@ func TestInvalidGrantNeedsReconnect(t *testing.T) {
 
 func TestAuthURLHint(t *testing.T) {
 	g := newAccounts(t)
-	if u := g.AuthURL("s", ""); strings.Contains(u, "login_hint") {
+	if u := g.AuthURL("s", "", []Service{Gmail}); strings.Contains(u, "login_hint") {
 		t.Errorf("unexpected hint: %s", u)
 	}
-	if u := g.AuthURL("s", "me@gmail.com"); !strings.Contains(u, "login_hint=me%40gmail.com") {
+	if u := g.AuthURL("s", "me@gmail.com", []Service{Gmail}); !strings.Contains(u, "login_hint=me%40gmail.com") {
 		t.Errorf("no hint: %s", u)
 	}
 }

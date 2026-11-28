@@ -49,7 +49,13 @@ func newAccounts(t *testing.T) *Accounts {
 }
 
 func tok(access string) *oauth2.Token {
-	return &oauth2.Token{AccessToken: access, RefreshToken: "r-" + access, Expiry: time.Now().Add(time.Hour)}
+	return granting(&oauth2.Token{AccessToken: access, RefreshToken: "r-" + access, Expiry: time.Now().Add(time.Hour)})
+}
+
+// granting adds the scope list Google returns with a token, here every
+// service's read scope.
+func granting(t *oauth2.Token) *oauth2.Token {
+	return t.WithExtra(map[string]any{"scope": strings.Join(ScopesFor(Services), " ")})
 }
 
 func TestAccountResolution(t *testing.T) {
