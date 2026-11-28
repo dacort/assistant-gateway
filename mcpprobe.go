@@ -53,6 +53,8 @@ func mcpProbe(log *slog.Logger, args []string) error {
 
 	ctx := context.Background()
 	today := time.Now().UTC()
+	// Calendar MCP wants times without an offset, plus timeZone.
+	const localTime = "2006-01-02T15:04:05"
 	plan := map[google.Service]struct {
 		calls    []google.ProbeCall
 		describe []string
@@ -63,7 +65,7 @@ func mcpProbe(log *slog.Logger, args []string) error {
 		},
 		google.Calendar: {
 			calls: []google.ProbeCall{{Tool: "list_events", Args: map[string]any{
-				"timeMin": today.Format(time.RFC3339), "timeMax": today.Add(48 * time.Hour).Format(time.RFC3339), "pageSize": 1}}},
+				"startTime": today.Format(localTime), "endTime": today.Add(48 * time.Hour).Format(localTime), "timeZone": "UTC", "pageSize": 1}}},
 			describe: []string{"list_events", "get_event", "search_events", "list_calendars"},
 		},
 	}

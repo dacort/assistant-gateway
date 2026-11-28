@@ -61,7 +61,7 @@ func TestProbeMCPKeepsGoogleErrorBodies(t *testing.T) {
 func TestProbeMCPUsesResultsSentAs403(t *testing.T) {
 	srv := mcp.NewServer(&mcp.Implementation{Name: "fake-gmail", Version: "1"}, nil)
 	mcp.AddTool(srv, &mcp.Tool{Name: "search_threads"}, func(ctx context.Context, _ *mcp.CallToolRequest, _ map[string]any) (*mcp.CallToolResult, map[string]any, error) {
-		return nil, map[string]any{"threads": []string{}}, nil
+		return nil, map[string]any{"omittedContent": "threads: needs view=FULL"}, nil
 	})
 	h := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, &mcp.StreamableHTTPOptions{JSONResponse: true})
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -80,7 +80,7 @@ func TestProbeMCPUsesResultsSentAs403(t *testing.T) {
 	t.Cleanup(ts.Close)
 	a := &Account{Email: "me@gmail.com", ts: oauth2.StaticTokenSource(&oauth2.Token{AccessToken: "tok"})}
 	r := a.ProbeMCP(context.Background(), ts.URL, []ProbeCall{{Tool: "search_threads", Args: map[string]any{}}}, nil)
-	if r.Error != "" || !reflect.DeepEqual(r.Tools, []string{"search_threads"}) || len(r.Calls) != 1 || r.Calls[0].Error != "" {
+	if r.Error != "" || !reflect.DeepEqual(r.Tools, []string{"search_threads"}) || len(r.Calls) != 1 || r.Calls[0].Error != "" || r.Calls[0].Omitted != `"threads: needs view=FULL"` {
 		t.Fatalf("%+v", r)
 	}
 	if len(r.HTTPErrors) != 1 || !strings.Contains(r.HTTPErrors[0], "used it as 200") || !strings.Contains(r.HTTPErrors[0], "Mcp-Protocol-Version=") {
