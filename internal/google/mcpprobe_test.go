@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -39,5 +40,18 @@ func TestProbeMCPSendsTheAccountTokenAndSummarises(t *testing.T) {
 	}
 	if len(r.Calls) != 1 || r.Calls[0].IsError || !reflect.DeepEqual(r.Calls[0].Keys, []string{"nextPageToken", "threads"}) {
 		t.Fatalf("calls %+v", r.Calls)
+	}
+}
+
+func TestProbeMCPKeepsGoogleErrorBodies(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("WWW-Authenticate", `Bearer error="insufficient_scope"`)
+		http.Error(w, `{"error":{"status":"PERMISSION_DENIED","message":"API not enabled"}}`, 403)
+	}))
+	t.Cleanup(ts.Close)
+	a := &Account{Email: "me@gmail.com", ts: oauth2.StaticTokenSource(&oauth2.Token{AccessToken: "tok"})}
+	r := a.ProbeMCP(context.Background(), ts.URL, nil, nil)
+	if r.Error == "" || len(r.HTTPErrors) == 0 || !strings.Contains(r.HTTPErrors[0], "API not enabled") || !strings.Contains(r.HTTPErrors[0], "insufficient_scope") {
+		t.Fatalf("%+v", r)
 	}
 }

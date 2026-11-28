@@ -1,9 +1,15 @@
 package google
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
 	"slices"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -30,14 +36,17 @@ type ProbeCall struct {
 // names of the ones we care about), and how a read call went. It holds no
 // mail or calendar content.
 type ProbeReport struct {
-	Account  string              `json:"account"`
-	Endpoint string              `json:"endpoint"`
-	Scopes   []string            `json:"granted_scopes"`
-	Error    string              `json:"error,omitempty"`
-	Server   string              `json:"server,omitempty"`
-	Tools    []string            `json:"tools,omitempty"`
-	Inputs   map[string][]string `json:"inputs,omitempty"` // tool → input property names (required ones end in *)
-	Calls    []ProbeCallResult   `json:"calls,omitempty"`
+	Account  string   `json:"account"`
+	Endpoint string   `json:"endpoint"`
+	Scopes   []string `json:"granted_scopes"`
+	Error    string   `json:"error,omitempty"`
+	// HTTPErrors holds the status and body of each non-2xx response, since
+	// the MCP client reports only the status text.
+	HTTPErrors []string            `json:"http_errors,omitempty"`
+	Server     string              `json:"server,omitempty"`
+	Tools      []string            `json:"tools,omitempty"`
+	Inputs     map[string][]string `json:"inputs,omitempty"` // tool → input property names (required ones end in *)
+	Calls      []ProbeCallResult   `json:"calls,omitempty"`
 }
 
 type ProbeCallResult struct {
@@ -51,8 +60,8 @@ type ProbeCallResult struct {
 // ProbeMCP connects to endpoint (e.g. https://gmailmcp.googleapis.com/mcp/v1)
 // with the account's own token, lists its tools and makes the given read
 // calls. It never fails: problems go in the report.
-func (a *Account) ProbeMCP(ctx context.Context, endpoint string, calls []ProbeCall, describe []string) ProbeReport {
-	r := ProbeReport{Account: a.Email, Endpoint: endpoint, Scopes: grantedScopeNames(a)}
+func (a *Account) ProbeMCP(ctx context.Context, endpoint string, calls []ProbeCall, describe []string) (r ProbeReport) {
+	r = ProbeReport{Account: a.Email, Endpoint: endpoint, Scopes: grantedScopeNames(a)}
 	if a.reconnect != nil {
 		r.Error = a.reconnect.Error()
 		return r
@@ -60,8 +69,12 @@ func (a *Account) ProbeMCP(ctx context.Context, endpoint string, calls []ProbeCa
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
 	client := mcp.NewClient(&mcp.Implementation{Name: "assistant-gateway-probe", Version: "0"}, nil)
+	hc := oauth2.NewClient(ctx, a.ts)
+	rec := &errorRecorder{base: hc.Transport}
+	hc.Transport = rec
+	defer func() { r.HTTPErrors = rec.errs }()
 	cs, err := client.Connect(ctx, &mcp.StreamableClientTransport{
-		Endpoint: endpoint, HTTPClient: oauth2.NewClient(ctx, a.ts), MaxRetries: -1, DisableStandaloneSSE: true,
+		Endpoint: endpoint, HTTPClient: hc, MaxRetries: -1, DisableStandaloneSSE: true,
 	}, nil)
 	if err != nil {
 		r.Error = "connect: " + err.Error()
@@ -109,6 +122,30 @@ func (a *Account) ProbeMCP(ctx context.Context, endpoint string, calls []ProbeCa
 		r.Calls = append(r.Calls, res)
 	}
 	return r
+}
+
+// errorRecorder keeps the body of every non-2xx response (Google puts the
+// reason, such as a disabled API or a missing scope, there) and passes the
+// response on unchanged.
+type errorRecorder struct {
+	base http.RoundTripper
+	mu   sync.Mutex
+	errs []string
+}
+
+func (e *errorRecorder) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := e.base.RoundTrip(req)
+	if err != nil || resp.StatusCode < 300 {
+		return resp, err
+	}
+	b, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+	resp.Body.Close()
+	resp.Body = io.NopCloser(bytes.NewReader(b))
+	e.mu.Lock()
+	e.errs = append(e.errs, fmt.Sprintf("%s %s: %d %s; www-authenticate=%q", req.Method, req.URL.Path, resp.StatusCode,
+		strings.TrimSpace(string(b)), resp.Header.Get("WWW-Authenticate")))
+	e.mu.Unlock()
+	return resp, nil
 }
 
 func grantedScopeNames(a *Account) []string {
