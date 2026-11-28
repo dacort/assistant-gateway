@@ -18,8 +18,16 @@
 //     or redacts. IDs and subjects carry the account so tests can tell which
 //     account answered.
 //   - /github/...: GET /user, repo PRs, issues and repo search. A token
-//     "ghp_e2e_<login>" belongs to <login>; anything else is refused. PR
-//     titles name the login whose token was used.
+//     "ghp_e2e_<login>" (a PAT) or "ghu_e2e_<login>" (a GitHub App user
+//     token) belongs to <login>; anything else is refused. PR titles name the
+//     login whose token was used. With an App token, repos outside the App's
+//     installations 404, as on GitHub.
+//   - /github-web/...: the GitHub App's web side. /login/oauth/authorize asks
+//     which login to authorize as; /login/oauth/access_token issues tokens
+//     (access tokens of expiring* logins are already stale); and
+//     /apps/<slug>/installations/new installs the App for a login, on all
+//     repos or on one named repo. POST /_github/revoke?login=<login> makes
+//     GitHub refuse that login's App tokens until it authorizes again.
 //   - SMTP without TLS (the gateway allows that only for localhost), and
 //     GET /_mail?to=<address> listing what was sent there.
 package main
@@ -103,6 +111,19 @@ func main() {
 	mux.HandleFunc("GET /github/repos/{owner}/{repo}/pulls", withGitHub(listPRs))
 	mux.HandleFunc("GET /github/repos/{owner}/{repo}/issues", withGitHub(listIssues))
 	mux.HandleFunc("GET /github/search/repositories", withGitHub(searchRepos))
+	mux.HandleFunc("GET /github/user/installations", withGitHub(listInstallations))
+	mux.HandleFunc("GET /github/user/installations/{id}/repositories", withGitHub(installationRepos))
+	mux.HandleFunc("DELETE /github/applications/{client}/grant", revokeGrant)
+	mux.HandleFunc("GET /github-web/login/oauth/authorize", githubAuthorize)
+	mux.HandleFunc("GET /github-web/login/oauth/authorize/done", githubAuthorizeDone)
+	mux.HandleFunc("POST /github-web/login/oauth/access_token", githubToken)
+	mux.HandleFunc("GET /github-web/apps/{slug}/installations/new", githubInstall)
+	mux.HandleFunc("GET /github-web/apps/{slug}/installations/done", githubInstallDone)
+	mux.HandleFunc("POST /_github/revoke", func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		ghRevoked[r.URL.Query().Get("login")] = true
+		mu.Unlock()
+	})
 	log.Fatal(http.Serve(hl, mux))
 }
 
@@ -300,14 +321,158 @@ func getEvent(w http.ResponseWriter, r *http.Request, acct string) {
 
 func withGitHub(h func(http.ResponseWriter, *http.Request, string)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		login, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ghp_e2e_")
-		if !ok || login == "" {
+		auth := r.Header.Get("Authorization")
+		login, ok := strings.CutPrefix(auth, "Bearer ghp_e2e_")
+		app := false
+		if !ok {
+			login, app = strings.CutPrefix(auth, "Bearer ghu_e2e_")
+			ok = app
+		}
+		mu.Lock()
+		refused := app && ghRevoked[login]
+		inst, installed := ghInstalls[login]
+		mu.Unlock()
+		if !ok || login == "" || refused {
 			w.WriteHeader(401)
 			writeJSON(w, map[string]string{"message": "Bad credentials"})
 			return
 		}
+		// An App token sees only repos the App is installed on.
+		if owner, repo := r.PathValue("owner"), r.PathValue("repo"); app && owner != "" &&
+			(!installed || owner != login || inst != "all" && inst != repo) {
+			w.WriteHeader(404)
+			writeJSON(w, map[string]string{"message": "Not Found"})
+			return
+		}
 		h(w, r, login)
 	}
+}
+
+var (
+	// ghInstalls: login → "all" or the one repo the App is installed on.
+	ghInstalls = map[string]string{}
+	// ghRevoked: logins whose App tokens GitHub refuses.
+	ghRevoked = map[string]bool{}
+)
+
+var ghAuthorizePage = template.Must(template.New("a").Parse(`<!doctype html><title>Fake GitHub</title>
+<h1>Authorize the gateway</h1>
+<form method="get" action="/github-web/login/oauth/authorize/done">
+<input type="hidden" name="redirect_uri" value="{{.Redirect}}"><input type="hidden" name="state" value="{{.State}}">
+<label>GitHub login <input name="login" required></label>
+<button>Authorize</button></form>`))
+
+func githubAuthorize(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	if q.Get("client_id") == "" || q.Get("redirect_uri") == "" || q.Get("state") == "" {
+		http.Error(w, "client_id, redirect_uri and state are required", 400)
+		return
+	}
+	ghAuthorizePage.Execute(w, map[string]string{"Redirect": q.Get("redirect_uri"), "State": q.Get("state")})
+}
+
+func githubAuthorizeDone(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	u, _ := url.Parse(q.Get("redirect_uri"))
+	v := u.Query()
+	v.Set("code", "ghcode_"+q.Get("login"))
+	v.Set("state", q.Get("state"))
+	u.RawQuery = v.Encode()
+	http.Redirect(w, r, u.String(), http.StatusFound)
+}
+
+func githubToken(w http.ResponseWriter, r *http.Request) {
+	r.ParseForm()
+	f := r.PostForm
+	if f.Get("client_id") != "e2e-github-app" || f.Get("client_secret") != "e2e-github-secret" {
+		writeJSON(w, map[string]string{"error": "incorrect_client_credentials"})
+		return
+	}
+	var login string
+	if f.Get("grant_type") == "refresh_token" {
+		login = strings.TrimPrefix(f.Get("refresh_token"), "ghr_e2e_")
+		mu.Lock()
+		refused := ghRevoked[login]
+		mu.Unlock()
+		if refused {
+			writeJSON(w, map[string]string{"error": "bad_refresh_token", "error_description": "The refresh token passed is incorrect or expired."})
+			return
+		}
+	} else {
+		var ok bool
+		if login, ok = strings.CutPrefix(f.Get("code"), "ghcode_"); !ok {
+			writeJSON(w, map[string]string{"error": "bad_verification_code"})
+			return
+		}
+		mu.Lock()
+		delete(ghRevoked, login)
+		mu.Unlock()
+	}
+	expires := 28800
+	if strings.HasPrefix(login, "expiring") {
+		expires = 1
+	}
+	writeJSON(w, map[string]any{"access_token": "ghu_e2e_" + login, "expires_in": expires,
+		"refresh_token": "ghr_e2e_" + login, "refresh_token_expires_in": 15897600, "token_type": "bearer", "scope": ""})
+}
+
+var ghInstallPage = template.Must(template.New("i").Parse(`<!doctype html><title>Fake GitHub</title>
+<h1>Install {{.Slug}}</h1>
+<form method="get" action="/github-web/apps/{{.Slug}}/installations/done">
+<label>Install on login <input name="login" required></label>
+<label>Only this repo <input name="repo"></label>
+<button>Install</button></form>`))
+
+func githubInstall(w http.ResponseWriter, r *http.Request) {
+	ghInstallPage.Execute(w, map[string]string{"Slug": r.PathValue("slug")})
+}
+
+func githubInstallDone(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	sel := "all"
+	if q.Get("repo") != "" {
+		sel = q.Get("repo")
+	}
+	mu.Lock()
+	ghInstalls[q.Get("login")] = sel
+	mu.Unlock()
+	// The real GitHub goes on to the App's Setup URL; tests open /account.
+	fmt.Fprint(w, "<!doctype html><title>Fake GitHub</title><h1>Installed</h1>")
+}
+
+func listInstallations(w http.ResponseWriter, r *http.Request, login string) {
+	mu.Lock()
+	sel, ok := ghInstalls[login]
+	mu.Unlock()
+	out := []map[string]any{}
+	if ok {
+		rs := "all"
+		if sel != "all" {
+			rs = "selected"
+		}
+		out = append(out, map[string]any{"id": 42, "account": map[string]string{"login": login},
+			"repository_selection": rs, "html_url": "https://github.com/settings/installations/42"})
+	}
+	writeJSON(w, map[string]any{"total_count": len(out), "installations": out})
+}
+
+func installationRepos(w http.ResponseWriter, r *http.Request, login string) {
+	writeJSON(w, map[string]any{"total_count": 1, "repositories": []any{}})
+}
+
+// revokeGrant is the gateway giving up a user's authorization on
+// Disconnect: their App tokens stop working.
+func revokeGrant(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		AccessToken string `json:"access_token"`
+	}
+	json.NewDecoder(r.Body).Decode(&body)
+	if login, ok := strings.CutPrefix(body.AccessToken, "ghu_e2e_"); ok {
+		mu.Lock()
+		ghRevoked[login] = true
+		mu.Unlock()
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func listPRs(w http.ResponseWriter, r *http.Request, login string) {

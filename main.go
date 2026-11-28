@@ -73,6 +73,7 @@ func run(log *slog.Logger) error {
 		log.Warn("FAKE_UPSTREAM_URL is set: Google and GitHub calls go to a test server", "url", fake)
 		google.UseFakeUpstream(fake)
 		github.Base = fake + "/github"
+		github.OAuthBase = fake + "/github-web"
 	}
 	if err := os.MkdirAll(dataDir, 0o700); err != nil {
 		return err
@@ -124,6 +125,15 @@ func run(log *slog.Logger) error {
 	}
 	gh := github.NewAccounts(conns, os.Getenv("GITHUB_TOKEN"))
 	gh.OwnerID = signin.OwnerID
+	gh.AccountURL = publicURL + "/account"
+	gh.App = github.NewApp(os.Getenv("GITHUB_APP_CLIENT_ID"), os.Getenv("GITHUB_APP_CLIENT_SECRET"),
+		os.Getenv("GITHUB_APP_SLUG"), publicURL+admin.GitHubCallbackPath)
+	if gh.App != nil && conns == nil {
+		return errors.New("GATEWAY_ENCRYPTION_KEY must be set to store GitHub App tokens")
+	}
+	if gh.App == nil && (os.Getenv("GITHUB_APP_CLIENT_ID") != "" || os.Getenv("GITHUB_APP_CLIENT_SECRET") != "") {
+		log.Warn("GitHub App half configured: set GITHUB_APP_CLIENT_ID, GITHUB_APP_CLIENT_SECRET and GITHUB_APP_SLUG")
+	}
 	// Connections saved before users existed belong to the owner.
 	adopt := func(owner string) {
 		if conns != nil {
@@ -241,7 +251,7 @@ func run(log *slog.Logger) error {
 		defer cancel()
 		_ = srv.Shutdown(shutdown)
 	}()
-	log.Info("listening", "addr", addr, "mcp", mcpURL, "google", gclient != nil, "github_env_token", os.Getenv("GITHUB_TOKEN") != "", "token_storage", conns != nil)
+	log.Info("listening", "addr", addr, "mcp", mcpURL, "google", gclient != nil, "github_env_token", os.Getenv("GITHUB_TOKEN") != "", "github_app", gh.App != nil, "token_storage", conns != nil)
 	if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}

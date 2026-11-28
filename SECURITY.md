@@ -17,7 +17,9 @@ guarantee:
   sealed with AES-GCM under `GATEWAY_ENCRYPTION_KEY`.
 - **Nothing writes upstream.** Every tool is read-only. The gateway asks Google only
   for `gmail.readonly` and `calendar.events.readonly`, and only for the services each
-  user picks when connecting an account.
+  user picks when connecting an account. The GitHub App, if configured, has read-only
+  repository permissions set on GitHub, so its tokens can't write whatever the gateway
+  asks.
 - **Policy runs before anything leaves.** Results pass through `policy.yaml`: whole
   items can be dropped (password resets, sign-in codes) and strings masked (one-time
   codes, card numbers, tokens, magic links). Tools a profile doesn't list are denied.

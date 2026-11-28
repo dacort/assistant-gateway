@@ -42,6 +42,9 @@ type Admin struct {
 // GoogleCallbackPath is the redirect URI registered with Google.
 const GoogleCallbackPath = "/admin/google/callback"
 
+// GitHubCallbackPath is the callback URL registered on the GitHub App.
+const GitHubCallbackPath = "/account/github/callback"
+
 func (a *Admin) Routes(mux *http.ServeMux) {
 	m := a.Member
 	mux.Handle("GET /account", m(http.HandlerFunc(a.account)))
@@ -52,6 +55,9 @@ func (a *Admin) Routes(mux *http.ServeMux) {
 	mux.Handle("POST /account/google/disconnect", m(http.HandlerFunc(a.googleDisconnect)))
 	mux.Handle("POST /account/github", m(http.HandlerFunc(a.githubConnect)))
 	mux.Handle("POST /account/github/disconnect", m(http.HandlerFunc(a.githubDisconnect)))
+	mux.Handle("GET /account/github", m(http.HandlerFunc(a.githubStart)))
+	// Registered as the GitHub App's callback URL.
+	mux.Handle("GET "+GitHubCallbackPath, m(http.HandlerFunc(a.githubCallback)))
 	mux.Handle("GET /account/approvals/{id}", m(http.HandlerFunc(a.approvalPage)))
 	mux.Handle("POST /account/approvals/{id}", m(http.HandlerFunc(a.approvalDecide)))
 	mux.Handle("GET /account/google", m(http.HandlerFunc(a.googleStart)))
@@ -185,9 +191,7 @@ func (a *Admin) renderAccount(w http.ResponseWriter, r *http.Request, status int
 		}
 	}
 	if a.GitHub != nil {
-		v.GitHub.Configured = true
-		v.GitHub.Login, v.GitHub.Source = a.GitHub.Status(me.ID)
-		v.GitHub.CanStore = a.GitHub.CanStore()
+		v.GitHub = a.githubView(r, me.ID)
 	}
 	a.render(w, r, status, "account", "Your account", errMsg, v)
 }

@@ -12,6 +12,8 @@
 
 {{range .GoogleAccounts}}{{if .NeedsReconnect}}<div class="alert warn">{{template "i-alert"}}<span class="grow"><b>Reconnect {{.Account}}.</b> Google stopped accepting the gateway's access, so assistants can't read its mail or calendar until you connect it again.</span><a class="btn" href="/account/google?account={{.Account}}">Reconnect</a></div>{{end}}{{end}}
 
+{{with .GitHub}}{{if .NeedsReconnect}}<div class="alert warn">{{template "i-alert"}}<span class="grow"><b>Reconnect GitHub.</b> GitHub stopped accepting the gateway's access, so assistants can't read your repos until you connect it again.</span><a class="btn" href="/account/github">Reconnect</a></div>{{end}}{{end}}
+
 {{range .Approvals}}<div class="alert warn">{{template "i-alert"}}<span class="grow"><b>{{.ClientName}} is asking for a withheld item.</b> {{.Rule}}{{with .Subject}}: {{.}}{{end}}</span><a class="btn" href="/account/approvals/{{.ID}}">Review</a></div>{{end}}
 
 <div class="cols">
@@ -37,13 +39,19 @@
   <form method="post" action="/account/google/disconnect" onsubmit="return confirm('Disconnect {{.Account}}? Its token is deleted here and its access revoked at Google.')"><input type="hidden" name="id" value="{{.ID}}"><button class="btn sm">Disconnect</button></form></td></tr>
   {{else}}<tr><td class="empty">No Google accounts connected.</td></tr>{{end}}{{end}}
   {{with .GitHub}}<tr><td><div class="who"><span class="chip gh" aria-hidden="true">GH</span><span class="grow"><b>GitHub</b>
-    {{if eq .Source "token"}}<small class="ok clip">Connected as {{.Login}}.</small>{{else if eq .Source "GITHUB_TOKEN"}}<small>Using the gateway's GITHUB_TOKEN. Save your own token to use that instead.</small>{{else}}<small>Not connected.</small>{{end}}</span></div></td>
-    <td class="acts">{{if eq .Source "token"}}<form method="post" action="/account/github/disconnect"><button class="btn sm" aria-label="Remove GitHub token">Remove</button></form>{{end}}</td></tr>{{end}}
+    {{if eq .Source "app"}}{{if .NeedsReconnect}}<small class="line"><span class="clip">{{.Login}}</span> <span class="pill warn">needs reconnecting</span></small>{{else}}<small class="ok">Connected as {{.Login}}{{if eq .Level "read"}}, read only{{end}}.</small>
+      {{range .Installations}}<small>Installed on {{.Account}}, {{if .AllRepos}}all repos{{else}}{{.Repos}} repo{{if ne .Repos 1}}s{{end}}{{end}}{{with .URL}} · <a href="{{.}}">Change repos</a>{{end}}</small>
+      {{else}}{{if not .InstallError}}<small class="warn">Not installed on any account yet, so assistants only see public repos.</small>{{end}}{{end}}
+      {{with .InstallError}}<small class="warn">{{.}}</small>{{end}}{{end}}
+    {{else if eq .Source "token"}}<small class="ok clip">Connected as {{.Login}}.</small>{{else if eq .Source "GITHUB_TOKEN"}}<small>Using the gateway's GITHUB_TOKEN. {{if .AppConfigured}}Connect your own GitHub{{else}}Save your own token{{end}} to use that instead.</small>{{else}}<small>Not connected.</small>{{end}}</span></div></td>
+    <td class="acts">{{if eq .Source "app"}}{{if .NeedsReconnect}}<a class="btn sm primary" href="/account/github">Reconnect</a>{{else if .InstallURL}}<a class="btn sm{{if and (not .Installations) (not .InstallError)}} primary{{end}}" href="{{.InstallURL}}">{{if .Installations}}Add account{{else}}Install on GitHub{{end}}</a>{{end}}
+      <form method="post" action="/account/github/disconnect" onsubmit="return confirm('Disconnect GitHub? The gateway forgets its token and gives up its authorization at GitHub. To also remove the app from your repos, uninstall it on GitHub.')"><button class="btn sm">Disconnect</button></form>
+    {{else}}{{if .AppConfigured}}<a class="btn sm{{if ne .Source "token"}} primary{{end}}" href="/account/github">Connect GitHub</a>{{end}}{{if eq .Source "token"}}<form method="post" action="/account/github/disconnect"><button class="btn sm" aria-label="Remove GitHub token">Remove</button></form>{{end}}{{end}}</td></tr>{{end}}
   </table></div>
-  {{with .GitHub}}{{if .CanStore}}<div class="gh-box">
+  {{with .GitHub}}{{if .CanStore}}{{if .AppConfigured}}<details class="gh-box"><summary class="sub">Use a personal access token instead</summary>{{else}}<div class="gh-box">{{end}}
     <form class="inline" method="post" action="/account/github"><input type="password" name="token" placeholder="github_pat_..." autocomplete="off" required aria-label="GitHub token"><button class="btn primary sm">Save token</button></form>
     <p class="sub hint">Use a <a href="https://github.com/settings/personal-access-tokens/new">fine-grained token</a> with read-only Contents, Issues, Pull requests and Metadata on the repos assistants should see.</p>
-  </div>{{end}}{{end}}
+  {{if .AppConfigured}}</details>{{else}}</div>{{end}}{{end}}{{end}}
 </section>
 </div>
 {{end}}{{end}}

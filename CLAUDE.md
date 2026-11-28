@@ -97,8 +97,17 @@ on the code.
   sealed by `internal/secrets` (AES-GCM, key from `GATEWAY_ENCRYPTION_KEY` via HKDF, key ID in
   each ciphertext, connection ID as associated data so a secret can't move between rows).
 - `internal/github`: read-only REST client. `Accounts` gives each user a client from their
-  stored fine-grained PAT; `GITHUB_TOKEN` is the owner's only. A GitHub App will replace PATs
-  behind `Accounts.Client`/`Status`.
+  one GitHub connection: a GitHub App user token (`app.go`; `Scopes = "app"`, `Requested` =
+  access level, only `read` so far) or a fine-grained PAT; `GITHUB_TOKEN` is the owner's only.
+  The App flow is user-to-server only (client ID + secret + slug; no private key, no
+  webhook): `/account/github` explains the level, the callback at `/account/github/callback`
+  stores the token and sends users to the App's install page if it isn't installed anywhere.
+  Installations decide which repos are visible; `/account` lists them (`GET
+  /user/installations`) with GitHub's "Change repos" link. Tokens last 8h and refresh under
+  `Accounts.mu` (GitHub rotates refresh tokens); `bad_refresh_token` or a 401 marks
+  `needs_reconnect` and calls fail with `github.ReconnectError`. App-token 404s carry a hint
+  to add the repo. Disconnect revokes the grant (`DELETE /applications/{client_id}/grant`).
+  Self-hosting steps: `docs/github-app.md`.
 - `internal/web`: renders every HTML page through a theme (see `docs/themes.md`). Templates
   are embedded under `themes/base/`; `views.go` is the typed data contract themes are
   written against (`Page` + one view per page), so add fields there rather than passing maps.
@@ -127,6 +136,7 @@ on the code.
 | `GATEWAY_ENCRYPTION_KEY` | seals connected-account tokens (required for Google, and for users to save GitHub tokens) |
 | `GATEWAY_ENCRYPTION_KEY_PREVIOUS` | old key during rotation; startup re-seals everything, then remove it |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Google OAuth web client; redirect `${PUBLIC_URL}/admin/google/callback` |
+| `GITHUB_APP_CLIENT_ID` / `GITHUB_APP_CLIENT_SECRET` / `GITHUB_APP_SLUG` | GitHub App for one-click GitHub; callback `${PUBLIC_URL}/account/github/callback`, Setup URL `${PUBLIC_URL}/account` (see `docs/github-app.md`) |
 | `GITHUB_TOKEN` | the owner's fine-grained PAT, read-only (users can also save their own) |
 | `GATEWAY_THEME`, `GATEWAY_THEME_DIR`, `GATEWAY_THEME_DEV` | UI theme name, folder of user themes, live reload + `?view=json` (see `docs/themes.md`) |
 | `DATA_DIR`, `POLICY_PATH`, `LISTEN_ADDR` | defaults `./data`, `policy.yaml`, `:8080` |
@@ -164,5 +174,4 @@ fly deploy                      # or merge to main; CI deploys when FLY_APP is s
   read-only, allowlisted), approval flow for writes (reuse `internal/approval`), daily digest of unusual calls.
 - Later: local connectors (Apple Notes, iMessage) through an agent on the owner's own
   machine, reached by an outbound tunnel.
-- A GitHub App instead of per-user PATs.
 - Open: per-assistant policy profiles (`client_profiles` already supported); Litestream to S3.

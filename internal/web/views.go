@@ -158,8 +158,45 @@ type GoogleServiceChoice struct {
 type GitHubStatus struct {
 	Configured bool
 	Login      string
-	Source     string // "token" (user's own), "GITHUB_TOKEN" (gateway's), or ""
-	CanStore   bool   // users can save their own token
+	// "app" (the gateway's GitHub App), "token" (user's own PAT),
+	// "GITHUB_TOKEN" (gateway's), or "".
+	Source   string
+	CanStore bool // users can save their own token
+	// AppConfigured: the gateway has a GitHub App, so users connect at
+	// /account/github instead of pasting a token.
+	AppConfigured bool
+	Level         string // for Source "app": the access level ("read")
+	// NeedsReconnect: GitHub stopped accepting the App token; reconnect at
+	// /account/github.
+	NeedsReconnect bool
+	Installations  []GitHubInstallation
+	// InstallURL installs the App on another account or org on GitHub.
+	InstallURL string
+	// InstallError: listing installations failed; the rest still shows.
+	InstallError string
+}
+
+type GitHubInstallation struct {
+	Account  string // user or org login
+	AllRepos bool
+	Repos    int    // when not AllRepos
+	URL      string // GitHub's page to change which repos the App sees
+}
+
+// "github": what connecting GitHub through the App shares, before the user
+// leaves for GitHub. The form GETs /account/github with level=read.
+type GitHubConnectView struct {
+	Reconnect bool   // the existing connection needs reconnecting
+	Login     string // the login connected now, if any
+	Levels    []GitHubLevel
+}
+
+type GitHubLevel struct {
+	Name        string // form value, e.g. "read"
+	Label       string // "Read"
+	Description string
+	Available   bool // false: shown but not offered yet
+	Selected    bool
 }
 
 type PendingApproval struct {

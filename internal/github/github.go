@@ -1,6 +1,6 @@
 // Package github is a read-only GitHub REST client. Each gateway user's
-// calls use their own fine-grained PAT (see Accounts); MCP clients never
-// see it.
+// calls use their own credential (see Accounts): a GitHub App user token, or
+// a fine-grained PAT. MCP clients never see either.
 package github
 
 import (
@@ -23,6 +23,14 @@ type Client struct {
 	token string
 	base  string
 	hc    *http.Client
+	// notFound, when set, is added to 404 errors: with a GitHub App token a
+	// repo the App isn't installed on looks exactly like one that doesn't
+	// exist, so the assistant needs to know the user can fix it.
+	notFound string
+	// unauthorized, when set, is called on a 401 and its error returned
+	// instead: GitHub stopped accepting the token, so the user must
+	// reconnect.
+	unauthorized func() error
 }
 
 func New(token string) *Client {
@@ -45,8 +53,14 @@ func (c *Client) get(ctx context.Context, path string, accept string, out any) e
 		return err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusUnauthorized && c.unauthorized != nil {
+		return c.unauthorized()
+	}
 	if resp.StatusCode != 200 {
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
+		if resp.StatusCode == http.StatusNotFound && c.notFound != "" {
+			return fmt.Errorf("github API 404: %s. %s", strings.TrimSpace(string(b)), c.notFound)
+		}
 		return fmt.Errorf("github API %d: %s", resp.StatusCode, strings.TrimSpace(string(b)))
 	}
 	return json.NewDecoder(resp.Body).Decode(out)
