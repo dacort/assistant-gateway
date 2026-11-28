@@ -24,6 +24,20 @@ for the text the docs refer to before capturing, so if a UI change breaks a docu
 step, the run fails. CI runs it on every PR. After a UI change, run
 `npm run screenshots` and commit the new images.
 
+## Keeping the docs current
+
+Three checks run in CI:
+
+- **Screenshots** (`e2e/screenshots/`): every documented flow is driven in a real browser
+  and each capture waits for the text the docs cite. A renamed button fails the build.
+- **`scripts/check-docs.mjs`**: every environment variable the gateway reads must be on the
+  Configuration page, and every gateway path a page mentions must exist in the code.
+- **Drift warning**: on a pull request that touches user-facing code (themes, Google
+  scopes, `policy.yaml`, `.env.example`, `compose.yaml`, `fly.toml`, `docs/`, the README,
+  `main.go`) without touching `site/`, the docs job leaves a warning on the PR.
+
+Run them locally with `npm run check` and `npm run screenshots`.
+
 ## First deploy
 
 The first `wrangler deploy` creates the `assistant-gateway.1dot21.com` DNS record and

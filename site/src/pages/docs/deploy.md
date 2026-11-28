@@ -57,7 +57,19 @@ fly secrets set GOOGLE_CLIENT_ID=... GOOGLE_CLIENT_SECRET=...
 ```
 
 Setting secrets restarts the machine. Then **Home → Connections → Connect Google**.
-For GitHub, paste a token in the same panel ([GitHub token](/docs/github/)).
+For GitHub, set up your own GitHub App or paste a token ([GitHub](/docs/github/)).
+
+## Deploy on every push (optional)
+
+The repo's CI can deploy to Fly after the tests pass on `main`. Create a deploy token and
+name the app in your fork or copy:
+
+```bash
+fly tokens create deploy -a yourname-assistant-gateway | gh secret set FLY_API_TOKEN
+gh variable set FLY_APP --body yourname-assistant-gateway
+```
+
+The deploy job is skipped while `FLY_APP` is unset, and never runs for pull requests.
 
 ## Use your own domain (optional)
 

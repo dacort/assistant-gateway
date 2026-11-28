@@ -48,14 +48,29 @@ Then:
 
    ```
    https://www.googleapis.com/auth/gmail.readonly
-   https://www.googleapis.com/auth/calendar.readonly
+   https://www.googleapis.com/auth/calendar.events.readonly
    ```
 
    (`openid`, `email` and `profile` are added automatically; the gateway uses them to
-   learn which address it connected.)
+   learn which address it connected.) These are the most the gateway will ever ask for.
+   Each person picks Gmail, Calendar or both when connecting, and the gateway requests
+   only those.
 
 5. [**Audience**](https://console.cloud.google.com/auth/audience) → **Test users** → add
    every Google address you'll connect.
+6. [**Branding**](https://console.cloud.google.com/auth/branding): Google wants a home
+   page, privacy policy and terms before you can publish (see the seven-day catch below). The
+   gateway serves the last two itself:
+
+   | Field | Value |
+   |---|---|
+   | Application home page | `https://gateway.example.com/` |
+   | Privacy policy link | `https://gateway.example.com/privacy` |
+   | Terms of service link | `https://gateway.example.com/terms` |
+   | Authorized domains | your gateway's domain (`gateway.example.com`, or `<app-name>.fly.dev` without a custom domain) |
+
+   Leave the logo empty: a logo needs Google's verification before it shows. The contact
+   address on those pages is `CONTACT_EMAIL`, or `OWNER_EMAIL` if that's unset.
 
 ## Create the OAuth client (console only)
 
@@ -87,10 +102,18 @@ the refresh tokens are stored sealed.
 
 ## Connect your accounts
 
-Sign in, and on **Home** click **Connect Google** in the Connections panel. Google will warn
-that the app isn't verified: that's expected for an app only you use. Choose
-**Continue**, approve read-only Gmail and Calendar, and you're returned to the gateway.
-Repeat for each address; the first becomes the default.
+Sign in, and on **Home** click **Connect Google** in the Connections panel. Pick what
+assistants may read: Gmail, Calendar or both.
+
+<figure>
+  <img src="/screenshots/google-connect.png" alt="Connect Google page with Off and Read toggles for Gmail and Calendar" width="1200" />
+  <figcaption>Connect Google: choose services before Google's consent screen</figcaption>
+</figure>
+
+**Continue to Google**. Google will warn that the app isn't verified: that's expected for
+an app only you use. Choose **Continue** and approve. Google lets you untick a scope here;
+if you do, Home shows "Calendar not allowed" (or Gmail) with an **Add Calendar** link to
+grant it later. Repeat for each address; the first becomes the default.
 
 <figure>
   <img src="/screenshots/account.png" alt="Home page with two assistants, two connected Google accounts and the GitHub token form" width="1200" />
@@ -100,8 +123,11 @@ Repeat for each address; the first becomes the default.
 ## The seven-day catch
 
 While the app's publishing status is **Testing**, Google expires refresh tokens after
-seven days, and you'd have to reconnect weekly. To avoid that, go to
-[**Audience**](https://console.cloud.google.com/auth/audience) and click **Publish app**.
+seven days. When that happens (or you revoke access, or change your Google password),
+Home flags the account with **Reconnect**, and assistants are told to send you there
+instead of failing silently. To stop the weekly expiry, go to
+[**Audience**](https://console.cloud.google.com/auth/audience) and click **Publish app**
+(it needs the Branding fields above).
 
 `gmail.readonly` is a restricted scope, so a published app would normally need Google's
 verification. You don't need it for personal use: an unverified app works for its
@@ -115,4 +141,21 @@ owner's accounts, shows the "unverified" warning on the consent page, and is cap
 | `redirect_uri_mismatch` | The redirect URI on the client must match `PUBLIC_URL` + `/admin/google/callback` character for character. Changes can take a few minutes to apply. |
 | `access_denied` / "has not completed the Google verification process" | Add the address under **Audience → Test users**, or publish the app. |
 | `Gmail API has not been used in project … or it is disabled` | Enable the API in the same project the client belongs to. |
-| Account worked, then stopped after a week | Still in Testing. Publish the app and reconnect. |
+| Account shows **Reconnect** after a week | Still in Testing. Publish the app, then click **Reconnect**. |
+| "Calendar not allowed" on Home | The scope was unticked on Google's screen. Click **Add Calendar**. |
+| Can't publish: Branding incomplete | Fill in home page, `/privacy`, `/terms` and the authorized domain, with no logo. |
+
+## Optional: Google's Workspace MCP servers
+
+Google runs its own MCP servers for Gmail and Calendar. The gateway doesn't use them for
+assistants yet, but the owner can try them with the tokens already stored, using
+`assistant-gateway mcp-probe`, which prints tools and call outcomes, never content.
+Enable the two APIs in the same project first:
+
+```bash
+gcloud services enable gmailmcp.googleapis.com calendarmcp.googleapis.com
+fly ssh console -C "/assistant-gateway mcp-probe"
+```
+
+A 403 from the probe usually means these APIs aren't enabled in the project that owns
+your OAuth client.

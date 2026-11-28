@@ -2,7 +2,7 @@ import path from 'node:path';
 import { mkdirSync } from 'node:fs';
 import { test, expect, ADMIN_PASSWORD } from '../lib/gateway';
 import { Assistant, week } from '../lib/assistant';
-import { addPasskey, connectGoogle, invite, signOut } from '../lib/flows';
+import { addPasskey, connectGitHubApp, connectGoogle, invite, signOut } from '../lib/flows';
 import { root } from '../lib/build';
 import type { Locator, Page } from '@playwright/test';
 
@@ -34,6 +34,16 @@ test('first run: setup, passkey, sign in', async ({ page, gw }) => {
   await shot(page, 'login', page.getByRole('button', { name: 'Sign in with a passkey' }));
 });
 
+test.describe('with a GitHub App', () => {
+test.use({
+  gatewayEnv: {
+    GITHUB_TOKEN: undefined,
+    GITHUB_APP_CLIENT_ID: 'e2e-github-app',
+    GITHUB_APP_CLIENT_SECRET: 'e2e-github-secret',
+    GITHUB_APP_SLUG: 'e2e-gateway',
+  },
+});
+
 test('connect accounts and assistants, then read the audit log', async ({ page, gw }) => {
   await page.goto(gw.url + '/login');
   await page.getByLabel('Your email').fill(YOU);
@@ -41,8 +51,16 @@ test('connect accounts and assistants, then read the audit log', async ({ page, 
   await page.getByRole('button', { name: 'Create owner account' }).click();
   await expect(page).toHaveURL(/\/account\/passkeys$/);
 
+  await page.goto(gw.url + '/account');
+  await page.getByRole('link', { name: 'Connect Google' }).click();
+  await shot(page, 'google-connect', page.getByRole('button', { name: 'Continue to Google' }));
   await connectGoogle(page, gw, 'you@gmail.com');
   await connectGoogle(page, gw, 'you@work.example');
+
+  await page.goto(gw.url + '/account');
+  await page.getByRole('link', { name: 'Connect GitHub' }).first().click();
+  await shot(page, 'github-connect', page.getByRole('button', { name: 'Continue to GitHub' }));
+  await connectGitHubApp(page, gw, 'you');
 
   const claude = new Assistant(gw, 'Claude');
   await claude.register();
@@ -67,4 +85,5 @@ test('connect accounts and assistants, then read the audit log', async ({ page, 
 
   await invite(page, gw, 'partner@example.com');
   await shot(page, 'household', page.locator('input[readonly]'));
+});
 });

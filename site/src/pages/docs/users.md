@@ -64,7 +64,7 @@ days, emailed if SMTP is set up and always shown on the page so you can send it 
   <figcaption>People, after creating an invite</figcaption>
 </figure>
 
-Each member connects their own Google accounts and GitHub token, approves their own
+Each member connects their own Google accounts and GitHub, approves their own
 assistants, and has their own Activity page. The owner can remove a member, which deletes
 their connected accounts and cuts off their assistants, but can't read their calls:
 audit rows hold arguments such as mail searches. Give a member a stricter policy with

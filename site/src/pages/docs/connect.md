@@ -5,7 +5,8 @@ lede: Each assistant adds the gateway as a custom connector, registers itself, a
 ---
 
 Your connector URL is `PUBLIC_URL` followed by `/mcp`, for example
-`https://yourname-assistant-gateway.fly.dev/mcp`.
+`https://yourname-assistant-gateway.fly.dev/mcp`. **Home** shows it in the Assistants
+panel with a **Copy** button.
 
 ## The consent page
 
@@ -42,6 +43,14 @@ chat to connect to an MCP URL.
 
 **Home → Assistants → Disconnect** revokes every token that assistant holds.
 It has to be added and approved again to come back.
+
+## Activity
+
+Every call lands on **Activity**: when, which assistant, the tool and its arguments, and
+what policy did (allowed, masked, withheld or denied), with a chart of calls over time.
+Filter by assistant, result, time range or text, and **Export JSONL** to download the
+filtered rows. Each person sees only their own assistants'
+calls.
 
 <figure>
   <img src="/screenshots/audit.png" alt="Activity page listing whoami, search_mail, list_events and list_prs calls from Claude" width="1200" />
