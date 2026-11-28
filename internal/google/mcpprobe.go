@@ -54,7 +54,10 @@ type ProbeCallResult struct {
 	IsError bool     `json:"is_error,omitempty"`
 	Error   string   `json:"error,omitempty"` // protocol error, or the text of an error result
 	Keys    []string `json:"keys,omitempty"`  // top-level keys of structured content
-	Bytes   int      `json:"bytes"`           // size of the result, to judge paging
+	// Omitted is Google's omittedContent note, which says what it left out
+	// of a result (and why); it is cut short in case it quotes content.
+	Omitted string `json:"omitted,omitempty"`
+	Bytes   int    `json:"bytes"` // size of the result, to judge paging
 }
 
 // ProbeMCP connects to endpoint (e.g. https://gmailmcp.googleapis.com/mcp/v1)
@@ -117,6 +120,10 @@ func (a *Account) ProbeMCP(ctx context.Context, endpoint string, calls []ProbeCa
 					res.Keys = append(res.Keys, k)
 				}
 				slices.Sort(res.Keys)
+				if o, ok := m["omittedContent"]; ok {
+					b, _ := json.Marshal(o)
+					res.Omitted = ends(string(b), 300, 0)
+				}
 			}
 		}
 		r.Calls = append(r.Calls, res)
@@ -124,9 +131,15 @@ func (a *Account) ProbeMCP(ctx context.Context, endpoint string, calls []ProbeCa
 	return r
 }
 
-// errorRecorder keeps the body of every non-2xx response (Google puts the
-// reason, such as a disabled API or a missing scope, there) and passes the
-// response on unchanged.
+// errorRecorder notes every non-2xx response: status, response headers,
+// the MCP request headers we sent, and the start and end of the body (Google
+// puts reasons such as a disabled API or a missing scope there).
+//
+// Google's Workspace MCP servers send JSON-RPC results under 4xx statuses:
+// a full tools/list under 403 when the MCP API isn't enabled in the project,
+// and tool error results (isError) under 400. The MCP client drops any
+// non-2xx response, so the probe passes such a response on as 200 (and says
+// so) to see the result.
 type errorRecorder struct {
 	base http.RoundTripper
 	mu   sync.Mutex
@@ -138,14 +151,56 @@ func (e *errorRecorder) RoundTrip(req *http.Request) (*http.Response, error) {
 	if err != nil || resp.StatusCode < 300 {
 		return resp, err
 	}
-	b, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+	b, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	resp.Body.Close()
 	resp.Body = io.NopCloser(bytes.NewReader(b))
+	note := fmt.Sprintf("%s %s: %d; sent %s; headers %s; body %s", req.Method, req.URL.Path, resp.StatusCode,
+		mcpHeaders(req.Header), responseHeaders(resp.Header), ends(strings.TrimSpace(string(b)), 400, 800))
+	var rpc struct {
+		Result json.RawMessage `json:"result"`
+	}
+	if resp.StatusCode < 500 && json.Unmarshal(b, &rpc) == nil && len(rpc.Result) > 0 {
+		resp.StatusCode, resp.Status = http.StatusOK, "200 OK"
+		note += " (carried a JSON-RPC result, so the probe used it as 200)"
+	}
 	e.mu.Lock()
-	e.errs = append(e.errs, fmt.Sprintf("%s %s: %d %s; www-authenticate=%q", req.Method, req.URL.Path, resp.StatusCode,
-		strings.TrimSpace(string(b)), resp.Header.Get("WWW-Authenticate")))
+	e.errs = append(e.errs, note)
 	e.mu.Unlock()
 	return resp, nil
+}
+
+// mcpHeaders shows the MCP-specific request headers, which change after
+// initialize (protocol version, session ID).
+func mcpHeaders(h http.Header) string {
+	var out []string
+	for k, v := range h {
+		if strings.HasPrefix(strings.ToLower(k), "mcp-") || k == "Accept" || k == "Content-Type" {
+			out = append(out, k+"="+strings.Join(v, ","))
+		}
+	}
+	slices.Sort(out)
+	return "[" + strings.Join(out, " ") + "]"
+}
+
+// responseHeaders shows response headers except cookies.
+func responseHeaders(h http.Header) string {
+	var out []string
+	for k, v := range h {
+		if k == "Set-Cookie" {
+			continue
+		}
+		out = append(out, k+"="+strings.Join(v, ","))
+	}
+	slices.Sort(out)
+	return "[" + strings.Join(out, " ") + "]"
+}
+
+// ends keeps the first head and last tail bytes of s.
+func ends(s string, head, tail int) string {
+	if len(s) <= head+tail {
+		return s
+	}
+	return s[:head] + fmt.Sprintf(" …(%d bytes)… ", len(s)-head-tail) + s[len(s)-tail:]
 }
 
 func grantedScopeNames(a *Account) []string {
@@ -160,18 +215,27 @@ func grantedScopeNames(a *Account) []string {
 func inputNames(schema any) []string {
 	b, _ := json.Marshal(schema)
 	var s struct {
-		Properties map[string]any `json:"properties"`
-		Required   []string       `json:"required"`
+		Properties map[string]struct {
+			Enum  []any `json:"enum"`
+			Items struct {
+				Enum []any `json:"enum"`
+			} `json:"items"`
+		} `json:"properties"`
+		Required []string `json:"required"`
 	}
 	if json.Unmarshal(b, &s) != nil {
 		return nil
 	}
 	var out []string
-	for k := range s.Properties {
+	for k, p := range s.Properties {
+		name := k
 		if slices.Contains(s.Required, k) {
-			k += "*"
+			name += "*"
 		}
-		out = append(out, k)
+		if e := append(p.Enum, p.Items.Enum...); len(e) > 0 {
+			name += "=" + strings.Trim(fmt.Sprint(e), "[]")
+		}
+		out = append(out, name)
 	}
 	slices.Sort(out)
 	return out
