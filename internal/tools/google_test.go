@@ -190,3 +190,47 @@ func TestFindByIDTriesEachAccount(t *testing.T) {
 		t.Fatalf("real failures should surface: %v", err)
 	}
 }
+
+func TestForServiceSkipsAccountsWithoutTheService(t *testing.T) {
+	ctx := context.Background()
+	kr, _ := secrets.NewKeyring("k")
+	st, err := connections.Open(filepath.Join(t.TempDir(), "c.db"), kr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	gmailOnly := "https://www.googleapis.com/auth/gmail.readonly"
+	both := gmailOnly + " https://www.googleapis.com/auth/calendar.events.readonly"
+	for e, scopes := range map[string]string{"me@gmail.com": gmailOnly, "work@example.com": both} {
+		if _, err := st.Save("u", google.Provider, e, scopes, []byte(`{"access_token":"x","refresh_token":"y"}`)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	g := google.New("id", "secret", "http://localhost/cb", st)
+	g.AccountURL = "https://gw/account"
+	d := &Deps{Google: g}
+	c := caller{UserID: "u", Profile: &policy.Profile{}}
+
+	accts, err := pickAccounts(ctx, d, c, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	can, skipped, err := forService(accts, google.Calendar)
+	if err != nil || emails(can) != "work@example.com" || !strings.HasPrefix(skipped["me@gmail.com"], "scope_not_granted") {
+		t.Fatalf("can=%s skipped=%v err=%v", emails(can), skipped, err)
+	}
+	if can, skipped, err := forService(accts, google.Gmail); err != nil || len(can) != 2 || len(skipped) != 0 {
+		t.Fatalf("gmail: %d %v %v", len(can), skipped, err)
+	}
+
+	// Asking one account for a service it didn't allow says how to add it.
+	one, _ := pickAccounts(ctx, d, c, "me@gmail.com")
+	_, _, err = forService(one, google.Calendar)
+	if !errors.Is(err, google.ErrNotGranted) || !strings.Contains(err.Error(), "Add Calendar") || !strings.Contains(err.Error(), "https://gw/account") {
+		t.Fatalf("one account: %v", err)
+	}
+
+	if got := withSkipped(nil, skipped, "next"); got != nil {
+		t.Fatalf("later pages repeat skipped accounts: %v", got)
+	}
+}

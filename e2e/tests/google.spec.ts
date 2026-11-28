@@ -84,3 +84,44 @@ test('an expired Google grant asks to reconnect, and reconnecting fixes it', asy
   await expect(page.getByText('needs reconnecting')).toHaveCount(0);
   expect((await claude.ok('list_events', { ...week(), account: 'expiring@gmail.example' })).items.length).toBeGreaterThan(0);
 });
+
+test('choosing services, partial grants at Google, and adding a service later', async ({ page, gw }) => {
+  await setupOwner(page, gw);
+  // Calendar left off in the gateway's chooser: Google is never asked for it.
+  await connectGoogle(page, gw, 'personal@gmail.example', { off: ['Calendar'], heading: 'Gmail' });
+  const personal = page.getByRole('row', { name: /personal@gmail\.example/ });
+  await expect(personal.getByRole('link', { name: 'Add Calendar' })).toBeVisible();
+  await expect(personal.getByText('not allowed')).toHaveCount(0);
+
+  // Calendar asked for, but unticked on Google's consent screen.
+  await connectGoogle(page, gw, 'work@gmail.example', { untick: ['calendar.events.readonly'], heading: 'Gmail' });
+  const work = page.getByRole('row', { name: /work@gmail\.example/ });
+  await expect(work.getByText('Calendar not allowed at Google')).toBeVisible();
+
+  const claude = new Assistant(gw);
+  await claude.connect(page);
+  expect((await claude.ok('search_mail', { query: 'lunch' })).items).toHaveLength(2);
+  const none = await claude.call('list_events', week());
+  expect(none.isError).toBe(true);
+  expect(none.text).toContain('has allowed Calendar access');
+  const one = await claude.call('list_events', { ...week(), account: 'work@gmail.example' });
+  expect(one.text).toContain("work@gmail.example hasn't given the gateway Calendar access");
+  expect(one.text).toContain(gw.url + '/account');
+  const me = await claude.ok('whoami');
+  expect(me.connectors.google.accounts).toContainEqual(
+    expect.objectContaining({ email: 'work@gmail.example', access: ['gmail'], not_allowed: ['calendar'] }));
+
+  // Add Calendar asks Google for just Calendar; Gmail stays granted.
+  await page.goto(gw.url + '/account');
+  await work.getByRole('link', { name: 'Add Calendar' }).click();
+  await expect(page.getByLabel('Google account')).toHaveValue('work@gmail.example');
+  await expect(page.getByRole('checkbox')).toHaveCount(1);
+  await expect(page.getByLabel('Allow calendar.events.readonly')).toBeChecked();
+  await page.getByRole('button', { name: 'Continue' }).click();
+  await expect(page.getByRole('cell', { name: /^Gmail and Calendar work@gmail\.example/ })).toBeVisible();
+  await expect(work.getByText('not allowed')).toHaveCount(0);
+
+  const evs = await claude.ok('list_events', week());
+  expect(evs.items.every((e: { account: string }) => e.account === 'work@gmail.example')).toBe(true);
+  expect(evs.account_errors['personal@gmail.example']).toContain('scope_not_granted');
+});

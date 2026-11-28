@@ -85,6 +85,13 @@ on the code.
   `google.ReconnectError` (a message for the assistant naming `/account`), whoami shows
   `needs_reconnect`, and `/account` offers Reconnect (`/account/google?account=` sets
   `login_hint`). Connecting the account again clears the mark.
+  Services (`services.go`): users pick Gmail and/or Calendar on `/account/google` (the
+  "google" page) and the gateway asks only for those read scopes, with
+  `include_granted_scopes`. Google lets users untick scopes, so `Granted(scopes)` decides
+  what an account can serve; `connections.requested` records what was asked, and `/account`
+  shows "<Service> not allowed" plus an "Add <Service>" link (`?account=&services=`).
+  `Account.Need` fails fast with `ScopeError`; fan-outs skip such accounts and report them in
+  `account_errors` as `scope_not_granted`; whoami lists `access`/`not_allowed`.
 - `internal/connections`: connected upstream accounts in `/data/connections.db`, per
   `user_id` (Google accounts, GitHub tokens). Secrets are
   sealed by `internal/secrets` (AES-GCM, key from `GATEWAY_ENCRYPTION_KEY` via HKDF, key ID in

@@ -6,7 +6,10 @@
 // It prints one JSON line with the addresses it bound, then serves:
 //
 //   - /google/auth, /google/token: Google OAuth. The consent page asks which
-//     address to "sign in" as (prefilled from login_hint); tokens are
+//     address to "sign in" as (prefilled from login_hint) and, like Google's
+//     granular consent, shows a ticked checkbox per requested scope that the
+//     user can untick. Grants add up per address (include_granted_scopes),
+//     and the token's "scope" lists what that address granted. Tokens are
 //     "g-<address>". Access tokens for expiring* addresses are already
 //     stale, and POST /_google/revoke?email=<address> makes Google refuse
 //     that address's refresh token (invalid_grant) until it is connected again.
@@ -32,6 +35,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -114,7 +118,10 @@ var chooser = template.Must(template.New("c").Parse(`<!doctype html><title>Fake 
 <form method="get" action="/google/auth/done">
 <input type="hidden" name="redirect_uri" value="{{.Redirect}}"><input type="hidden" name="state" value="{{.State}}">
 <label>Google account <input name="email" type="email" value="{{.Hint}}" required></label>
-<button>Continue</button></form>`))
+{{range .Scopes}}<label><input type="checkbox" name="scope" value="{{.}}" checked> Allow {{.}}</label>
+{{end}}<button>Continue</button></form>`))
+
+const scopePrefix = "https://www.googleapis.com/auth/"
 
 func googleAuth(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
@@ -122,7 +129,25 @@ func googleAuth(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "gateway must ask for offline access", 400)
 		return
 	}
-	chooser.Execute(w, map[string]string{"Redirect": q.Get("redirect_uri"), "State": q.Get("state"), "Hint": q.Get("login_hint")})
+	var scopes []string
+	for _, sc := range strings.Fields(q.Get("scope")) {
+		if sc != "openid" && sc != "email" && sc != "profile" {
+			scopes = append(scopes, strings.TrimPrefix(sc, scopePrefix))
+		}
+	}
+	chooser.Execute(w, map[string]any{"Redirect": q.Get("redirect_uri"), "State": q.Get("state"), "Hint": q.Get("login_hint"), "Scopes": scopes})
+}
+
+// granted holds the scopes each address has granted, added to on every
+// consent the way include_granted_scopes does.
+var granted = map[string][]string{}
+
+func grantedScopes(acct string) string {
+	out := []string{"openid", "email", "profile"}
+	for _, s := range granted[acct] {
+		out = append(out, scopePrefix+s)
+	}
+	return strings.Join(out, " ")
 }
 
 // revoked holds accounts whose refresh tokens Google now refuses, like a
@@ -139,9 +164,15 @@ func googleToken(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, `{"error":"invalid_grant"}`, 400)
 			return
 		}
-		acct = string(b)
+		var ticked string
+		acct, ticked, _ = strings.Cut(string(b), "\n")
 		mu.Lock()
 		delete(revoked, acct) // a new grant works again
+		for _, sc := range strings.Fields(ticked) {
+			if !slices.Contains(granted[acct], sc) {
+				granted[acct] = append(granted[acct], sc)
+			}
+		}
 		mu.Unlock()
 	case "refresh_token":
 		acct = strings.TrimPrefix(r.PostForm.Get("refresh_token"), "gr-")
@@ -164,8 +195,11 @@ func googleToken(w http.ResponseWriter, r *http.Request) {
 	if strings.HasPrefix(acct, "expiring") {
 		expires = 1
 	}
+	mu.Lock()
+	scope := grantedScopes(acct)
+	mu.Unlock()
 	writeJSON(w, map[string]any{"access_token": "g-" + acct, "refresh_token": "gr-" + acct,
-		"token_type": "Bearer", "expires_in": expires, "scope": "gmail.readonly calendar.readonly"})
+		"token_type": "Bearer", "expires_in": expires, "scope": scope})
 }
 
 func withGoogle(h func(http.ResponseWriter, *http.Request, string)) http.HandlerFunc {
@@ -378,7 +412,7 @@ func googleAuthDone(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	v := u.Query()
-	v.Set("code", base64.RawURLEncoding.EncodeToString([]byte(strings.ToLower(q.Get("email")))))
+	v.Set("code", base64.RawURLEncoding.EncodeToString([]byte(strings.ToLower(q.Get("email"))+"\n"+strings.Join(q["scope"], " "))))
 	v.Set("state", q.Get("state"))
 	u.RawQuery = v.Encode()
 	http.Redirect(w, r, u.String(), http.StatusFound)

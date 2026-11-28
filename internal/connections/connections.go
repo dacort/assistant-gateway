@@ -26,12 +26,18 @@ type Connection struct {
 	Account  string // the upstream identity, e.g. an email address
 	Name     string // display name from the upstream, if it gave one
 	Scopes   string // space separated, as granted
-	Default  bool   // used when a tool call names no account
+	// Requested is what the user asked the upstream for (provider-specific;
+	// Google stores service names). Empty for connections made before users
+	// could choose. Comparing it with Scopes shows a partial grant.
+	Requested string
+	Default   bool // used when a tool call names no account
 	// NeedsReconnect is set when the upstream refused the stored credential
 	// (Google's invalid_grant); connecting the account again clears it.
 	NeedsReconnect bool
 	CreatedAt      time.Time
 	UpdatedAt      time.Time
+	// New is set by Save when it created the row; it isn't stored.
+	New bool
 }
 
 type Store struct {
@@ -47,6 +53,7 @@ CREATE TABLE IF NOT EXISTS connections (
   account TEXT NOT NULL COLLATE NOCASE,
   name TEXT NOT NULL DEFAULT '',
   scopes TEXT NOT NULL,
+  requested TEXT NOT NULL DEFAULT '',
   is_default INTEGER NOT NULL DEFAULT 0,
   needs_reconnect INTEGER NOT NULL DEFAULT 0,
   secret BLOB NOT NULL,
@@ -70,7 +77,8 @@ func migrate(db *sql.DB) error {
 	if exists == 1 {
 		// Before any rebuild, so the copy below can always carry names over.
 		if err := sqlitedb.AddColumns(db, sqlitedb.Col("connections", "name", "TEXT NOT NULL DEFAULT ''"),
-			sqlitedb.Col("connections", "needs_reconnect", "INTEGER NOT NULL DEFAULT 0")); err != nil {
+			sqlitedb.Col("connections", "needs_reconnect", "INTEGER NOT NULL DEFAULT 0"),
+			sqlitedb.Col("connections", "requested", "TEXT NOT NULL DEFAULT ''")); err != nil {
 			return err
 		}
 	}
@@ -134,10 +142,11 @@ func (s *Store) Save(userID, provider, account, scopes string, secret []byte) (*
 	defer tx.Rollback()
 
 	var id string
+	created := false
 	err = tx.QueryRow(`SELECT id FROM connections WHERE user_id = ? AND provider = ? AND account = ?`, userID, provider, account).Scan(&id)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		id = newID()
+		id, created = newID(), true
 		var n int
 		if err := tx.QueryRow(`SELECT COUNT(*) FROM connections WHERE user_id = ? AND provider = ?`, userID, provider).Scan(&n); err != nil {
 			return nil, err
@@ -165,7 +174,11 @@ func (s *Store) Save(userID, provider, account, scopes string, secret []byte) (*
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
-	return s.Get(id)
+	c, err := s.Get(id)
+	if c != nil {
+		c.New = created
+	}
+	return c, err
 }
 
 // UpdateSecret re-seals a credential, e.g. after the upstream rotated it.
@@ -195,12 +208,12 @@ func (s *Store) Secret(id string) ([]byte, error) {
 	return s.keys.Open(sealed, []byte(id))
 }
 
-const cols = `id, user_id, provider, account, name, scopes, is_default, needs_reconnect, created_at, updated_at`
+const cols = `id, user_id, provider, account, name, scopes, requested, is_default, needs_reconnect, created_at, updated_at`
 
 func scan(row interface{ Scan(...any) error }) (*Connection, error) {
 	var c Connection
 	var created, updated string
-	if err := row.Scan(&c.ID, &c.UserID, &c.Provider, &c.Account, &c.Name, &c.Scopes, &c.Default, &c.NeedsReconnect, &created, &updated); err != nil {
+	if err := row.Scan(&c.ID, &c.UserID, &c.Provider, &c.Account, &c.Name, &c.Scopes, &c.Requested, &c.Default, &c.NeedsReconnect, &created, &updated); err != nil {
 		return nil, err
 	}
 	c.CreatedAt, _ = time.Parse(time.RFC3339, created)
@@ -253,6 +266,18 @@ func (s *Store) Adopt(ownerID string) error {
 func (s *Store) DeleteUser(userID string) error {
 	_, err := s.db.Exec(`DELETE FROM connections WHERE user_id = ?`, userID)
 	return err
+}
+
+// SetRequested records what the user asked the upstream for.
+func (s *Store) SetRequested(id, requested string) error {
+	res, err := s.db.Exec(`UPDATE connections SET requested = ?, updated_at = ? WHERE id = ?`, requested, now(), id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 // MarkNeedsReconnect records that the upstream no longer accepts the

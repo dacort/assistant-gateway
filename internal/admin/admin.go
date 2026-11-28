@@ -11,10 +11,13 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"net/http"
+	"net/url"
+	"strings"
 	"time"
 
 	"github.com/dacort/assistant-gateway/internal/approval"
 	"github.com/dacort/assistant-gateway/internal/audit"
+	"github.com/dacort/assistant-gateway/internal/connections"
 	"github.com/dacort/assistant-gateway/internal/github"
 	"github.com/dacort/assistant-gateway/internal/google"
 	"github.com/dacort/assistant-gateway/internal/login"
@@ -178,7 +181,7 @@ func (a *Admin) renderAccount(w http.ResponseWriter, r *http.Request, status int
 			errMsg = err.Error()
 		}
 		for _, c := range accts {
-			v.GoogleAccounts = append(v.GoogleAccounts, web.GoogleAccount{ID: c.ID, Account: c.Account, Name: c.Name, Default: c.Default, Connected: c.CreatedAt, NeedsReconnect: c.NeedsReconnect})
+			v.GoogleAccounts = append(v.GoogleAccounts, googleAccountView(c))
 		}
 	}
 	if a.GitHub != nil {
@@ -225,19 +228,118 @@ func (a *Admin) githubDisconnect(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/account", http.StatusSeeOther)
 }
 
+// googleAccountView describes a connected account for the account page:
+// which services it granted, which the user asked for but unticked at
+// Google, and links to add the rest one at a time.
+func googleAccountView(c connections.Connection) web.GoogleAccount {
+	granted := google.Granted(c.Scopes)
+	v := web.GoogleAccount{ID: c.ID, Account: c.Account, Name: c.Name, Default: c.Default, Connected: c.CreatedAt,
+		NeedsReconnect: c.NeedsReconnect, Granted: labels(granted),
+		NotGranted: labels(google.Missing(google.Requested(c.Requested), granted))}
+	for _, s := range google.Missing(google.Services, granted) {
+		v.Add = append(v.Add, web.GoogleAdd{Label: s.Label(),
+			URL: "/account/google?account=" + url.QueryEscape(c.Account) + "&services=" + string(s)})
+	}
+	return v
+}
+
+func labels(svcs []google.Service) []string {
+	var out []string
+	for _, s := range svcs {
+		out = append(out, s.Label())
+	}
+	return out
+}
+
 const stateCookie = "gw_google_state"
 
+// googleStart sends the user to Google asking for the services they chose,
+// and only those. With services=… (or one <service>=read field per service
+// from the chooser) it redirects; reconnecting an account that Google
+// stopped accepting asks again for what it asked before; otherwise it shows
+// the chooser.
 func (a *Admin) googleStart(w http.ResponseWriter, r *http.Request) {
 	if a.Google == nil {
 		http.Error(w, "Google is not configured on this gateway", http.StatusNotFound)
 		return
 	}
+	me := login.UserFrom(r.Context())
+	q := r.URL.Query()
+	hint := strings.TrimSpace(q.Get("account"))
+	var existing *connections.Connection
+	if hint != "" {
+		accts, err := a.Google.List(r.Context(), me.ID)
+		if err != nil {
+			http.Error(w, err.Error(), 500)
+			return
+		}
+		for i := range accts {
+			if strings.EqualFold(accts[i].Account, hint) {
+				existing = &accts[i]
+			}
+		}
+	}
+
+	var svcs []google.Service
+	chose := q.Has("services")
+	if chose {
+		var err error
+		if svcs, err = google.ParseServices(q.Get("services")); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+	}
+	for _, s := range google.Services {
+		if q.Has(string(s)) {
+			chose = true
+			if q.Get(string(s)) == "read" {
+				svcs = append(svcs, s)
+			}
+		}
+	}
+	if !chose && existing != nil && existing.NeedsReconnect {
+		svcs, chose = google.Requested(existing.Requested), true
+	}
+	if !chose || len(svcs) == 0 {
+		msg := ""
+		if chose {
+			msg = "Pick at least one service to continue."
+		}
+		a.render(w, r, http.StatusOK, "google", "Connect Google", msg, googleChooser(existing))
+		return
+	}
+
 	b := make([]byte, 24)
 	_, _ = rand.Read(b)
 	state := base64.RawURLEncoding.EncodeToString(b)
-	http.SetCookie(w, &http.Cookie{Name: stateCookie, Value: state, Path: GoogleCallbackPath, MaxAge: 600,
+	// What was asked for rides along with the state, so the callback can
+	// record it and show a partial grant later.
+	http.SetCookie(w, &http.Cookie{Name: stateCookie, Value: state + "." + google.JoinServices(svcs), Path: GoogleCallbackPath, MaxAge: 600,
 		HttpOnly: true, Secure: a.Secure, SameSite: http.SameSiteLaxMode})
-	http.Redirect(w, r, a.Google.AuthURL(state, r.URL.Query().Get("account")), http.StatusFound)
+	http.Redirect(w, r, a.Google.AuthURL(state, hint, svcs), http.StatusFound)
+}
+
+var serviceDescriptions = map[google.Service]string{
+	google.Gmail:    "Search and read mail",
+	google.Calendar: "See events on your main calendar",
+}
+
+func googleChooser(existing *connections.Connection) web.GoogleConnectView {
+	var v web.GoogleConnectView
+	var granted []google.Service
+	if existing != nil {
+		v.Account = existing.Account
+		granted = google.Granted(existing.Scopes)
+	}
+	for _, s := range google.Services {
+		has := false
+		for _, g := range granted {
+			has = has || g == s
+		}
+		v.Services = append(v.Services, web.GoogleServiceChoice{Name: string(s), Label: s.Label(),
+			Description: serviceDescriptions[s], Read: true, Granted: has})
+	}
+	return v
 }
 
 func (a *Admin) googleCallback(w http.ResponseWriter, r *http.Request) {
@@ -246,7 +348,11 @@ func (a *Admin) googleCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c, err := r.Cookie(stateCookie)
-	if err != nil || subtle.ConstantTimeCompare([]byte(c.Value), []byte(r.URL.Query().Get("state"))) != 1 {
+	var state, asked string
+	if err == nil {
+		state, asked, _ = strings.Cut(c.Value, ".")
+	}
+	if err != nil || subtle.ConstantTimeCompare([]byte(state), []byte(r.URL.Query().Get("state"))) != 1 {
 		http.Error(w, "state mismatch; start again from your account page", http.StatusBadRequest)
 		return
 	}
@@ -254,9 +360,14 @@ func (a *Admin) googleCallback(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Google returned error: "+e, http.StatusBadRequest)
 		return
 	}
+	requested, err := google.ParseServices(asked)
+	if err != nil {
+		http.Error(w, "start again from your account page", http.StatusBadRequest)
+		return
+	}
 	// The account is connected for whoever is signed in; the state cookie
 	// ties the callback to the browser that started the flow.
-	if _, err := a.Google.Exchange(r.Context(), login.UserFrom(r.Context()).ID, r.URL.Query().Get("code")); err != nil {
+	if _, err := a.Google.Exchange(r.Context(), login.UserFrom(r.Context()).ID, r.URL.Query().Get("code"), requested); err != nil {
 		http.Error(w, "connecting Google failed: "+err.Error(), http.StatusBadGateway)
 		return
 	}

@@ -69,7 +69,9 @@ stands in for your address.
 2. Under **APIs & Services → Library**, enable the **Gmail API** and the **Google Calendar API**.
 3. Under **APIs & Services → OAuth consent screen**:
    - User type: **External**.
-   - Add the scopes `gmail.readonly` and `calendar.readonly`.
+   - Add the scopes `gmail.readonly` and `calendar.events.readonly`. Users choose which
+     of Gmail and Calendar to share when they connect an account, and the gateway only
+     asks Google for those.
    - Add every Google account you plan to connect as a test user.
 4. Under **APIs & Services → Credentials**, choose **Create credentials → OAuth client ID**:
    - Application type: **Web application**.
