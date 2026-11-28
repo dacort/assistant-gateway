@@ -320,8 +320,8 @@ func (a *Admin) googleStart(w http.ResponseWriter, r *http.Request) {
 }
 
 var serviceDescriptions = map[google.Service]string{
-	google.Gmail:    "Search and read your mail. Sign-in codes and security alerts stay filtered.",
-	google.Calendar: "See events on your main calendar.",
+	google.Gmail:    "Search and read mail",
+	google.Calendar: "See events on your main calendar",
 }
 
 func googleChooser(existing *connections.Connection) web.GoogleConnectView {

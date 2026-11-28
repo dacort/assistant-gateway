@@ -1,7 +1,7 @@
 {{define "page"}}{{template "app" .}}{{end}}
 {{define "content"}}{{with .Data}}
-<header class="ph"><h1>{{if .Account}}Add access for {{.Account}}{{else}}Connect a Google account{{end}}</h1>
-<p class="sub">Choose what assistants can read. Google only asks you about what you pick here, and you can add the rest later.</p></header>
+<header class="ph"><h1>{{if .Account}}Add access for {{.Account}}{{else}}Connect Google{{end}}</h1>
+<p class="sub">Choose what assistants can read. You can add more later.</p></header>
 <form class="panel narrow" method="get" action="/account/google">
 {{with .Account}}<input type="hidden" name="account" value="{{.}}">{{end}}
 <div class="wrap"><table class="list">
@@ -13,5 +13,4 @@
 </table></div>
 <div class="panel-f actions"><a class="btn ghost" href="/account">Cancel</a><button class="btn primary">Continue to Google</button></div>
 </form>
-<p class="sub">Assistants can't change anything in your mail or calendar yet. On Google's screen, leave every box you picked ticked; anything you untick stays off.</p>
 {{end}}{{end}}
