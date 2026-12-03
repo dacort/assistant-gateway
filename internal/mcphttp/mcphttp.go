@@ -12,6 +12,9 @@
 package mcphttp
 
 import (
+	"bufio"
+	"encoding/json"
+	"io"
 	"log/slog"
 	"net/http"
 	"regexp"
@@ -21,6 +24,8 @@ import (
 
 // Stateless is the first protocol version served by the stateless handler.
 const Stateless = "2026-07-28"
+
+const maxInitializeLogBytes = 64 << 10
 
 // Versions are dates, so string order is release order. Anything else goes
 // to the stateful handler, which rejects unsupported versions with a 400;
@@ -39,6 +44,70 @@ func New(server *mcp.Server, logger *slog.Logger) http.Handler {
 		}
 		stateful.ServeHTTP(w, r)
 	})
+}
+
+// LogRequests logs transport metadata and legacy initialize client details.
+func LogRequests(logger *slog.Logger, next http.Handler) http.Handler {
+	if logger == nil {
+		logger = slog.Default()
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		version := r.Header.Get("MCP-Protocol-Version")
+		args := []any{
+			"http_method", r.Method,
+			"protocol_version", version,
+			"mcp_method", r.Header.Get("Mcp-Method"),
+			"has_session", r.Header.Get("Mcp-Session-Id") != "",
+			"user_agent", r.UserAgent(),
+		}
+		if r.Method == http.MethodPost && !UsesStateless(version) && r.Body != nil {
+			reader := bufio.NewReaderSize(r.Body, maxInitializeLogBytes+1)
+			body, err := reader.Peek(maxInitializeLogBytes + 1)
+			r.Body = &bufferedBody{Reader: reader, Closer: r.Body}
+			if err != nil && err != io.EOF {
+				r.Body = &bufferedBody{
+					Reader: io.MultiReader(io.LimitReader(reader, int64(reader.Buffered())), &readError{err: err}, reader),
+					Closer: r.Body,
+				}
+			}
+			if err == io.EOF {
+				var request struct {
+					Method string `json:"method"`
+					Params struct {
+						ProtocolVersion string `json:"protocolVersion"`
+						ClientInfo      struct {
+							Name    string `json:"name"`
+							Version string `json:"version"`
+						} `json:"clientInfo"`
+					} `json:"params"`
+				}
+				if json.Unmarshal(body, &request) == nil && request.Method == "initialize" {
+					args = append(args,
+						"client_protocol_version", request.Params.ProtocolVersion,
+						"client_name", request.Params.ClientInfo.Name,
+						"client_version", request.Params.ClientInfo.Version,
+					)
+				}
+			}
+		}
+		logger.InfoContext(r.Context(), "MCP request", args...)
+		next.ServeHTTP(w, r)
+	})
+}
+
+type bufferedBody struct {
+	io.Reader
+	io.Closer
+}
+
+type readError struct {
+	err error
+}
+
+func (r *readError) Read([]byte) (int, error) {
+	err := r.err
+	r.err = io.EOF
+	return 0, err
 }
 
 // UsesStateless reports whether a request with this MCP-Protocol-Version

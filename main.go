@@ -195,7 +195,7 @@ func run(log *slog.Logger) error {
 	protected := auth.RequireBearerToken(oauth.VerifyToken, &auth.RequireBearerTokenOptions{
 		ResourceMetadataURL: prmURL,
 		Scopes:              []string{oauthserver.Scope},
-	})(mcpHandler)
+	})(mcphttp.LogRequests(log, mcpHandler))
 
 	mux := http.NewServeMux()
 	mux.Handle("/mcp", protected)
