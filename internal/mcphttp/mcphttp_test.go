@@ -2,6 +2,7 @@ package mcphttp
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -10,7 +11,10 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
+	"unicode/utf8"
 
+	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -129,34 +133,75 @@ func TestLogRequests(t *testing.T) {
 	}
 }
 
-type failingBody struct {
-	closed bool
-	read   bool
-}
+type failingBody struct{ closed bool }
 
-func (b *failingBody) Read(p []byte) (int, error) {
-	if b.read {
-		return 0, io.EOF
+func (b *failingBody) Read([]byte) (int, error) { return 0, errors.New("body read failed") }
+func (b *failingBody) Close() error             { b.closed = true; return nil }
+
+func TestLogRequestsRejectsUnreadableBody(t *testing.T) {
+	req := httptest.NewRequest(http.MethodPost, "/mcp", nil)
+	req.Body = &failingBody{}
+	handler := LogRequests(slog.New(slog.NewJSONHandler(io.Discard, nil)), http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Error("downstream handler called with an unreadable body")
+	}))
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400", rec.Code)
 	}
-	b.read = true
-	return copy(p, "partial"), errors.New("body read failed")
 }
-func (b *failingBody) Close() error { b.closed = true; return nil }
 
-func TestLogRequestsPreservesBodyErrorsAndClose(t *testing.T) {
-	body := &failingBody{}
+func TestLogRequestsKeepsBodyCloser(t *testing.T) {
+	body := &closeTracker{Reader: strings.NewReader("{}")}
 	req := httptest.NewRequest(http.MethodPost, "/mcp", nil)
 	req.Body = body
 	handler := LogRequests(slog.New(slog.NewJSONHandler(io.Discard, nil)), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if got, err := io.ReadAll(r.Body); string(got) != "partial" || err == nil || err.Error() != "body read failed" {
-			t.Errorf("body = %q, error = %v", got, err)
-		}
-		if err := r.Body.Close(); err != nil {
-			t.Fatal(err)
-		}
+		r.Body.Close()
 	}))
 	handler.ServeHTTP(httptest.NewRecorder(), req)
 	if !body.closed {
 		t.Fatal("original body was not closed")
+	}
+}
+
+type closeTracker struct {
+	io.Reader
+	closed bool
+}
+
+func (c *closeTracker) Close() error { c.closed = true; return nil }
+
+func TestLogRequestsCaller(t *testing.T) {
+	var logs bytes.Buffer
+	verify := func(context.Context, string, *http.Request) (*auth.TokenInfo, error) {
+		return &auth.TokenInfo{UserID: "u1", Expiration: time.Now().Add(time.Hour),
+			Extra: map[string]any{"client_id": "cid", "client_name": "Claude"}}, nil
+	}
+	handler := auth.RequireBearerToken(verify, nil)(LogRequests(slog.New(slog.NewJSONHandler(&logs, nil)),
+		http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})))
+	req := httptest.NewRequest(http.MethodGet, "/mcp", nil)
+	req.Header.Set("Authorization", "Bearer token")
+	req.Header.Set("User-Agent", strings.Repeat("a", 500))
+	handler.ServeHTTP(httptest.NewRecorder(), req)
+	var entry map[string]any
+	if err := json.Unmarshal(bytes.TrimSpace(logs.Bytes()), &entry); err != nil {
+		t.Fatal(err)
+	}
+	if entry["user_id"] != "u1" || entry["oauth_client"] != "Claude" {
+		t.Errorf("missing caller: %v", entry)
+	}
+	if ua, _ := entry["user_agent"].(string); len(ua) > 210 {
+		t.Errorf("user agent not clipped: %d bytes", len(ua))
+	}
+}
+
+func TestClip(t *testing.T) {
+	if got := clip("short"); got != "short" {
+		t.Errorf("clip(short) = %q", got)
+	}
+	// A multi-byte rune straddling the cut must not leave invalid UTF-8.
+	got := clip(strings.Repeat("a", 199) + "é" + "tail")
+	if !utf8.ValidString(got) || !strings.HasSuffix(got, "…") {
+		t.Errorf("clip = %q", got)
 	}
 }

@@ -12,13 +12,15 @@
 package mcphttp
 
 import (
-	"bufio"
+	"bytes"
 	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
 	"regexp"
+	"strings"
 
+	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -46,7 +48,8 @@ func New(server *mcp.Server, logger *slog.Logger) http.Handler {
 	})
 }
 
-// LogRequests logs transport metadata and legacy initialize client details.
+// LogRequests logs transport metadata, the caller, and legacy initialize
+// client details. It must run after the bearer token check.
 func LogRequests(logger *slog.Logger, next http.Handler) http.Handler {
 	if logger == nil {
 		logger = slog.Default()
@@ -58,36 +61,26 @@ func LogRequests(logger *slog.Logger, next http.Handler) http.Handler {
 			"protocol_version", version,
 			"mcp_method", r.Header.Get("Mcp-Method"),
 			"has_session", r.Header.Get("Mcp-Session-Id") != "",
-			"user_agent", r.UserAgent(),
+			"user_agent", clip(r.UserAgent()),
+		}
+		if ti := auth.TokenInfoFromContext(r.Context()); ti != nil {
+			oauthClient, _ := ti.Extra["client_name"].(string)
+			args = append(args, "user_id", ti.UserID, "oauth_client", clip(oauthClient))
 		}
 		if r.Method == http.MethodPost && !UsesStateless(version) && r.Body != nil {
-			reader := bufio.NewReaderSize(r.Body, maxInitializeLogBytes+1)
-			body, err := reader.Peek(maxInitializeLogBytes + 1)
-			r.Body = &bufferedBody{Reader: reader, Closer: r.Body}
-			if err != nil && err != io.EOF {
-				r.Body = &bufferedBody{
-					Reader: io.MultiReader(io.LimitReader(reader, int64(reader.Buffered())), &readError{err: err}, reader),
-					Closer: r.Body,
-				}
+			// Read at most one byte past the limit, then put it back in
+			// front of the rest of the body for the next handler.
+			body, err := io.ReadAll(io.LimitReader(r.Body, maxInitializeLogBytes+1))
+			if err != nil {
+				http.Error(w, "bad body", http.StatusBadRequest)
+				return
 			}
-			if err == io.EOF {
-				var request struct {
-					Method string `json:"method"`
-					Params struct {
-						ProtocolVersion string `json:"protocolVersion"`
-						ClientInfo      struct {
-							Name    string `json:"name"`
-							Version string `json:"version"`
-						} `json:"clientInfo"`
-					} `json:"params"`
-				}
-				if json.Unmarshal(body, &request) == nil && request.Method == "initialize" {
-					args = append(args,
-						"client_protocol_version", request.Params.ProtocolVersion,
-						"client_name", request.Params.ClientInfo.Name,
-						"client_version", request.Params.ClientInfo.Version,
-					)
-				}
+			r.Body = struct {
+				io.Reader
+				io.Closer
+			}{io.MultiReader(bytes.NewReader(body), r.Body), r.Body}
+			if len(body) <= maxInitializeLogBytes {
+				args = append(args, initializeDetails(body)...)
 			}
 		}
 		logger.InfoContext(r.Context(), "MCP request", args...)
@@ -95,19 +88,36 @@ func LogRequests(logger *slog.Logger, next http.Handler) http.Handler {
 	})
 }
 
-type bufferedBody struct {
-	io.Reader
-	io.Closer
+// initializeDetails returns the client's details from a legacy initialize
+// request body, or nil for anything else.
+func initializeDetails(body []byte) []any {
+	var request struct {
+		Method string `json:"method"`
+		Params struct {
+			ProtocolVersion string `json:"protocolVersion"`
+			ClientInfo      struct {
+				Name    string `json:"name"`
+				Version string `json:"version"`
+			} `json:"clientInfo"`
+		} `json:"params"`
+	}
+	if json.Unmarshal(body, &request) != nil || request.Method != "initialize" {
+		return nil
+	}
+	return []any{
+		"client_protocol_version", clip(request.Params.ProtocolVersion),
+		"client_name", clip(request.Params.ClientInfo.Name),
+		"client_version", clip(request.Params.ClientInfo.Version),
+	}
 }
 
-type readError struct {
-	err error
-}
-
-func (r *readError) Read([]byte) (int, error) {
-	err := r.err
-	r.err = io.EOF
-	return 0, err
+// clip bounds a client-chosen string before it is logged.
+func clip(s string) string {
+	const max = 200
+	if len(s) <= max {
+		return s
+	}
+	return strings.ToValidUTF8(s[:max], "") + "…"
 }
 
 // UsesStateless reports whether a request with this MCP-Protocol-Version
