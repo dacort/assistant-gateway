@@ -12,15 +12,22 @@
 package mcphttp
 
 import (
+	"bytes"
+	"encoding/json"
+	"io"
 	"log/slog"
 	"net/http"
 	"regexp"
+	"strings"
 
+	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // Stateless is the first protocol version served by the stateless handler.
 const Stateless = "2026-07-28"
+
+const maxInitializeLogBytes = 64 << 10
 
 // Versions are dates, so string order is release order. Anything else goes
 // to the stateful handler, which rejects unsupported versions with a 400;
@@ -39,6 +46,78 @@ func New(server *mcp.Server, logger *slog.Logger) http.Handler {
 		}
 		stateful.ServeHTTP(w, r)
 	})
+}
+
+// LogRequests logs transport metadata, the caller, and legacy initialize
+// client details. It must run after the bearer token check.
+func LogRequests(logger *slog.Logger, next http.Handler) http.Handler {
+	if logger == nil {
+		logger = slog.Default()
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		version := r.Header.Get("MCP-Protocol-Version")
+		args := []any{
+			"http_method", r.Method,
+			"protocol_version", version,
+			"mcp_method", r.Header.Get("Mcp-Method"),
+			"has_session", r.Header.Get("Mcp-Session-Id") != "",
+			"user_agent", clip(r.UserAgent()),
+		}
+		if ti := auth.TokenInfoFromContext(r.Context()); ti != nil {
+			oauthClient, _ := ti.Extra["client_name"].(string)
+			args = append(args, "user_id", ti.UserID, "oauth_client", clip(oauthClient))
+		}
+		if r.Method == http.MethodPost && !UsesStateless(version) && r.Body != nil {
+			// Read at most one byte past the limit, then put it back in
+			// front of the rest of the body for the next handler.
+			body, err := io.ReadAll(io.LimitReader(r.Body, maxInitializeLogBytes+1))
+			if err != nil {
+				http.Error(w, "bad body", http.StatusBadRequest)
+				return
+			}
+			r.Body = struct {
+				io.Reader
+				io.Closer
+			}{io.MultiReader(bytes.NewReader(body), r.Body), r.Body}
+			if len(body) <= maxInitializeLogBytes {
+				args = append(args, initializeDetails(body)...)
+			}
+		}
+		logger.InfoContext(r.Context(), "MCP request", args...)
+		next.ServeHTTP(w, r)
+	})
+}
+
+// initializeDetails returns the client's details from a legacy initialize
+// request body, or nil for anything else.
+func initializeDetails(body []byte) []any {
+	var request struct {
+		Method string `json:"method"`
+		Params struct {
+			ProtocolVersion string `json:"protocolVersion"`
+			ClientInfo      struct {
+				Name    string `json:"name"`
+				Version string `json:"version"`
+			} `json:"clientInfo"`
+		} `json:"params"`
+	}
+	if json.Unmarshal(body, &request) != nil || request.Method != "initialize" {
+		return nil
+	}
+	return []any{
+		"client_protocol_version", clip(request.Params.ProtocolVersion),
+		"client_name", clip(request.Params.ClientInfo.Name),
+		"client_version", clip(request.Params.ClientInfo.Version),
+	}
+}
+
+// clip bounds a client-chosen string before it is logged.
+func clip(s string) string {
+	const max = 200
+	if len(s) <= max {
+		return s
+	}
+	return strings.ToValidUTF8(s[:max], "") + "…"
 }
 
 // UsesStateless reports whether a request with this MCP-Protocol-Version
