@@ -145,7 +145,8 @@ cp .env.example .env    # then fill it in
 docker compose up -d
 ```
 
-The compose file builds the image, stores data in a Docker volume, mounts your
+The compose file pulls the published image (`ghcr.io/dacort/assistant-gateway`, for
+amd64 and arm64), stores data in a Docker volume, mounts your
 `policy.yaml`, and listens on `127.0.0.1:8080`. Put an HTTPS reverse proxy in front of it.
 With [Caddy](https://caddyserver.com/), this is the whole config:
 
@@ -158,7 +159,8 @@ gateway.example.com {
 A Cloudflare Tunnel or Tailscale Funnel works too, as long as the address is public
 and uses HTTPS. Set `PUBLIC_URL` in `.env` to that address.
 
-To run the binary without Docker, `go build` and run it with the same environment
+To build the image from your checkout instead, change `image:` to `build: .` in
+`compose.yaml`. To run the binary without Docker, `go build` and run it with the same environment
 variables. It stores its data in `./data` unless you set `DATA_DIR`.
 
 ### 5. Finish setup in the browser
@@ -288,7 +290,8 @@ passkeys, sessions), `gateway.db` (assistants and their tokens), `connections.db
 (encrypted Google and GitHub tokens) and `audit.db` (the call log). Back up the directory
 and your encryption key together. On Fly.io, volume snapshots are taken daily.
 
-**Upgrading.** Pull, then `fly deploy` or `docker compose up -d --build`. Database changes
+**Upgrading.** With the published image, `docker compose pull && docker compose up -d`.
+From source, pull, then `fly deploy` or `docker compose up -d --build`. Database changes
 are applied at startup.
 
 **Rotating the encryption key.** Set the new key as `GATEWAY_ENCRYPTION_KEY` and the old

@@ -3,7 +3,9 @@
 # assistant (see "Run it with Docker" in the README).
 services:
   gateway:
-    build: .
+    # The published image. To build from this checkout instead, replace this
+    # line with `build: .`.
+    image: ghcr.io/dacort/assistant-gateway:latest
     restart: unless-stopped
     env_file: .env
     ports:
