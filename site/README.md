@@ -47,3 +47,9 @@ Run them locally with `npm run check` and `npm run screenshots`.
 Run `npm run deploy` from `site/` with access to the Cloudflare account.
 The first `wrangler deploy` creates the `assistant-gateway.1dot21.com` DNS record and
 certificate in the 1dot21.com zone.
+
+## Social preview
+
+`public/og.png` (1200x630) is the link preview for every page. Its source is
+`scripts/og-card.html`: open it in a browser at 1200x630 and screenshot it after
+changing the copy.
