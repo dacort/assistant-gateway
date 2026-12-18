@@ -1,15 +1,13 @@
 ---
 layout: ../../layouts/Doc.astro
 title: Google Cloud setup
-lede: The gateway reads Gmail and Calendar with an OAuth client that belongs to you, in your own Google Cloud project. Google only lets you script half of this; the other half is a few pages of clicks.
+lede: Create a Google OAuth client for your gateway. Each person can then choose Gmail, Calendar or both.
 ---
 
-Like rclone's "make your own client ID", the point is that no third party's app ever
-holds a grant to your mail. The client you create here is used only by your gateway.
+Have your gateway URL (`PUBLIC_URL`) handy. Use the same Google Cloud project
+throughout. If you only want GitHub, [skip this chapter](/docs/github/).
 
-You need: your gateway's public URL (`PUBLIC_URL`), and about 10 minutes.
-
-## Create the project and enable the APIs (scriptable)
+## Create the project and enable the APIs
 
 With the [gcloud CLI](https://cloud.google.com/sdk/docs/install):
 
@@ -110,7 +108,7 @@ assistants may read: Gmail, Calendar or both.
   <figcaption>Connect Google: choose services before Google's consent screen</figcaption>
 </figure>
 
-**Continue to Google**. Google will warn that the app isn't verified: that's expected for
+**Continue to Google**. Google may show an unverified app warning for
 an app only you use. Choose **Continue** and approve. Google lets you untick a scope here;
 if you do, Home shows "Calendar not allowed" (or Gmail) with an **Add Calendar** link to
 grant it later. Repeat for each address; the first becomes the default.

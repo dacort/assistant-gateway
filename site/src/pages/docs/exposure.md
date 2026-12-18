@@ -1,10 +1,12 @@
 ---
 layout: ../../layouts/Doc.astro
 title: Other hosting
-lede: Fly is the easy path, but the gateway is one binary that wants a public HTTPS URL. Here's how to give it one from a home server, a VPS, or a box behind NAT.
+lede: Run the gateway behind a public HTTPS address. Choose one of the proxy or tunnel options below.
 ---
 
-Whatever you choose, the rules are the same.
+Set `ADMIN_PASSWORD` and `GATEWAY_ENCRYPTION_KEY` before exposing the server.
+Save both in a password manager. Without setup protection, a visitor could claim
+the owner account.
 
 ## Requirements for any setup
 
@@ -14,11 +16,9 @@ Whatever you choose, the rules are the same.
 2. **`PUBLIC_URL` is exactly that URL**, scheme and host, no trailing path. It is the OAuth
    issuer, the resource assistants are granted, the passkey domain, and the base of the
    Google redirect URI.
-3. **Pass these paths through untouched, with no extra login in front of them:**
-   `/mcp`, `/.well-known/*`, `/register`, `/authorize`, `/token`, `/login*`, `/logout`, `/setup`,
-   `/invite`, `/account*`, `/admin/google/callback`. In practice: proxy the whole host. The gateway does its own auth; an identity-aware
-   proxy (Cloudflare Access, oauth2-proxy, Authelia) in front of these breaks the OAuth
-   handshake that assistants rely on.
+3. **Proxy the whole host.** The gateway handles sign-in. An extra login page in
+   front of it can break discovery, consent and callbacks such as
+   `/admin/google/callback` and `/account/github/callback`.
 4. **Don't buffer responses.** MCP uses streamable HTTP, which can answer with a
    server-sent event stream.
 5. **Persist the data directory** (`DATA_DIR`, `/data` in the container). It holds the
@@ -29,7 +29,7 @@ Whatever you choose, the rules are the same.
 From a clone of the repo:
 
 ```bash
-cp .env.example .env    # fill in PUBLIC_URL, the two secrets, the Google client
+cp .env.example .env    # fill in PUBLIC_URL, both secrets, and Google credentials if needed
 docker compose up -d
 ```
 

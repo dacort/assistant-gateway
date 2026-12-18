@@ -1,7 +1,7 @@
 ---
 layout: ../../layouts/Doc.astro
 title: Configuration
-lede: Everything is an environment variable. Secrets go in your platform's secret store, never in fly.toml or a committed file.
+lede: Set these environment variables on the server. Keep passwords, tokens and encryption keys out of Git.
 ---
 
 ## Environment
@@ -33,17 +33,24 @@ lede: Everything is an environment variable. Secrets go in your platform's secre
 | `connections.db` | connected Google accounts and GitHub connections (sealed) |
 | `audit.db` | the audit log, append-only (updates and deletes are blocked by triggers) |
 
-Back up the volume and `GATEWAY_ENCRYPTION_KEY` together; one is useless without the
-other.
+Back up the volume. Store the encryption key separately in a password manager.
+You need both to restore connected accounts. Treat the backup as sensitive even
+without the key. The audit log can include email search terms.
 
 ## Rotating the encryption key
 
+Save the new key in your password manager before deploying it. Keep the old key
+for older backups. In Bash, enter the keys at the prompts.
+
 ```bash
-fly secrets set GATEWAY_ENCRYPTION_KEY="$(openssl rand -base64 32)" \
-  GATEWAY_ENCRYPTION_KEY_PREVIOUS="<old key>"
+read -rsp 'New key: ' new && echo
+read -rsp 'Previous key: ' old && echo
+fly secrets set GATEWAY_ENCRYPTION_KEY="${new:?missing new key}" \
+  GATEWAY_ENCRYPTION_KEY_PREVIOUS="${old:?missing old key}"
+unset new old
 ```
 
-On start the gateway re-seals every stored token with the new key and logs how many.
+Check the startup logs for errors and confirm your accounts still work.
 Then remove the previous key:
 
 ```bash

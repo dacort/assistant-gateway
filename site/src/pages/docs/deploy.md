@@ -1,13 +1,14 @@
 ---
 layout: ../../layouts/Doc.astro
 title: Deploy on Fly
-lede: The main path. One small machine, one 1 GB volume, HTTPS included, and it sleeps when nobody is calling it.
+lede: Run one Fly Machine with a 1 GB volume. Fly stops the machine when idle and starts it on the next request.
 ---
 
 ## Before you start
 
 - A [Fly.io](https://fly.io) account and `flyctl` (`brew install flyctl`, then `fly auth login`).
-- The repo cloned locally.
+- Run `git clone https://github.com/dacort/assistant-gateway` and `cd assistant-gateway`.
+- Replace `yourname-assistant-gateway` throughout this page with your app name.
 - Decide on the final hostname now. Passkeys are bound to it, and Google's redirect URI
   includes it, so changing it later means re-adding both.
 
@@ -26,13 +27,21 @@ changes are a commit and a deploy, and their history lives in git.
 ```bash
 fly launch --no-deploy --copy-config --name yourname-assistant-gateway
 fly volumes create gateway_data --size 1
-fly secrets set ADMIN_PASSWORD="$(openssl rand -base64 24)" \
-  GATEWAY_ENCRYPTION_KEY="$(openssl rand -base64 32)"
 ```
 
-Save both values in your password manager before you move on; `fly secrets` never shows
-them again. `GATEWAY_ENCRYPTION_KEY` seals every stored Google and GitHub token, so
-losing it means reconnecting every account.
+Generate two different secrets in your password manager and save them there.
+Use at least 32 random characters for each. You’ll need the admin password at
+`/setup` and the encryption key to recover stored connections from a backup.
+
+In Bash, paste each saved value at its prompt. Input stays hidden.
+
+```bash
+read -rsp 'Admin password: ' admin && echo
+read -rsp 'Encryption key: ' key && echo
+fly secrets set ADMIN_PASSWORD="${admin:?missing password}" \
+  GATEWAY_ENCRYPTION_KEY="${key:?missing key}"
+unset admin key
+```
 
 ## Deploy
 
@@ -41,7 +50,7 @@ fly deploy
 curl https://yourname-assistant-gateway.fly.dev/healthz
 ```
 
-Open the app's URL and finish `/setup` right away (the admin password makes you the
+Once `/healthz` prints `ok`, open the app's URL and finish `/setup` right away (the admin password makes you the
 owner), then add a passkey.
 
 > **Never scale past one machine.** State is SQLite on the volume. `fly.toml` already
@@ -50,14 +59,8 @@ owner), then add a passkey.
 
 ## Add Google and GitHub
 
-Follow [Google Cloud setup](/docs/google/), then:
-
-```bash
-fly secrets set GOOGLE_CLIENT_ID=... GOOGLE_CLIENT_SECRET=...
-```
-
-Setting secrets restarts the machine. Then **Home → Connections → Connect Google**.
-For GitHub, set up your own GitHub App or paste a token ([GitHub](/docs/github/)).
+Choose [Google](/docs/google/), [GitHub](/docs/github/) or both. Each guide ends
+with the account connection on **Home**. Then [connect an assistant](/docs/connect/).
 
 ## Deploy on every push (optional)
 
@@ -86,9 +89,11 @@ the old URL need to be added again.
 ## Check it end to end
 
 ```bash
-go run ./cmd/smoke -url https://yourname-assistant-gateway.fly.dev -password '<admin password>'
+read -rsp 'Admin password: ' admin && echo
+ADMIN_PASSWORD="$admin" go run ./cmd/smoke -url https://yourname-assistant-gateway.fly.dev
+unset admin
 ```
 
 This registers a throwaway client, approves it with the admin password and calls
-`whoami`. It shows up on **Activity** like any other assistant; disconnect it from
+`whoami`. Check for `[ok]` on that line. It shows up on **Activity** like any other assistant; disconnect it from
 **Home** afterwards.

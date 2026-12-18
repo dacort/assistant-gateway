@@ -4,22 +4,21 @@ import Base from '../layouts/Base.astro';
 const diagram = `Claude  ─┐\nChatGPT ─┼─ OAuth 2.1 ─▶ /mcp ─ policy ─▶ Gmail · Calendar · GitHub\nMuse    ─┘                │\n                          └─▶ audit log`;
 const quickstart = `git clone https://github.com/dacort/assistant-gateway
 cd assistant-gateway
-ADMIN_PASSWORD=dev GATEWAY_ENCRYPTION_KEY=dev go run .
-open http://localhost:8080`;
+LISTEN_ADDR=127.0.0.1:8080 ADMIN_PASSWORD=dev go run .`;
 ---
-<Base title="assistant-gateway: your mail, read-only, on your terms" current="/">
+<Base title="assistant-gateway | Read-only MCP for Gmail, Calendar and GitHub" current="/">
   <main class="wrap land">
     <section class="hero">
       <p class="eyebrow">Self-hosted MCP server · Go · SQLite · AGPL-3.0</p>
-      <h1>Let Claude and ChatGPT read your mail without handing them the keys.</h1>
+      <h1>Give your AI assistant read-only access to Gmail, Calendar and GitHub.</h1>
       <p class="lede">
-        A small server you run yourself. Assistants connect to it as a custom connector.
-        It holds the Gmail, Calendar and GitHub credentials, removes what they shouldn't see,
-        and logs every call they make.
+        “What did the school say to bring on Friday?” Ask Claude or ChatGPT once,
+        even if the email could be in either of your inboxes. Run assistant-gateway
+        on your own server to control which accounts it can search and review its searches.
       </p>
       <p class="cta">
-        <a class="btn primary" href="/docs/deploy/">Deploy on Fly</a>
-        <a class="btn" href="/docs/">Read the docs</a>
+        <a class="btn primary" href="/docs/quickstart/">Try it locally</a>
+        <a class="btn" href="/docs/deploy/">Deploy on Fly</a>
       </p>
     </section>
 
@@ -28,19 +27,19 @@ open http://localhost:8080`;
     <section class="specs">
       <div>
         <h2><span>01</span> Read-only</h2>
-        <p>No tool sends, deletes or edits anything. The worst an assistant can do is read what your policy allows.</p>
+        <p>An assistant can find a thread or read a pull request. It can’t send mail, change an event or merge code.</p>
       </div>
       <div>
-        <h2><span>02</span> Policy first</h2>
-        <p>Password resets and sign-in codes are withheld. Card numbers, SSNs, tokens and magic links are masked. One YAML file, versioned in git.</p>
+        <h2><span>02</span> Filtering</h2>
+        <p>The default rules hide messages with common password-reset subjects and mask patterns such as card numbers. They can miss secrets.</p>
       </div>
       <div>
-        <h2><span>03</span> Every call logged</h2>
-        <p>Which assistant, which tool, which arguments, what was removed. Append-only, and each person sees only their own.</p>
+        <h2><span>03</span> Activity</h2>
+        <p>See the search terms, which assistant ran the search and what the gateway withheld. Each person has their own log.</p>
       </div>
       <div>
-        <h2><span>04</span> Yours</h2>
-        <p>Your Google OAuth client, your server, your tokens sealed with your key. Built-in OAuth 2.1, passkeys, household invites.</p>
+        <h2><span>04</span> Credentials</h2>
+        <p>Your Google and GitHub tokens stay on your server. The assistant provider receives the results you allow.</p>
       </div>
     </section>
 
@@ -63,12 +62,12 @@ open http://localhost:8080`;
           <tr><td>Calendar</td><td><code>list_events</code> <code>get_event</code></td></tr>
           <tr><td>GitHub</td><td><code>search_repos</code> <code>list_prs</code> <code>read_pr</code> <code>read_repo_file</code> <code>search_code</code> and more</td></tr>
         </table>
-        <p class="muted">Results arrive a page at a time with a byte budget, so one search can't flood the assistant's context.</p>
+        <p class="muted">For example, reading a pull request returns the description and file list. The assistant can then ask for one file’s diff.</p>
       </div>
       <div>
-        <h2>Try it in a minute</h2>
+        <h2>Try it with Go 1.26 or later</h2>
 <pre><code>{quickstart}</code></pre>
-        <p class="muted">Then <a href="/docs/quickstart/">run it locally</a>, <a href="/docs/google/">set up Google</a>, and <a href="/docs/deploy/">deploy</a>. About 30 minutes, most of it in the Google console.</p>
+        <p class="muted">Leave that running. Open <a href="http://localhost:8080/">localhost:8080</a> and use <code>dev</code> for setup. <a href="/docs/quickstart/">Make a test call</a> without connecting any accounts.</p>
       </div>
     </section>
   </main>

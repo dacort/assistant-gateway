@@ -1,7 +1,7 @@
 ---
 layout: ../../layouts/Doc.astro
 title: Run it locally
-lede: Five minutes on your laptop to see the setup flow, connect an assistant over localhost, and read the audit log. No Google project needed yet.
+lede: Run a test client on your laptop and find its first call in Activity. You can leave Google and GitHub disconnected.
 ---
 
 ## Requirements
@@ -14,11 +14,11 @@ lede: Five minutes on your laptop to see the setup flow, connect an assistant ov
 ```bash
 git clone https://github.com/dacort/assistant-gateway
 cd assistant-gateway
-ADMIN_PASSWORD=dev GATEWAY_ENCRYPTION_KEY=dev-only-key go run .
+LISTEN_ADDR=127.0.0.1:8080 ADMIN_PASSWORD=dev go run .
 ```
 
-It listens on `:8080` and keeps its data in `./data`. With `GITHUB_TOKEN=$(gh auth token)`
-added to that line, the GitHub tools work right away.
+Leave this terminal running. This example listens only on your computer and saves
+state in `./data`. Use `dev` only for this local test.
 
 ## Create the owner account
 
@@ -32,17 +32,21 @@ admin password; whoever finishes this first is the owner.
 
 You land on the passkeys page. Add one now; after that, `/login` signs you in with it.
 
-## Make some calls
+## Check the connection
 
-The repo includes a small client that does what Claude does when it adds a connector:
-discovery, client registration, consent, PKCE, then MCP calls.
+In a second terminal, change to the same repository directory and run the bundled
+test client. It registers as `smoke-test` and calls `whoami`.
 
 ```bash
-go run ./cmd/smoke -url http://localhost:8080 -password dev \
-  -calls '[{"name":"whoami"},{"name":"list_prs","args":{"repo":"owner/repo"}}]'
+go run ./cmd/smoke -url http://localhost:8080 -password dev
 ```
 
-Then open **Activity** to see the calls it made.
+Look for `whoami` with `[ok]` in the output. A final `PASS` alone can still mean a
+tool returned an error. In the browser, open **Activity** and find the `whoami`
+entry. You can now disconnect `smoke-test` under **Home → Assistants**.
+
+Claude and ChatGPT need a public HTTPS address. To use either, [deploy on Fly](/docs/deploy/)
+or [choose another host](/docs/exposure/). Set a fresh password and encryption key there.
 
 > To poke at the tools by hand, run `npx @modelcontextprotocol/inspector`, pick
 > "Streamable HTTP", paste `http://localhost:8080/mcp`, and use **Open Auth Settings →
@@ -56,5 +60,5 @@ e2e/run.sh
 ```
 
 The browser suite starts real gateways against a fake Google, GitHub and mail server, so
-it runs offline and never touches real accounts. The screenshots on this site come from
+it uses test accounts. The first run downloads dependencies and Chromium. The screenshots on this site come from
 the same harness.

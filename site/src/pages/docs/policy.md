@@ -1,7 +1,7 @@
 ---
 layout: ../../layouts/Doc.astro
 title: Policy
-lede: policy.yaml decides what every assistant may call and what it never sees. It runs on every result before anything leaves the gateway.
+lede: Use policy.yaml to limit what assistants can read. The default profile allows all tools and applies filters to the results.
 ---
 
 ## Profiles
@@ -9,35 +9,27 @@ lede: policy.yaml decides what every assistant may call and what it never sees. 
 A profile is a set of rules. Each call picks one, in this order:
 
 1. `client_profiles` by OAuth client ID
-2. `user_profiles` by the gateway user's email (`partner@example.com: household`)
-3. `client_profiles` by client name (`"ChatGPT": strict`)
+2. `user_profiles` by the gateway user's email
+3. `client_profiles` by client name
 4. `default_profile`
 
-Client names are chosen by the assistant when it registers, so a name match can loosen
-nothing a user profile restricts. Use client IDs (shown on the consent page, and in Activity
-links) for anything that matters.
+The first match wins. Assistants choose their own names, so use a client ID or
+a user email for access restrictions. Profiles don't inherit rules from each other.
 
-Tools a profile doesn't list are denied. `tools/list` is the same for everyone; the
-check happens per call.
+## Limit access to one account
+
+Edit the existing `profiles.default` section in `policy.yaml`. Uncomment these two
+lines and replace the example values. Keep the `tools`, `drop` and `redact` rules
+already in the file.
 
 ```yaml
-default_profile: default
-
-client_profiles:
-  "ChatGPT": strict
-
-profiles:
-  default:
-    tools:
-      whoami:      { allow: true }
-      search_mail: { allow: true, max_results: 25, max_lookback_days: 365 }
-      read_thread: { allow: true }
-      list_events: { allow: true, max_results: 100, max_lookback_days: 365 }
-      list_prs:    { allow: true, max_results: 50 }
     github_owners: [yourname]
-    google_accounts: [you@gmail.com]     # omit for every connected account
-    max_response_bytes: 24000
+    google_accounts: [you@gmail.com]
 ```
+
+If you omit these lists, assistants can use all connected Google accounts and
+reach any repository the user's credentials allow. The gateway checks permissions
+when a tool runs, so a tool can appear in `tools/list` and still be denied.
 
 | Key | Effect |
 |---|---|
@@ -50,6 +42,8 @@ profiles:
 | `max_response_bytes` | per-call budget (default 24 KB); long text is shortened first, then trailing items dropped, with a note telling the assistant how to page |
 
 ## Drop rules
+
+The snippets below illustrate individual rules. Keep the full defaults in your policy.
 
 A drop rule removes whole items (mail threads, events) whose fields match a regex. The
 assistant gets a count of what was withheld and why, never the content.
@@ -67,8 +61,8 @@ assistant gets a count of what was withheld and why, never the content.
 
 ## Redact rules
 
-Redactions mask matches in every string of every result, and are recorded in the audit
-log.
+The gateway checks each string against regular expressions and records matches in
+the audit log. A secret in an unexpected format can still get through.
 
 ```yaml
     redact:

@@ -1,18 +1,16 @@
 ---
 layout: ../../layouts/Doc.astro
 title: GitHub
-lede: Two ways in. Your own GitHub App lets each person connect with a click and pick repos on GitHub; a fine-grained token still works without one.
+lede: Use a GitHub App to let each person select repositories on GitHub. For a single account, you can also paste a fine-grained token.
 ---
 
 ## Option A: your own GitHub App (recommended)
 
-Nobody pastes a token. Tokens last 8 hours and refresh on their own, repos are picked
-(and changed later) on GitHub's install screen, and the app's read-only permissions are a
-ceiling GitHub enforces, whatever the gateway's code does. Each gateway needs its own app,
-because the callback URL points at your gateway. About five minutes; no private key and
-no webhook.
+Create a GitHub App for this gateway so GitHub sends people back to your server
+after authorization. Replace `gateway.example.com` with your hostname throughout.
+You can change the repository selection later without issuing a new token.
 
-[**New GitHub App**](https://github.com/settings/apps/new) (or the same page under an
+Open [**New GitHub App**](https://github.com/settings/apps/new) (or the same page under an
 organization's settings):
 
 | Field | Value |
@@ -69,7 +67,7 @@ Home then lists each installation with **Change repos** (GitHub's settings for i
 
 ### What assistants can see
 
-A repo is reachable only when the person can see it **and** the app is installed on it.
+A private repo is reachable only when the person can see it **and** the app is installed on it.
 For a repo the app isn't on, GitHub answers "Not Found" and the gateway tells the
 assistant to ask you to add it under **Change repos**. Public repos are readable either
 way. `github_owners` in `policy.yaml` still narrows all of this.
@@ -103,5 +101,5 @@ profiles:
     github_owners: [yourname, your-org]
 ```
 
-Every GitHub tool is then restricted to repos under those users or organizations,
-whatever the app or token can reach.
+Add this setting under the existing profile, keeping its other rules. Then
+[apply the policy](/docs/policy/) and [connect an assistant](/docs/connect/).

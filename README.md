@@ -1,13 +1,16 @@
 # assistant-gateway
 
-A small, self-hosted MCP server that gives AI assistants like Claude and ChatGPT
-read-only access to your Gmail, Google Calendar and GitHub, without handing them your
-credentials.
+Give Claude or ChatGPT read-only access to Gmail, Google Calendar and GitHub
+through an MCP server you run yourself.
 
-You add the gateway to your assistant as a custom connector. The gateway keeps the real
-Google and GitHub tokens, runs every result through a policy file before the assistant
-sees it, and logs every call. Password-reset emails are dropped, one-time codes and card
-numbers are masked, and you can see exactly what each assistant asked for.
+For example, ask “When does the field trip bus leave?” The assistant can search
+several inboxes, read the matching thread and check your calendar. Open **Activity**
+to see which tools it called and what it searched for.
+
+Your Google and GitHub credentials stay on the server. Your assistant provider
+receives the results. The default policy filters common password-reset messages
+and masks patterns such as card numbers. It can miss sensitive text, so
+[limit access](#the-policy-file) to the accounts and repositories you want to share.
 
 Setup guide and docs: https://assistant-gateway.1dot21.com (source in [`site/`](site/)).
 
@@ -50,7 +53,7 @@ You'll need:
 - A place to run it with a public HTTPS address. Assistants connect from the internet,
   and passkeys need HTTPS. The steps below cover [Fly.io](#run-it-on-flyio) and
   [Docker](#run-it-with-docker).
-- A Google Cloud project, for Gmail and Calendar access. It's free.
+- A Google Cloud project if you want Gmail or Calendar. Skip step 2 for GitHub alone.
 - Optionally, for GitHub, your own GitHub App (five minutes, see
   [docs/github-app.md](docs/github-app.md)) or a fine-grained token.
 - Optionally, an SMTP account for sign-in links and invites. Any provider works
@@ -108,6 +111,8 @@ everyone has to reconnect their accounts. `ADMIN_PASSWORD` protects the first-ru
 page and is the owner's fallback sign-in. Save both in your password manager.
 
 ### 4a. Run it on Fly.io
+
+For GitHub alone, omit both `GOOGLE_` settings below.
 
 Install [flyctl](https://fly.io/docs/flyctl/install/) and sign in, then from a clone of
 this repository:
@@ -175,9 +180,9 @@ manager you use. After that, `/login` signs you in with one tap.
 
 ### 6. Connect your accounts
 
-On **Your account** (`/account`):
+On **Home** (`/account`):
 
-- **Google:** click **Connect a Google account** and approve. Repeat for each account.
+- **Google:** click **Connect Google** and approve. Repeat for each account.
   Reconnecting an account you already added refreshes its access.
 - **GitHub:** with a GitHub App configured ([docs/github-app.md](docs/github-app.md)),
   click **Connect GitHub**, authorize the app, and install it on the repositories you
@@ -193,9 +198,9 @@ The connector URL is your address followed by `/mcp`, for example
 
 - **Claude:** Settings → Connectors → Add custom connector. Paste the URL and click
   Connect. The gateway's consent page opens; sign in if asked, then click Allow.
-- **ChatGPT:** Settings → Apps & Connectors → Advanced, and turn on Developer mode. Then
-  Create, give it a name, paste the URL, choose OAuth, and approve on the gateway's
-  consent page.
+- **ChatGPT** → **Plugins** → **+** → **Add custom MCP server**. Enter a name,
+  description and the URL, choose OAuth and review the warning. Create and install
+  the plugin, then select it with `@` in a new chat.
 - **Other MCP clients** that support remote servers with OAuth work the same way.
 
 Each assistant registers separately, so the audit log shows them apart, and you can
@@ -204,13 +209,13 @@ call `whoami`.
 
 ## Adding people
 
-The owner invites people from **Household** (`/account/household`). An invite is a
+The owner invites people from **People** (`/account/household`). An invite is a
 one-time link that lasts 7 days. It's emailed if SMTP is configured and is always shown
 on the page so you can send it yourself.
 
 Each person gets their own passkeys, assistants, Google accounts, GitHub connection and audit
-log. Nobody can see anyone else's, the owner included, because the audit log holds
-things like mail searches. Removing someone deletes their connected accounts and cuts
+log. The web interface keeps these separate. The server operator can access the
+underlying databases, including search terms. Removing someone deletes their connected accounts and cuts
 off their assistants.
 
 ## Signing in
@@ -304,20 +309,22 @@ stored token and logs how many. Then remove the old key.
 
 ## Development
 
-You need Go and, for the browser tests, Node 22.
+Use Go 1.26 or later. The browser tests also need Node 22.
 
 ```bash
 go test ./...
-ADMIN_PASSWORD=dev go run .          # http://localhost:8080
+LISTEN_ADDR=127.0.0.1:8080 ADMIN_PASSWORD=dev go run .
 ```
 
-In another terminal, `cmd/smoke` walks the whole connector handshake (registration,
-consent, PKCE, token) and makes a few calls:
+Open <http://localhost:8080/> and finish setup with `dev`. In a second terminal
+in the same directory, run the test client. No Google or GitHub account is needed.
 
 ```bash
-go run ./cmd/smoke -url http://localhost:8080 -password dev \
-  -calls '[{"name":"list_prs","args":{"repo":"owner/repo"}}]'
+go run ./cmd/smoke -url http://localhost:8080 -password dev
 ```
+
+Look for `whoami` with `[ok]` in the output and find it in **Activity**.
+The client can print `PASS` even if an individual tool returned an error.
 
 `e2e/run.sh` runs the browser test suite: every user flow, in a real Chromium, against
 fake Google, GitHub and mail servers. It takes about 20 seconds and needs no accounts.
