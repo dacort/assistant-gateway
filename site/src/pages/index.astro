@@ -1,0 +1,104 @@
+---
+import Base from '../layouts/Base.astro';
+// Kept as strings: Astro collapses whitespace in template text, and these need their line breaks.
+const diagram = `Claude  ─┐\nChatGPT ─┼─ OAuth 2.1 ─▶ /mcp ─ policy ─▶ Gmail · Calendar · GitHub\nMuse    ─┘                │\n                          └─▶ audit log`;
+const quickstart = `git clone https://github.com/dacort/assistant-gateway
+cd assistant-gateway
+ADMIN_PASSWORD=dev GATEWAY_ENCRYPTION_KEY=dev go run .
+open http://localhost:8080`;
+---
+<Base title="assistant-gateway: your mail, read-only, on your terms" current="/">
+  <main class="wrap land">
+    <section class="hero">
+      <p class="eyebrow">Self-hosted MCP server · Go · SQLite · AGPL-3.0</p>
+      <h1>Let Claude and ChatGPT read your mail without handing them the keys.</h1>
+      <p class="lede">
+        A small server you run yourself. Assistants connect to it as a custom connector.
+        It holds the Gmail, Calendar and GitHub credentials, removes what they shouldn't see,
+        and logs every call they make.
+      </p>
+      <p class="cta">
+        <a class="btn primary" href="/docs/deploy/">Deploy on Fly</a>
+        <a class="btn" href="/docs/">Read the docs</a>
+      </p>
+    </section>
+
+    <pre class="diagram" aria-label="Assistants connect over OAuth to the gateway, which applies policy before calling Gmail, Calendar and GitHub, and writes an audit log"><code>{diagram}</code></pre>
+
+    <section class="specs">
+      <div>
+        <h2><span>01</span> Read-only</h2>
+        <p>No tool sends, deletes or edits anything. The worst an assistant can do is read what your policy allows.</p>
+      </div>
+      <div>
+        <h2><span>02</span> Policy first</h2>
+        <p>Password resets and sign-in codes are withheld. Card numbers, SSNs, tokens and magic links are masked. One YAML file, versioned in git.</p>
+      </div>
+      <div>
+        <h2><span>03</span> Every call logged</h2>
+        <p>Which assistant, which tool, which arguments, what was removed. Append-only, and each person sees only their own.</p>
+      </div>
+      <div>
+        <h2><span>04</span> Yours</h2>
+        <p>Your Google OAuth client, your server, your tokens sealed with your key. Built-in OAuth 2.1, passkeys, household invites.</p>
+      </div>
+    </section>
+
+    <section class="shots">
+      <figure class="shot">
+        <img src="/screenshots/audit.png" alt="Audit log showing calls from Claude" width="1200" loading="lazy" />
+        <figcaption>Activity: every call, per assistant</figcaption>
+      </figure>
+      <figure class="shot">
+        <img src="/screenshots/consent.png" alt="Consent page asking whether to connect Claude" width="1200" loading="lazy" />
+        <figcaption>You approve each assistant on your own server</figcaption>
+      </figure>
+    </section>
+
+    <section class="two">
+      <div>
+        <h2>What assistants get</h2>
+        <table>
+          <tr><td>Gmail</td><td><code>search_mail</code> <code>read_thread</code></td></tr>
+          <tr><td>Calendar</td><td><code>list_events</code> <code>get_event</code></td></tr>
+          <tr><td>GitHub</td><td><code>search_repos</code> <code>list_prs</code> <code>read_pr</code> <code>read_repo_file</code> <code>search_code</code> and more</td></tr>
+        </table>
+        <p class="muted">Results arrive a page at a time with a byte budget, so one search can't flood the assistant's context.</p>
+      </div>
+      <div>
+        <h2>Try it in a minute</h2>
+<pre><code>{quickstart}</code></pre>
+        <p class="muted">Then <a href="/docs/quickstart/">run it locally</a>, <a href="/docs/google/">set up Google</a>, and <a href="/docs/deploy/">deploy</a>. About 30 minutes, most of it in the Google console.</p>
+      </div>
+    </section>
+  </main>
+</Base>
+
+<style>
+  .land { padding-top: 48px; padding-bottom: 64px; display: grid; gap: 40px; }
+  .eyebrow { font-size: 13px; color: var(--muted); margin: 0 0 12px; }
+  .hero h1 { font-size: clamp(30px, 4.4vw, 44px); line-height: 1.12; letter-spacing: -.02em; max-width: 22ch; margin: 0 0 16px; }
+  .hero .lede { font-size: 17px; color: var(--muted); max-width: 62ch; margin: 0 0 24px; }
+  .cta { display: flex; gap: 10px; flex-wrap: wrap; margin: 0; }
+  .diagram { margin: 0; font-size: 13px; }
+  .specs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
+  .specs div { background: var(--surface); border: 1.5px solid var(--line); border-radius: var(--radius); padding: 16px; }
+  .specs h2 { font-size: 16px; margin: 0 0 6px; display: flex; gap: 10px; align-items: center; }
+  .specs h2 span { font: 600 12px var(--mono); color: var(--accent); background: var(--accent-soft); border-radius: 6px; padding: 2px 6px; }
+  .specs p { margin: 0; color: var(--muted); font-size: 14px; }
+  .shots { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; }
+  .shot { margin: 0; }
+  .two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; }
+  .two > div { background: var(--surface); border: 1.5px solid var(--line); border-radius: var(--radius); padding: 4px 20px 16px; min-width: 0; }
+  .two h2 { font-size: 17px; }
+  .two table { border: 0; border-radius: 0; }
+  .two td { padding-left: 0; }
+  .two td:first-child { font-weight: 600; white-space: nowrap; }
+  .two td code { white-space: nowrap; }
+  .muted { color: var(--muted); font-size: 14px; }
+  @media (max-width: 900px) {
+    .specs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .shots, .two { grid-template-columns: minmax(0, 1fr); }
+  }
+  @media (max-width: 480px) { .specs { grid-template-columns: minmax(0, 1fr); } }
+</style>

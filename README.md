@@ -9,6 +9,8 @@ Google and GitHub tokens, runs every result through a policy file before the ass
 sees it, and logs every call. Password-reset emails are dropped, one-time codes and card
 numbers are masked, and you can see exactly what each assistant asked for.
 
+Setup guide and docs: https://assistant-gateway.1dot21.com (source in [`site/`](site/)).
+
 ```
 Claude, ChatGPT, ...  ──OAuth──▶  /mcp  ──policy──▶  Gmail, Calendar, GitHub
                                     │

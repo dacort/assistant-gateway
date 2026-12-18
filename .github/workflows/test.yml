@@ -35,6 +35,9 @@ jobs:
       - name: End-to-end tests
         working-directory: e2e
         run: npx playwright test
+      - name: Docs screenshots still capture
+        working-directory: e2e
+        run: npx playwright test -c screenshots.config.ts
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
@@ -43,6 +46,22 @@ jobs:
             e2e/playwright-report
             e2e/test-results
           retention-days: 7
+
+  # The docs site must match the code: documented env vars and routes are
+  # checked here, screenshots by the e2e job above. On pull requests it also
+  # warns when user-facing code changed without a docs change.
+  docs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Docs match the code
+        run: node site/scripts/check-docs.mjs ${{ github.event_name == 'pull_request' && format('--base origin/{0}', github.base_ref) || '' }}
 
   # Deploys main to Fly.io once the tests pass. It runs only for pushes to
   # main in a repository that has opted in by setting the FLY_APP variable,
