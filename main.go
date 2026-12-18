@@ -22,6 +22,7 @@ import (
 	"github.com/dacort/assistant-gateway/internal/github"
 	"github.com/dacort/assistant-gateway/internal/google"
 	"github.com/dacort/assistant-gateway/internal/login"
+	"github.com/dacort/assistant-gateway/internal/mcphttp"
 	"github.com/dacort/assistant-gateway/internal/oauthserver"
 	"github.com/dacort/assistant-gateway/internal/policy"
 	"github.com/dacort/assistant-gateway/internal/secrets"
@@ -173,7 +174,7 @@ func run(log *slog.Logger) error {
 
 	mcpURL := publicURL + "/mcp"
 	prmURL := publicURL + "/.well-known/oauth-protected-resource"
-	mcpHandler := catalog.Intercept(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, nil),
+	mcpHandler := catalog.Intercept(mcphttp.New(server, log),
 		func(r *http.Request, method, uri string, ok bool) {
 			e := audit.Entry{ClientID: "anonymous", ClientName: "anonymous", Profile: "-", Tool: method, Decision: "allow"}
 			if ti := auth.TokenInfoFromContext(r.Context()); ti != nil {
@@ -194,7 +195,7 @@ func run(log *slog.Logger) error {
 	protected := auth.RequireBearerToken(oauth.VerifyToken, &auth.RequireBearerTokenOptions{
 		ResourceMetadataURL: prmURL,
 		Scopes:              []string{oauthserver.Scope},
-	})(mcpHandler)
+	})(mcphttp.LogRequests(log, mcpHandler))
 
 	mux := http.NewServeMux()
 	mux.Handle("/mcp", protected)

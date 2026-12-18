@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/dacort/assistant-gateway/internal/approval"
 	"github.com/dacort/assistant-gateway/internal/audit"
+	"github.com/dacort/assistant-gateway/internal/mcphttp"
 	"github.com/dacort/assistant-gateway/internal/policy"
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -40,6 +42,22 @@ profiles:
 type gw struct {
 	deps   *Deps
 	server *mcp.Server
+	// url, when set, makes connect go over Streamable HTTP through the
+	// gateway's handler instead of in-memory transports.
+	url string
+}
+
+// both runs a test with in-memory transports and over HTTP, where the
+// stateful/stateless split decides whether elicitation still works.
+func both(t *testing.T, test func(t *testing.T, g *gw)) {
+	t.Run("memory", func(t *testing.T) { test(t, newGateway(t)) })
+	t.Run("http", func(t *testing.T) {
+		g := newGateway(t)
+		srv := httptest.NewServer(mcphttp.New(g.server, nil))
+		t.Cleanup(srv.Close)
+		g.url = srv.URL
+		test(t, g)
+	})
 }
 
 func newGateway(t *testing.T) *gw {
@@ -69,13 +87,17 @@ func newGateway(t *testing.T) *gw {
 
 func (g *gw) connect(t *testing.T, opts *mcp.ClientOptions, version string) *mcp.ClientSession {
 	t.Helper()
-	st, ct := mcp.NewInMemoryTransports()
 	ctx := context.Background()
-	ss, err := g.server.Connect(ctx, st, nil)
-	if err != nil {
-		t.Fatal(err)
+	var ct mcp.Transport = &mcp.StreamableClientTransport{Endpoint: g.url}
+	if g.url == "" {
+		var st mcp.Transport
+		st, ct = mcp.NewInMemoryTransports()
+		ss, err := g.server.Connect(ctx, st, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { ss.Close() })
 	}
-	t.Cleanup(func() { ss.Close() })
 	cs, err := mcp.NewClient(&mcp.Implementation{Name: "assistant"}, opts).Connect(ctx, ct, &mcp.ClientSessionOptions{ProtocolVersion: version})
 	if err != nil {
 		t.Fatal(err)
@@ -120,64 +142,67 @@ func checkReleased(t *testing.T, out map[string]any) {
 }
 
 func TestApprovalFallbackLink(t *testing.T) {
-	g := newGateway(t)
-	cs := g.connect(t, &mcp.ClientOptions{Capabilities: &mcp.ClientCapabilities{}}, "2025-11-25")
+	both(t, func(t *testing.T, g *gw) {
+		cs := g.connect(t, &mcp.ClientOptions{Capabilities: &mcp.ClientCapabilities{}}, "2025-11-25")
 
-	out, _, err := call(t, cs, "t1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	ap, _ := out["approval"].(map[string]any)
-	req := onlyPending(t, g)
-	if ap["url"] != "https://gw.test/account/approvals/"+req.ID {
-		t.Fatalf("fallback should carry the approval link: %v", out)
-	}
-	if strings.Contains(out["reason"].(string), "Your sign-in code") {
-		t.Fatalf("the subject is for the owner only: %v", out["reason"])
-	}
+		out, _, err := call(t, cs, "t1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		ap, _ := out["approval"].(map[string]any)
+		req := onlyPending(t, g)
+		if ap["url"] != "https://gw.test/account/approvals/"+req.ID {
+			t.Fatalf("fallback should carry the approval link: %v", out)
+		}
+		if strings.Contains(out["reason"].(string), "Your sign-in code") {
+			t.Fatalf("the subject is for the owner only: %v", out["reason"])
+		}
 
-	// Asking again before a decision reuses the request.
-	if _, _, err := call(t, cs, "t1"); err != nil || len(g.deps.Approvals.Pending()) != 1 {
-		t.Fatalf("retry while pending: %v, %d pending", err, len(g.deps.Approvals.Pending()))
-	}
+		// Asking again before a decision reuses the request.
+		if _, _, err := call(t, cs, "t1"); err != nil || len(g.deps.Approvals.Pending()) != 1 {
+			t.Fatalf("retry while pending: %v, %d pending", err, len(g.deps.Approvals.Pending()))
+		}
 
-	if _, err := g.deps.Approvals.Decide(req.ID, true); err != nil {
-		t.Fatal(err)
-	}
-	out, _, err = call(t, cs, "t1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	checkReleased(t, out)
+		if _, err := g.deps.Approvals.Decide(req.ID, true); err != nil {
+			t.Fatal(err)
+		}
+		out, _, err = call(t, cs, "t1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkReleased(t, out)
 
-	// The approval covers that item only.
-	if out, _, _ := call(t, cs, "t2"); out["withheld"] != true {
-		t.Fatalf("another item must not be released: %v", out)
-	}
+		// The approval covers that item only.
+		if out, _, _ := call(t, cs, "t2"); out["withheld"] != true {
+			t.Fatalf("another item must not be released: %v", out)
+		}
+	})
 }
 
 func TestApprovalDenied(t *testing.T) {
-	g := newGateway(t)
-	cs := g.connect(t, &mcp.ClientOptions{Capabilities: &mcp.ClientCapabilities{}}, "2025-11-25")
-	if _, _, err := call(t, cs, "t1"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := g.deps.Approvals.Decide(onlyPending(t, g).ID, false); err != nil {
-		t.Fatal(err)
-	}
-	out, _, _ := call(t, cs, "t1")
-	if out["withheld"] != true || !strings.Contains(out["reason"].(string), "declined") || out["approval"] != nil {
-		t.Fatalf("denied item should stay withheld without a new request: %v", out)
-	}
+	both(t, func(t *testing.T, g *gw) {
+		cs := g.connect(t, &mcp.ClientOptions{Capabilities: &mcp.ClientCapabilities{}}, "2025-11-25")
+		if _, _, err := call(t, cs, "t1"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := g.deps.Approvals.Decide(onlyPending(t, g).ID, false); err != nil {
+			t.Fatal(err)
+		}
+		out, _, _ := call(t, cs, "t1")
+		if out["withheld"] != true || !strings.Contains(out["reason"].(string), "declined") || out["approval"] != nil {
+			t.Fatalf("denied item should stay withheld without a new request: %v", out)
+		}
+	})
 }
 
 func TestNonApprovableRuleNeverAsks(t *testing.T) {
-	g := newGateway(t)
-	cs := g.connect(t, &mcp.ClientOptions{Capabilities: &mcp.ClientCapabilities{}}, "2025-11-25")
-	out, _, _ := call(t, cs, "reset")
-	if out["withheld"] != true || out["approval"] != nil || len(g.deps.Approvals.Pending()) != 0 {
-		t.Fatalf("password resets are never approvable: %v", out)
-	}
+	both(t, func(t *testing.T, g *gw) {
+		cs := g.connect(t, &mcp.ClientOptions{Capabilities: &mcp.ClientCapabilities{}}, "2025-11-25")
+		out, _, _ := call(t, cs, "reset")
+		if out["withheld"] != true || out["approval"] != nil || len(g.deps.Approvals.Pending()) != 0 {
+			t.Fatalf("password resets are never approvable: %v", out)
+		}
+	})
 }
 
 func urlClient(elicited chan *mcp.ElicitParams, completed chan string) *mcp.ClientOptions {
@@ -194,72 +219,74 @@ func urlClient(elicited chan *mcp.ElicitParams, completed chan string) *mcp.Clie
 }
 
 func TestApprovalURLElicitationRequiredError(t *testing.T) {
-	g := newGateway(t)
-	completed := make(chan string, 1)
-	cs := g.connect(t, urlClient(make(chan *mcp.ElicitParams, 1), completed), "2025-11-25")
+	both(t, func(t *testing.T, g *gw) {
+		completed := make(chan string, 1)
+		cs := g.connect(t, urlClient(make(chan *mcp.ElicitParams, 1), completed), "2025-11-25")
 
-	_, _, err := call(t, cs, "t1")
-	var rpcErr *jsonrpc.Error
-	if !errors.As(err, &rpcErr) || rpcErr.Code != mcp.CodeURLElicitationRequired {
-		t.Fatalf("want URL elicitation required error, got %v", err)
-	}
-	req := onlyPending(t, g)
-	if !strings.Contains(string(rpcErr.Data), "/account/approvals/"+req.ID) {
-		t.Fatalf("error should point at the approval page: %s", rpcErr.Data)
-	}
-
-	if _, err := g.deps.Approvals.Decide(req.ID, true); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case id := <-completed:
-		if id != req.ID {
-			t.Fatalf("completed %q, want %q", id, req.ID)
+		_, _, err := call(t, cs, "t1")
+		var rpcErr *jsonrpc.Error
+		if !errors.As(err, &rpcErr) || rpcErr.Code != mcp.CodeURLElicitationRequired {
+			t.Fatalf("want URL elicitation required error, got %v", err)
 		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("client was not told the elicitation completed")
-	}
-	out, _, err := call(t, cs, "t1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	checkReleased(t, out)
+		req := onlyPending(t, g)
+		if !strings.Contains(string(rpcErr.Data), "/account/approvals/"+req.ID) {
+			t.Fatalf("error should point at the approval page: %s", rpcErr.Data)
+		}
+
+		if _, err := g.deps.Approvals.Decide(req.ID, true); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case id := <-completed:
+			if id != req.ID {
+				t.Fatalf("completed %q, want %q", id, req.ID)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("client was not told the elicitation completed")
+		}
+		out, _, err := call(t, cs, "t1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkReleased(t, out)
+	})
 }
 
 func TestApprovalMultiRoundTrip(t *testing.T) {
-	g := newGateway(t)
-	elicited := make(chan *mcp.ElicitParams, 4)
-	cs := g.connect(t, urlClient(elicited, make(chan string, 1)), "2026-07-28")
+	both(t, func(t *testing.T, g *gw) {
+		elicited := make(chan *mcp.ElicitParams, 4)
+		cs := g.connect(t, urlClient(elicited, make(chan string, 1)), "2026-07-28")
 
-	// The SDK client fulfils the URL input request and retries at once,
-	// before the owner has decided, so the retry gets the pending note
-	// rather than a second prompt.
-	out, _, err := call(t, cs, "t1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	req := onlyPending(t, g)
-	select {
-	case p := <-elicited:
-		if p.Mode != "url" || !strings.HasSuffix(p.URL, "/account/approvals/"+req.ID) {
-			t.Fatalf("elicitation: %+v", p)
+		// The SDK client fulfils the URL input request and retries at once,
+		// before the owner has decided, so the retry gets the pending note
+		// rather than a second prompt.
+		out, _, err := call(t, cs, "t1")
+		if err != nil {
+			t.Fatal(err)
 		}
-	default:
-		t.Fatal("client was never asked")
-	}
-	if len(elicited) != 0 {
-		t.Fatal("the owner should be prompted once per request")
-	}
-	if ap, _ := out["approval"].(map[string]any); ap["status"] != "pending" {
-		t.Fatalf("retry before a decision should say pending: %v", out)
-	}
+		req := onlyPending(t, g)
+		select {
+		case p := <-elicited:
+			if p.Mode != "url" || !strings.HasSuffix(p.URL, "/account/approvals/"+req.ID) {
+				t.Fatalf("elicitation: %+v", p)
+			}
+		default:
+			t.Fatal("client was never asked")
+		}
+		if len(elicited) != 0 {
+			t.Fatal("the owner should be prompted once per request")
+		}
+		if ap, _ := out["approval"].(map[string]any); ap["status"] != "pending" {
+			t.Fatalf("retry before a decision should say pending: %v", out)
+		}
 
-	if _, err := g.deps.Approvals.Decide(req.ID, true); err != nil {
-		t.Fatal(err)
-	}
-	out, _, err = call(t, cs, "t1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	checkReleased(t, out)
+		if _, err := g.deps.Approvals.Decide(req.ID, true); err != nil {
+			t.Fatal(err)
+		}
+		out, _, err = call(t, cs, "t1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkReleased(t, out)
+	})
 }
