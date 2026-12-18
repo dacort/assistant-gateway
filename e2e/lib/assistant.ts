@@ -33,7 +33,13 @@ export class Assistant {
   private session = '';
   private nextId = 1;
 
-  constructor(private gw: Gateway, readonly name = 'Claude') {}
+  /**
+   * `protocol` 2026-07-28 or later speaks the sessionless protocol (SEP-2575):
+   * no initialize, version and client details in every request's `_meta`.
+   */
+  constructor(private gw: Gateway, readonly name = 'Claude', readonly protocol = '2025-06-18') {}
+
+  private get sessionless() { return this.protocol >= '2026-07-28'; }
 
   async register() {
     if (!this.cb) {
@@ -120,7 +126,13 @@ export class Assistant {
 
   /** Raw JSON-RPC over streamable HTTP. Returns the HTTP status and the JSON-RPC message. */
   async rpc(method: string, params: object = {}): Promise<{ status: number; msg: any }> {
-    if (!this.session && method !== 'initialize') {
+    if (this.sessionless) {
+      params = { ...params, _meta: {
+        'io.modelcontextprotocol/protocolVersion': this.protocol,
+        'io.modelcontextprotocol/clientInfo': { name: this.name, version: 'e2e' },
+        'io.modelcontextprotocol/clientCapabilities': { elicitation: { url: {} } },
+      } };
+    } else if (!this.session && method !== 'initialize') {
       const init = await this.rpc('initialize', {
         protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: this.name, version: 'e2e' },
       });
@@ -128,7 +140,7 @@ export class Assistant {
       await this.post({ jsonrpc: '2.0', method: 'notifications/initialized' });
     }
     const id = this.nextId++;
-    const r = await this.post({ jsonrpc: '2.0', id, method, params });
+    const r = await this.post({ jsonrpc: '2.0', id, method, params }, method, (params as { name?: string }).name);
     if (method === 'initialize' && r.ok) this.session = r.headers.get('mcp-session-id') ?? '';
     if (!r.ok) return { status: r.status, msg: await r.text() };
     const text = await r.text();
@@ -143,13 +155,18 @@ export class Assistant {
     return { status: r.status, msg: JSON.parse(text) };
   }
 
-  private post(body: object) {
+  private post(body: object, method?: string, name?: string) {
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
       Accept: 'application/json, text/event-stream',
       Authorization: 'Bearer ' + this.accessToken,
     };
     if (this.session) headers['Mcp-Session-Id'] = this.session;
+    if (this.sessionless) {
+      headers['MCP-Protocol-Version'] = this.protocol;
+      if (method) headers['Mcp-Method'] = method;
+      if (method === 'tools/call' && name) headers['Mcp-Name'] = name;
+    }
     return fetch(this.gw.url + '/mcp', { method: 'POST', headers, body: JSON.stringify(body) });
   }
 
@@ -179,6 +196,7 @@ export class Assistant {
   /** HTTP status of an MCP request with the current token (401 once revoked). */
   async status(): Promise<number> {
     this.session = '';
+    if (this.sessionless) return (await this.rpc('server/discover')).status;
     return (await this.rpc('initialize', {
       protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: this.name, version: 'e2e' },
     })).status;

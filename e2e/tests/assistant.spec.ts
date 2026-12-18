@@ -40,6 +40,29 @@ test.describe('connecting an assistant', () => {
     expect((await chatgpt.ok('whoami')).client_name).toBe('ChatGPT');
   });
 
+  test('assistants on the sessionless 2026-07-28 protocol and older ones both connect', async ({ page, gw }) => {
+    await setupOwner(page, gw);
+    const chatgpt = new Assistant(gw, 'ChatGPT', '2026-07-28');
+    await chatgpt.connect(page);
+    const claude = new Assistant(gw, 'Claude');
+    await claude.connect(page);
+
+    const discover = await chatgpt.rpc('server/discover');
+    expect(discover.status, JSON.stringify(discover.msg)).toBe(200);
+    expect(await chatgpt.tools()).toEqual(await claude.tools());
+
+    // Capabilities come from each request's _meta, not from a session.
+    const modern = await chatgpt.ok('whoami');
+    expect(modern.protocol_version).toBe('2026-07-28');
+    expect(modern.elicitation).toEqual(['url']);
+    const legacy = await claude.ok('whoami');
+    expect(legacy.protocol_version).toBe('2025-06-18');
+
+    for (const a of [chatgpt, claude]) a.accessToken = 'not-a-token';
+    expect(await chatgpt.status()).toBe(401);
+    expect(await claude.status()).toBe(401);
+  });
+
   test('refresh tokens rotate, and disconnecting an assistant cuts it off', async ({ page, gw }) => {
     await setupOwner(page, gw);
     const claude = new Assistant(gw);

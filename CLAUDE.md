@@ -15,6 +15,10 @@ on the code.
   Tokens are stored as SHA-256 hashes in `/data/gateway.db`. A client belongs to the first
   user who approves it. On the MCP request `TokenInfo.UserID` is the gateway user and
   `Extra` has `client_id`, `client_name`, `user_email`; tokens of removed users fail.
+- `internal/mcphttp`: `/mcp` transport. Requests with `MCP-Protocol-Version` >= 2026-07-28
+  go to a stateless handler (go-sdk only serves that protocol statelessly); everything else
+  goes to a stateful one, because older clients' elicitation capabilities and the
+  `elicitation/complete` GET stream live in the session.
 - `internal/policy`: `policy.yaml` loader. Profile by `client_profiles` client ID, then
   `user_profiles` (email), then `client_profiles` client name (self-chosen, so never a
   restriction), then default. Per-profile tool allow list, `max_results`,
