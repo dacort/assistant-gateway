@@ -1,30 +1,29 @@
 ---
 layout: ../../layouts/Doc.astro
 title: How it works
-lede: One small server sits between your AI assistants and your accounts. It holds the credentials, decides what each assistant may see, and writes down every call.
+lede: Start with a local test, or choose a host and connect your first account.
 ---
 
-## The shape of it
+## Try it
 
-```
-Claude / ChatGPT / Muse ──OAuth 2.1──▶ /mcp ──policy──▶ Gmail · Calendar · GitHub
-                                         │
-                                         └──▶ audit log  (Activity)
-```
+- **Just looking?** [Run a local test](/docs/quickstart/). You can check the connection and see a call in Activity without sharing any data from Google or GitHub.
+- **Ready to connect Claude or ChatGPT?** [Deploy on Fly](/docs/deploy/) or [use your own host](/docs/exposure/). Connect [Google](/docs/google/), [GitHub](/docs/github/) or both, then [add the assistant](/docs/connect/).
 
-Assistants add the gateway as a **custom connector** (a remote MCP server). They never
-see a Google or GitHub token. The gateway makes the upstream call itself, runs the
-result through your policy, logs it, and hands back what's left.
+## What happens when you ask a question?
 
-- **Read-only.** No tool writes to Gmail, Calendar or GitHub. There is nothing to
-  approve because nothing can be sent, deleted or changed.
-- **Policy before results leave.** A YAML file decides which tools each assistant may
-  call, how far back it may look, which mail it never sees (password resets, sign-in
-  codes), and what gets masked everywhere (one-time codes, card numbers, SSNs).
-- **Every call logged.** An append-only SQLite log records which assistant called
-  which tool with which arguments, and what the policy removed.
-- **Small enough to forget about.** One Go binary, SQLite on a volume, about 256 MB of
-  memory. On Fly it sleeps when idle.
+Say you ask, “When does the field trip bus leave?” The assistant can search your
+connected inboxes for “field trip” and request the thread that looks relevant.
+Open **Activity** to see the search and the follow-up read.
+
+The gateway keeps your Google and GitHub credentials. The assistant provider receives
+the text returned by the tools. By default, an approved assistant can search all
+your connected Google accounts and access repositories your GitHub credentials
+allow. [Narrow that access](/docs/policy/) before connecting an assistant.
+
+The tools can read data but can't send email, change events or edit repositories.
+The default filters look for patterns such as password-reset subjects. They can miss
+sensitive text. For some matches, such as sign-in codes, you can approve a single
+item for one assistant for ten minutes.
 
 ## Tools
 
@@ -35,25 +34,20 @@ result through your policy, logs it, and hands back what's left.
 | `list_events`, `get_event` | Google Calendar |
 | `search_repos`, `list_issues`, `read_issue`, `list_prs`, `read_pr`, `read_pr_file`, `read_repo_file`, `search_code` | GitHub, through your own read-only GitHub App or token |
 
-Results load a piece at a time so one call can't flood an assistant's context: lists
-page with a cursor, threads arrive as previews until a message is asked for, pull
-requests come without diffs until a file is asked for, and every response has a byte
-budget. The gateway also serves short usage guides (skills) for mail, calendar and
-GitHub that assistants load only when a task needs them.
+Searches return one page at a time. The assistant can ask for a full message after
+reading a preview, or request a file diff after listing the files in a pull request.
 
 ## What you need
 
 | Item | Why | Chapter |
 |---|---|---|
 | Somewhere to run it with HTTPS | assistants connect over the internet | [Deploy on Fly](/docs/deploy/) or [Other hosting](/docs/exposure/) |
-| A Google Cloud project with an OAuth client | so the gateway can read Gmail and Calendar | [Google Cloud setup](/docs/google/) |
-| A GitHub App or fine-grained token (optional) | read-only repo access | [GitHub](/docs/github/) |
+| Google OAuth client (Google only) | so the gateway can read Gmail and Calendar | [Google Cloud setup](/docs/google/) |
+| A GitHub App or fine-grained token (GitHub only) | read-only repo access | [GitHub](/docs/github/) |
 | An SMTP account (optional) | emailed sign-in links and invites | [Users and sign-in](/docs/users/) |
 
-Plan on about 30 minutes end to end, most of it in the Google Cloud console.
+## Sharing a gateway
 
-## Who it's for
-
-One person, or a household. The first person to finish setup is the owner and can
-invite others; each person connects their own accounts and sees only their own
-assistants and audit log. It is not a multi-tenant service and isn't trying to be.
+You can [invite people you live with](/docs/users/). Each person connects their own
+accounts and sees their own Activity page. Only join a gateway if you trust the
+person who runs the server. The audit database includes search terms.

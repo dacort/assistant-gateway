@@ -1,19 +1,22 @@
 ---
 layout: ../../layouts/Doc.astro
 title: Users and sign-in
-lede: One owner, optional household members, and sign-in by passkey or emailed link. Nobody sees anyone else's data, the owner included.
+lede: Each person connects their own accounts and sees their own Activity page. The server operator has access to the underlying databases.
 ---
 
 ## The owner
 
-The first person to finish `/setup` becomes the owner. What setup asks for depends on
-configuration:
+Before you make the server public, set `ADMIN_PASSWORD` or configure both
+`OWNER_EMAIL` and SMTP. Otherwise a stranger could claim the gateway.
 
-| Configured | Setup asks for |
+| Setup | What happens at `/setup` |
 |---|---|
-| `ADMIN_PASSWORD` | the admin password |
-| `OWNER_EMAIL` and SMTP, no password | a link emailed to that address |
-| neither | nothing: the first visitor wins, so finish setup before sharing the URL |
+| Admin password set | Enter your email and the password. |
+| SMTP configured, no password | Follow the link sent to the address entered during setup. |
+| Neither | Anyone who can reach the page can claim ownership. Use only for isolated tests. |
+
+`OWNER_EMAIL` restricts which address can be entered. By itself it doesn't verify
+that the person entering it owns that mailbox.
 
 ## Passkeys
 
