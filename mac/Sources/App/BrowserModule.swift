@@ -1,0 +1,53 @@
+import BrowserKit
+import Foundation
+import HelperCore
+import UserNotifications
+
+/// Answers browser_* calls with the agent's own browser.
+struct BrowserModule: HelperModule {
+    let name = "Browser"
+    let tools = AgentBrowser.toolNames
+    let browser: AgentBrowser
+
+    func call(_ tool: String, args: Data, caller: Caller) async throws -> Data {
+        do { return try await browser.call(tool, args: args) } catch let error as BrowserToolError {
+            throw ToolError(code: error.code, message: error.message)
+        }
+    }
+}
+
+/// Tells the user when an assistant needs them in the browser, since its
+/// window comes forward without taking the keyboard.
+@MainActor
+final class HandoffAlert: NSObject, UNUserNotificationCenterDelegate {
+    private static let id = "handoff"
+    private let center = UNUserNotificationCenter.current()
+    var onOpen: () -> Void = {}
+
+    override init() {
+        super.init()
+        center.delegate = self
+    }
+
+    func askPermission() {
+        Task { _ = try? await center.requestAuthorization(options: [.alert, .sound]) }
+    }
+
+    func show(reason: String) {
+        let content = UNMutableNotificationContent()
+        content.title = "An assistant needs you in the browser"
+        content.body = reason
+        content.sound = .default
+        center.add(UNNotificationRequest(identifier: Self.id, content: content, trigger: nil))
+    }
+
+    func clear() { center.removeDeliveredNotifications(withIdentifiers: [Self.id]) }
+
+    nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter, willPresent notification: UNNotification
+    ) async -> UNNotificationPresentationOptions { [.banner, .sound] }
+
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        await MainActor.run { onOpen() }
+    }
+}

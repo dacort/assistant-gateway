@@ -60,3 +60,21 @@ import Testing
         #expect(GatewayClient.args(in: Data(#"{"type":"call"}"#.utf8)) == Data("{}".utf8))
     }
 }
+
+@Suite struct EventQueueTests {
+    @Test func keepsOrderWhenABatchDoesNotArrive() {
+        var queue = EventQueue()
+        for i in 0..<30 { queue.add(HelperEvent(kind: "k", detail: ["n": "\(i)", "url": String(repeating: "x", count: 900)])) }
+        let batch = queue.take()
+        #expect(batch.count == EventQueue.batch && batch[0].detail["url"]?.count == 500)
+        queue.add(HelperEvent(kind: "k", detail: ["n": "30"]))
+        queue.putBack(batch)
+        #expect(queue.waiting.map { $0.detail["n"] } == (0...30).map { "\($0)" })
+    }
+
+    @Test func dropsTheOldestWhenFull() {
+        var queue = EventQueue()
+        for i in 0..<(EventQueue.limit + 5) { queue.add(HelperEvent(kind: "k", detail: ["n": "\(i)"])) }
+        #expect(queue.waiting.count == EventQueue.limit && queue.waiting[0].detail["n"] == "5")
+    }
+}

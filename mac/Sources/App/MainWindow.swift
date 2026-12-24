@@ -19,6 +19,7 @@ struct MainWindow: View {
                     UnpairButton(model: model)
                 }
                 NotesSection(model: model)
+                BrowserSection(model: model)
                 LogSection(model: model)
             } else {
                 PairSection(model: model)
@@ -104,6 +105,32 @@ private struct NotesSection: View {
             Text("Notes")
         } footer: {
             Text("Read-only. Locked and recently deleted notes are never shared. Turning a folder off covers the folders inside it.")
+        }
+    }
+}
+
+private struct BrowserSection: View {
+    @Bindable var model: AppModel
+    @State private var asking = false
+
+    var body: some View {
+        Section {
+            Toggle("Assistants can use their own browser", isOn: $model.browserOn)
+            if model.browserOn {
+                Button(model.handedOff ? "Go to Browser" : "Take Over Browser") { model.showBrowser() }
+                Button("Sign Out of All Sites…") { asking = true }
+                    .confirmationDialog("Sign out of all sites?", isPresented: $asking) {
+                        Button("Sign Out", role: .destructive) { model.signOutOfBrowser() }
+                    } message: {
+                        Text("This closes the agent browser's pages and deletes its cookies and saved data. Your own browser isn't touched.")
+                    }
+            }
+        } header: {
+            Text("Browser")
+        } footer: {
+            Text(
+                "It's separate from your own browser and works out of sight. Assistants can use any site you sign in to there. It comes forward for sign-ins and payments, and refuses buttons it recognizes as placing an order. Pages opened in it appear in the gateway's Activity."
+            )
         }
     }
 }

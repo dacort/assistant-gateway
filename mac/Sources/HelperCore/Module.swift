@@ -52,6 +52,35 @@ public struct HelperEvent: Sendable, Hashable, Codable {
     }
 }
 
+/// Events waiting to reach the gateway, oldest first. A batch leaves the
+/// queue when it's taken and goes back in front if it didn't arrive.
+public struct EventQueue: Sendable {
+    static let limit = 500
+    static let batch = 20  // stays under the gateway's 64 KB with long addresses
+    public private(set) var waiting: [HelperEvent] = []
+
+    public init() {}
+
+    public mutating func add(_ event: HelperEvent) {
+        let detail = event.detail.mapValues { String($0.prefix(500)) }
+        waiting.append(HelperEvent(time: event.time, kind: event.kind, detail: detail))
+        trim()
+    }
+
+    public mutating func take() -> [HelperEvent] {
+        let taken = Array(waiting.prefix(Self.batch))
+        waiting.removeFirst(taken.count)
+        return taken
+    }
+
+    public mutating func putBack(_ events: [HelperEvent]) {
+        waiting.insert(contentsOf: events, at: 0)
+        trim()
+    }
+
+    private mutating func trim() { waiting.removeFirst(max(0, waiting.count - Self.limit)) }
+}
+
 /// One line of the app's own log. It never holds arguments or results.
 public struct LogEntry: Sendable, Hashable, Codable, Identifiable {
     public let id: UUID

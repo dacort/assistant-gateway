@@ -1,13 +1,15 @@
 # Mac app
 
 A menu bar app that lets assistants use things on your Mac through your gateway.
-Notes works today; an agent browser and Messages are next.
+It has Notes and an agent browser; Messages is next.
 
 - It connects out to your gateway and never accepts connections.
 - It runs in the App Sandbox. It reads only the Notes folder you pick, read-only, and
   doesn't need Full Disk Access.
 - You choose what's on and which Notes folders are shared. Locked and recently deleted
   notes are never shared.
+- The browser is separate from yours, off until you turn it on, and works out of sight. It comes
+  forward when a site needs you, for example to sign in. See [BrowserKit](BrowserKit/README.md).
 - **Recent requests** in its window shows what assistants asked for, without contents. The
   gateway's Activity page has the full log.
 
