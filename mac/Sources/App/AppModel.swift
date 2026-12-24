@@ -128,13 +128,13 @@ final class AppModel {
             pairing: pairing,
             version: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev",
             modules: modules,
-            onState: { state in
-                Task { @MainActor [weak self] in
+            onState: { [weak self] state in
+                Task { @MainActor in
                     // A connection that was replaced has nothing more to say.
                     if let self, self.generation == mine { self.state = state }
                 }
             },
-            onLog: { entry in Task { @MainActor [weak self] in self?.record(entry) } })
+            onLog: { [weak self] entry in Task { @MainActor in self?.record(entry) } })
         connection = Task { await client.run() }
     }
 
