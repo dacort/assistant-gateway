@@ -57,6 +57,12 @@ CREATE TABLE IF NOT EXISTS codes (
   user_id TEXT NOT NULL,
   expires_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS recorded_events (
+  mac_id TEXT NOT NULL,
+  id TEXT NOT NULL,
+  at INTEGER NOT NULL,
+  PRIMARY KEY (mac_id, id)
+);
 `
 
 func OpenStore(path string) (*Store, error) {
@@ -205,6 +211,28 @@ func (s *Store) List(userID string) ([]Mac, error) {
 
 func (s *Store) seen(id string) error {
 	_, err := s.db.Exec(`UPDATE macs SET last_seen = ? WHERE id = ?`, s.now().Unix(), id)
+	return err
+}
+
+// recorded reports whether the Mac's event is in the activity log already.
+func (s *Store) recorded(macID, id string) (bool, error) {
+	if id == "" {
+		return false, nil
+	}
+	var n int
+	err := s.db.QueryRow(`SELECT count(*) FROM recorded_events WHERE mac_id = ? AND id = ?`, macID, id).Scan(&n)
+	return n > 0, err
+}
+
+func (s *Store) markRecorded(macID, id string) error {
+	if id == "" {
+		return nil
+	}
+	// The app keeps an unsent event for a while, but not for a month.
+	if _, err := s.db.Exec(`DELETE FROM recorded_events WHERE at < ?`, s.now().Add(-30*24*time.Hour).Unix()); err != nil {
+		return err
+	}
+	_, err := s.db.Exec(`INSERT OR IGNORE INTO recorded_events (mac_id, id, at) VALUES (?, ?, ?)`, macID, id, s.now().Unix())
 	return err
 }
 

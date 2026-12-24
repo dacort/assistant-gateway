@@ -23,7 +23,7 @@ profiles:
       search_code:    { allow: true, max_results: 30 }
       # On the user's own Mac, through the helper app.
       search_notes:   { allow: true, max_results: 25 }
-      read_note:      { allow: true }
+      read_note:      { allow: true, max_bytes: 80000 }
     max_response_bytes: 24000
     drop:
       - name: sign_in_code
