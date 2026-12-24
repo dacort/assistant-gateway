@@ -129,7 +129,7 @@ All of this is enforced in code, not left to tool descriptions.
 ## Testing
 
 ```bash
-./run-tests.sh                 # every test in its own process, about 45 seconds; or: swift test
+./run-tests.sh                 # every test in its own process, about a minute; or: swift test
 ./Harness/make-app.sh          # sandboxed, signed .app; pass a codesign identity to use one
 ./Harness/check.sh             # that app against local pages: input, liveness, blocking, data across a relaunch
 ./Harness/check.sh --paste     # Cmd+V. Takes the keyboard for a moment, so run it with the screen unlocked
