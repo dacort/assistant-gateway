@@ -95,7 +95,16 @@ All of this is enforced in code, not left to tool descriptions.
 - **Staying live off-screen** depends on how WebKit reads window state today (see `BrowserWindow`). It isn't a
   documented contract, so run the harness check after macOS updates.
 - **Not supported:** date, time and color pickers, drag and drop, text inside PDFs and canvases, closed shadow roots.
-- Password managers were not found to fill in this browser, so the person pastes or types during a handoff.
+- 1Password's Universal Autofill did not fill in a `WKWebView` test app, so the person pastes or types during a handoff.
+
+### Not verified yet
+
+- **Cmd+V.** The Edit menu's paste action works on the web view in the sandboxed app. The shortcut itself has not
+  been confirmed; run `./Harness/check.sh --paste` with the screen unlocked.
+- **Leaving the front app alone.** The tests check it, but so far have only run behind a locked screen.
+- **Long periods behind a locked screen.** Checked for 20 seconds with this build. An earlier 10-minute run of a
+  prototype slowed to 30 frames a second and one-second timers after about five minutes.
+- **Other macOS versions.** Only run on macOS 27.2.1.
 
 ## Testing
 
