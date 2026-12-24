@@ -30,4 +30,8 @@ modules that answer tool calls. `Sources/App` is the menu bar app. To add a feat
 `HelperModule`, add it to `AppModel.modules` with a switch, and define its tools in the
 gateway's `internal/tools`. Notes are read with [TopoText](https://github.com/mattt/TopoText).
 
-`swift test` in this folder runs the tests.
+`swift test` in this folder runs the tests. To include the one that talks to a real gateway:
+
+```bash
+go build -o /tmp/gateway . && cd mac && GATEWAY_BIN=/tmp/gateway swift test
+```
