@@ -70,13 +70,14 @@ private struct UnpairButton: View {
             .confirmationDialog("Unpair this Mac?", isPresented: $asking) {
                 Button("Unpair", role: .destructive) { model.unpair() }
             } message: {
-                Text("Assistants can't use this Mac until you pair it again. Remove it on the gateway's Home page too.")
+                Text("Assistants can't use this Mac until you pair it again. Its browser is signed out of all sites.")
             }
     }
 }
 
 private struct NotesSection: View {
     @Bindable var model: AppModel
+    @State private var choosing = true
 
     var body: some View {
         Section {
@@ -85,26 +86,28 @@ private struct NotesSection: View {
                     Button("Allow Reading Notes…") { model.chooseNotesFolder() }
                 }
             } else {
-                Toggle("Assistants can search and read notes", isOn: $model.notesOn)
-                if model.notesOn, !model.folders.isEmpty {
-                    DisclosureGroup("Folders shared") {
+                if !model.folders.isEmpty {
+                    DisclosureGroup("Folders to share: \(model.folders.count { model.sharedFolders.contains($0.id) })", isExpanded: $choosing) {
+                        Button("Share All") { model.sharedFolders = Set(model.folders.map(\.id)) }
                         ForEach(model.folders, id: \.id) { folder in
                             Toggle(
                                 folder.path,
                                 isOn: Binding {
-                                    !model.excludedFolders.contains(folder.id)
+                                    model.sharedFolders.contains(folder.id)
                                 } set: { shared in
-                                    if shared { model.excludedFolders.remove(folder.id) } else { model.excludedFolders.insert(folder.id) }
+                                    if shared { model.sharedFolders.insert(folder.id) } else { model.sharedFolders.remove(folder.id) }
                                 })
                         }
                     }
                 }
+                Toggle("Assistants can search and read these folders", isOn: $model.notesOn)
+                    .disabled(model.sharedFolders.isEmpty && !model.notesOn)
                 Button("Stop Reading Notes") { model.forgetNotesFolder() }
             }
         } header: {
             Text("Notes")
         } footer: {
-            Text("Read-only. Locked and recently deleted notes are never shared. Turning a folder off covers the folders inside it.")
+            Text("Read-only. Locked and recently deleted notes are never shared. Folders you add later stay private until you turn them on here.")
         }
     }
 }

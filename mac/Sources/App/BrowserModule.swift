@@ -33,9 +33,9 @@ final class HandoffAlert: NSObject, UNUserNotificationCenterDelegate {
         Task { _ = try? await center.requestAuthorization(options: [.alert, .sound]) }
     }
 
-    func show(reason: String) {
+    func show(reason: String, host: String?) {
         let content = UNMutableNotificationContent()
-        content.title = "An assistant needs you in the browser"
+        content.title = "An assistant needs you " + (host.map { "on \($0)" } ?? "in the browser")
         content.body = reason
         content.sound = .default
         center.add(UNNotificationRequest(identifier: Self.id, content: content, trigger: nil))

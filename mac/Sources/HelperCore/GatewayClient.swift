@@ -13,11 +13,14 @@ public actor GatewayClient {
 
     private let pairing: Pairing
     private let version: String
-    private let modules: [String: any HelperModule]
+    private var modules: [String: any HelperModule]
     private let onState: @Sendable (State) -> Void
     private let onLog: @Sendable (LogEntry) -> Void
     private let session: URLSession
     private var calls: [String: Task<Void, Never>] = [:]
+    private var streaming: Task<Void, any Error>?
+    /// The gateway has yet to hear about a change to the tools on offer.
+    private var stale = false
 
     /// The gateway pings every 20 seconds, so this long without a byte means
     /// the connection is dead even if the network hasn't said so.
@@ -30,11 +33,28 @@ public actor GatewayClient {
     ) {
         self.pairing = pairing
         self.version = version
-        self.modules = Dictionary(
-            modules.flatMap { module in module.tools.map { ($0, module) } }, uniquingKeysWith: { first, _ in first })
+        self.modules = Self.byTool(modules)
         self.onState = onState
         self.onLog = onLog
         session = Self.makeSession()
+    }
+
+    private static func byTool(_ modules: [any HelperModule]) -> [String: any HelperModule] {
+        Dictionary(modules.flatMap { module in module.tools.map { ($0, module) } }, uniquingKeysWith: { first, _ in first })
+    }
+
+    /// Switches to new settings at once, without dropping calls in progress.
+    /// The gateway learns which tools are on when a connection starts, so if
+    /// that changed, connect again as soon as nothing is running.
+    public func update(modules new: [any HelperModule]) {
+        let before = Set(modules.keys)
+        modules = Self.byTool(new)
+        if Set(modules.keys) != before { stale = true }
+        renewIfIdle()
+    }
+
+    private func renewIfIdle() {
+        if stale, calls.isEmpty { streaming?.cancel() }
     }
 
     private static func makeSession() -> URLSession {
@@ -65,6 +85,16 @@ public actor GatewayClient {
         return Pairing(gateway: gateway, id: answer.id, name: answer.name, key: answer.key)
     }
 
+    /// Gives up the key, so it's no use to anyone who finds it.
+    public static func unpair(_ pairing: Pairing) async throws {
+        let session = makeSession()
+        defer { session.finishTasksAndInvalidate() }
+        var request = request(pairing, "unpair", body: Data("{}".utf8))
+        request.timeoutInterval = 30
+        let (data, response) = try await session.data(for: request)
+        do { try check(response, data) } catch GatewayError.unpaired {}  // it was removed there already
+    }
+
     private static func check(_ response: URLResponse, _ data: Data) throws {
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard !(200..<300).contains(status) else { return }
@@ -85,7 +115,7 @@ public actor GatewayClient {
             let start = ContinuousClock.now
             var reason = "The gateway closed the connection."
             do {
-                try await stream()
+                try await streamUntilStale()
             } catch GatewayError.unpaired {
                 stopCalls()
                 onState(.unpaired)
@@ -95,11 +125,24 @@ public actor GatewayClient {
             }
             stopCalls()
             if Task.isCancelled { return }
+            if stale {
+                delay = 1
+                continue
+            }
             if start.duration(to: .now) > .seconds(30) { delay = 1 }
             onState(.offline(reason))
             try? await Task.sleep(for: .seconds(delay * Double.random(in: 0.8...1.2)))
             delay = min(delay * 2, 60)
         }
+    }
+
+    /// Runs one connection in a task of its own, so new settings can end it
+    /// without ending `run`.
+    private func streamUntilStale() async throws {
+        let task = Task { try await self.stream() }
+        streaming = task
+        defer { streaming = nil }
+        try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
     }
 
     struct Line: Decodable {
@@ -114,7 +157,8 @@ public actor GatewayClient {
             let version: String
             let tools: [String]
         }
-        let request = try request("connect", body: JSONEncoder().encode(Hello(version: version, tools: modules.keys.sorted())))
+        stale = false
+        let request = try Self.request(pairing, "connect", body: JSONEncoder().encode(Hello(version: version, tools: modules.keys.sorted())))
         let (bytes, response) = try await session.bytes(for: request)
         if (response as? HTTPURLResponse)?.statusCode != 200 {
             var body = Data()
@@ -122,6 +166,8 @@ public actor GatewayClient {
             try Self.check(response, body)
         }
         for try await text in bytes.lines {
+            // Nothing new starts on a connection that is being replaced.
+            try Task.checkCancellation()
             let data = Data(text.utf8)
             guard let line = try? JSONDecoder().decode(Line.self, from: data) else { continue }
             switch line.type {
@@ -137,7 +183,7 @@ public actor GatewayClient {
         }
     }
 
-    private func request(_ path: String, body: Data) -> URLRequest {
+    private static func request(_ pairing: Pairing, _ path: String, body: Data) -> URLRequest {
         var request = URLRequest(url: pairing.gateway.appending(path: "mac/v1/" + path))
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -147,7 +193,7 @@ public actor GatewayClient {
     }
 
     private func post(_ path: String, _ body: Data, timeout: TimeInterval = 30) async throws {
-        var request = request(path, body: body)
+        var request = Self.request(pairing, path, body: body)
         request.timeoutInterval = timeout
         let (data, response) = try await session.data(for: request)
         try Self.check(response, data)
@@ -167,6 +213,7 @@ public actor GatewayClient {
         calls[id] = Task {
             await self.answer(id: id, tool: tool, args: args, caller: caller)
             self.calls[id] = nil
+            self.renewIfIdle()
         }
     }
 
@@ -196,6 +243,9 @@ public actor GatewayClient {
                 throw ToolError(code: "unknown_tool", message: "This Mac doesn't offer \(tool).")
             }
             let result = try await module.call(tool, args: args, caller: caller)
+            guard modules[tool] != nil else {
+                throw ToolError(code: "turned_off", message: "The user just turned that off on their Mac.")
+            }
             guard result.count <= Self.maxResult - 1024 else {
                 throw ToolError(code: "too_large", message: "The result was too large to send. Ask for less.")
             }

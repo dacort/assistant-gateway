@@ -34,18 +34,33 @@ connection from the same Mac replaces the old one.
    `410` means it's no longer wanted, for example because the Mac was asleep.
 2. Then `{"id", "result": {...}}` or `{"id", "error": {"code", "message"}}`, within 60 seconds of
    the call. Results are JSON objects, with lists as `{"items": [...]}`. The assistant sees
-   `message`.
+   `message`, masked like a result and cut to 1,000 bytes.
 
 So a call that was never acknowledged never ran, and one that was acknowledged but not
 answered is reported to the assistant as "may or may not have finished". The gateway never
 sends a call twice.
 
+`read_note` pages by code point. Its result has `text`, plus `before` and `after`: how many
+code points at each end of `text` lie outside the page asked for. Send a few hundred of each
+where there are any. A `snippet` from `search_notes` can carry the same two counts. The gateway masks the whole text and then trims it, so a page boundary
+can't cut a card number in two and hide it from the policy. Keep the page itself within
+about 20 KB of JSON: over the tool's budget, the gateway shortens it.
+
+With several Macs connected, an assistant stays with the one it used last, for up to two
+minutes after that one drops off.
+
 ## Events
 
-`/mac/v1/events` with `{"events": [{"time", "kind", "detail": {...}}]}` records things that
+`/mac/v1/events` with `{"events": [{"id", "time", "kind", "detail": {...}}]}` records things that
 happen outside a tool result, such as a page the agent's browser opened, in the user's
-Activity. `kind` is lowercase with underscores and `detail` values are strings. Leave out query
+Activity. `kind` is one of the `eventKinds` in `internal/mac/http.go`, and anything else is refused
+with `400`. `detail` values are strings. Send a unique `id` with each event, so one that's sent
+again after a lost answer is logged once. A batch may be up to 64 KB (`413` above that). Leave out query
 strings and fragments of URLs, which often hold tokens.
+
+## Unpair
+
+`/mac/v1/unpair` with `{}` removes the Mac whose key it carries, and answers `204`.
 
 Tools are defined in the gateway (`internal/tools/mac.go`), so a Mac can't add tools or change
 their descriptions, and its results go through the same policy, size limits and log as any other.

@@ -30,21 +30,39 @@ import Testing
     @Test func snippetSurroundsTheMatch() throws {
         let text = String(repeating: "before ", count: 40) + "tomatoes\n" + String(repeating: "after ", count: 40)
         let snippet = try #require(NotesModule.snippet(of: text, around: ["tomatoes"]))
-        #expect(snippet.contains("tomatoes after") && snippet.hasPrefix("…") && snippet.hasSuffix("…"))
-        #expect(snippet.count < 170)
-        #expect(NotesModule.snippet(of: "short", around: ["absent"]) == "short")
+        #expect(snippet.visible.contains("tomatoes after") && snippet.visible.count == 160)
+        #expect(snippet.before > 200 && snippet.after == NotesModule.context)
+        #expect(NotesModule.snippet(of: "short", around: ["absent"])?.visible == "short")
     }
 
     @Test func longNotesPage() {
-        let text = String(repeating: "é", count: NotesModule.pageSize + 5)
+        let text = String(repeating: "e", count: NotesModule.pageSize + 5)
         let first = NotesModule.page(text, from: 0)
         #expect(first.next == NotesModule.pageSize && first.total == text.count)
+        #expect(first.excerpt.before == 0 && first.excerpt.after == 5)
         let last = NotesModule.page(text, from: first.next!)
-        #expect(last.text.count == 5 && last.next == nil)
-        #expect(NotesModule.page(text, from: 1_000_000).text.isEmpty)
+        #expect(last.excerpt.visible == "eeeee" && last.excerpt.before == NotesModule.context && last.next == nil)
+        #expect(NotesModule.page(text, from: 1_000_000).excerpt.visible.isEmpty)
     }
 
-    @Test func excludedFoldersCoverSubfolders() {
+    /// Pages must join up to the whole text and fit the gateway's budget,
+    /// whatever is in them.
+    @Test(arguments: ["é", "日", "👩‍👩‍👧", "<", "\n", "\u{1}"])
+    func pagesLoseNothing(_ piece: String) throws {
+        let text = String(repeating: piece, count: 9_000)
+        var joined = ""
+        var offset: Int? = 0
+        while let from = offset {
+            let page = NotesModule.page(text, from: from)
+            #expect(page.excerpt.visible.unicodeScalars.reduce(0) { $0 + NotesModule.jsonBytes($1) } <= NotesModule.pageBytes)
+            joined.unicodeScalars.append(contentsOf: page.excerpt.visible.unicodeScalars)
+            offset = page.next
+            if let next = offset { try #require(next > from) }
+        }
+        #expect(joined == text)
+    }
+
+    @Test func folderPathsEndEvenInALoop() {
         let parents = ["grandchild": "child", "child": "top", "a": "b", "b": "a"]
         #expect(NotesModule.ancestry("grandchild", parents: parents) == ["grandchild", "child", "top"])
         #expect(NotesModule.ancestry("a", parents: parents) == ["a", "b"])  // a loop ends
@@ -70,6 +88,27 @@ import Testing
         queue.add(HelperEvent(kind: "k", detail: ["n": "30"]))
         queue.putBack(batch)
         #expect(queue.waiting.map { $0.detail["n"] } == (0...30).map { "\($0)" })
+    }
+
+    @Test func aRefusedBatchLosesOnlyTheBadEvent() {
+        var queue = EventQueue()
+        for i in 0..<5 { queue.add(HelperEvent(kind: "k", detail: ["n": "\(i)"])) }
+        queue.refused(queue.take())
+        queue.add(HelperEvent(kind: "k", detail: ["n": "5"]))
+        var logged: [String] = []
+        for _ in 0..<5 {
+            let one = queue.take()
+            #expect(one.count == 1)
+            if one[0].detail["n"] == "2" { queue.refused(one) } else { logged.append(one[0].detail["n"]!) }
+        }
+        #expect(logged == ["0", "1", "3", "4"] && queue.take().map { $0.detail["n"] } == ["5"])
+        #expect(queue.waiting.isEmpty)
+    }
+
+    @Test func oneCharacterCanBeLong() {
+        let title = "a" + String(repeating: "\u{301}", count: 40_000)
+        #expect(title.count == 1 && EventQueue.cut(title).utf8.count <= EventQueue.longest)
+        #expect(EventQueue.cut("short é") == "short é")
     }
 
     @Test func dropsTheOldestWhenFull() {
