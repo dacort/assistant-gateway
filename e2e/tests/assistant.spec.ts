@@ -185,6 +185,12 @@ test.describe('what an assistant sees', () => {
     }
     expect(body.length).toBe(msg.body_chars);
     expect(body.endsWith('THE END.')).toBe(true);
+
+    // Starting inside a card number doesn't get the rest of it unmasked.
+    const receipt = (await claude.ok('read_thread', { thread_id: 'owner-receipt' })).messages[0];
+    const cut = await claude.ok('read_thread', { thread_id: 'owner-receipt', message_id: receipt.id, offset: 'Paid with card 4111'.length });
+    expect(cut.messages[0].body).toMatch(/^\[redacted:card_number\]/);
+    expect(cut.messages[0].body).not.toContain('1111');
   });
 
   test('GitHub uses GITHUB_TOKEN for the owner until they save their own token', async ({ page, gw }) => {
