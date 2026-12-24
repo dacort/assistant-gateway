@@ -52,10 +52,15 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Build the gateway the Mac tests talk to
+        run: go build -o "$RUNNER_TEMP/gateway" .
       - name: Test and build the Mac app
         working-directory: mac
         run: |
-          swift test
+          GATEWAY_BIN="$RUNNER_TEMP/gateway" swift test
           ./build.sh
 
   # The docs site must match the code: documented env vars and routes are
