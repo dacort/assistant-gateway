@@ -10,7 +10,7 @@ struct BrowserModule: HelperModule {
     let browser: AgentBrowser
 
     func call(_ tool: String, args: Data, caller: Caller) async throws -> Data {
-        do { return try await browser.call(tool, args: args) } catch let error as BrowserToolError {
+        do { return try await browser.call(tool, args: args, client: caller.clientID) } catch let error as BrowserToolError {
             throw ToolError(code: error.code, message: error.message)
         }
     }
