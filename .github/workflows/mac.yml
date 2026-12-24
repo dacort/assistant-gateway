@@ -34,3 +34,6 @@ jobs:
         run: |
           GATEWAY_BIN="$RUNNER_TEMP/gateway" swift test
           ./build.sh
+      # The rest of BrowserKit's tests drive real windows, which a runner may not show.
+      - name: Test the browser's safety rules
+        run: swift test --package-path mac/BrowserKit --filter 'AddressRulesTests|SafetyRulesTests'
