@@ -26,7 +26,7 @@ profiles:
       read_note:      { allow: true }
       # The agent's own browser on that Mac. It can click and type, but not buy.
       browser_open:     { allow: true }
-      browser_snapshot: { allow: true, max_bytes: 80000 }
+      browser_snapshot: { allow: true, max_bytes: 200000 }
       browser_click:    { allow: true }
       browser_type:     { allow: true }
       browser_press:    { allow: true }

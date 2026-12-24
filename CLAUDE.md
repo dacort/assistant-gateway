@@ -184,8 +184,11 @@ fly deploy                      # or merge to main; CI deploys when FLY_APP is s
   is a commit + `fly deploy`, so policy history lives in git.
 - Connectors are read-only: no tool writes to Google, GitHub or Notes. Writes are V2 and need
   per-call approval. The one exception is the agent's browser, which can click and type on
-  websites (adding to a cart, say) once the user turns it on in the Mac app. Signing in and
-  buying are always the user's, by handoff.
+  websites (adding to a cart, say) once the user turns it on in the Mac app. Signing in,
+  buying, sending, posting, deleting, transferring and booking are the user's, by handoff
+  (`mac/BrowserKit` refuses them; telling them apart is best effort).
+- Audit rows can't be deleted, so arguments that can hold secrets implement `forAudit`
+  (`tools.go`): typed text is logged as a length, addresses without query or fragment.
 - GitHub `read_file` is named `read_repo_file` so Drive's `read_file` (V2) can keep its name.
 - 10 failed admin-password attempts in 15 min locks out password sign-in for everyone
   (single user, so that's a feature, not a bug). Passkeys and email links still work.

@@ -20,7 +20,8 @@ user has signed in through it. Every page it opens is logged for the user.
 3. **Act.** `browser_click(ref)`, `browser_type(ref, text)`, `browser_scroll`,
    `browser_press`. Then take a new snapshot: refs from before a change stop
    working, and the snapshot is how you learn whether the click did anything.
-   `browser_type` also picks from drop-down lists, by option text.
+   `browser_type` also picks from drop-down lists, by option text. With several
+   tabs open, pass `tab` to `browser_press` and `browser_scroll`.
 
 A `notice` in a result says what the browser did or wouldn't do, such as refusing
 a download. `state: "handoff"` means it is now waiting for the user.
@@ -30,7 +31,8 @@ doing it again. Repeating a click can add an item twice.
 
 ## When the user has to step in
 
-Signing in, paying and anything that places an order are the user's to do.
+Signing in, paying, and anything that sends, posts, deletes, transfers or books
+are the user's to do.
 Sign-in and payment pages bring the window forward by themselves. Otherwise call
 `browser_handoff(reason)`. Either way:
 

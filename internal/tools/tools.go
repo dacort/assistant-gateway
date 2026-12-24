@@ -72,6 +72,17 @@ type handler[In any] func(ctx context.Context, c caller, in In) (any, error)
 
 var errDenied = errors.New("denied by gateway policy")
 
+// forAudit is implemented by arguments that can hold something the log must not
+// keep, since audit rows can never be deleted.
+type forAudit interface{ forAudit() any }
+
+func auditArgs(in any) string {
+	if f, ok := in.(forAudit); ok {
+		in = f.forAudit()
+	}
+	return audit.JSON(in)
+}
+
 // add registers a read-only tool. Everything goes through addAnnotated.
 func add[In any](s *mcp.Server, d *Deps, name, desc string, h handler[In]) {
 	addAnnotated(s, d, name, desc, &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true}, h)
@@ -93,7 +104,7 @@ func addAnnotated[In any](s *mcp.Server, d *Deps, name, desc string, ann *mcp.To
 		c.Protocol = req.ProtocolVersion()
 		c.Elicitation = elicitationModes(req.ClientCapabilities())
 		c.Profile = d.Policy.ProfileFor(c.ClientID, c.ClientName, c.UserEmail)
-		e := audit.Entry{UserID: c.UserID, ClientID: c.ClientID, ClientName: c.ClientName, Profile: c.Profile.Name, Tool: name, Args: audit.JSON(in)}
+		e := audit.Entry{UserID: c.UserID, ClientID: c.ClientID, ClientName: c.ClientName, Profile: c.Profile.Name, Tool: name, Args: auditArgs(in)}
 		record := func() {
 			e.DurationMS = time.Since(start).Milliseconds()
 			if err := d.Audit.Record(e); err != nil {
