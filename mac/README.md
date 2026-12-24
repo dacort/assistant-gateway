@@ -21,7 +21,8 @@ open "mac/build/Assistant Gateway.app"
 ```
 
 On your gateway's Home page choose **Add a Mac**, then enter the address and code in the app.
-Click **Allow Reading Notes** and confirm the folder it opens.
+Click **Allow Reading Notes**, confirm the folder it opens, tick the Notes folders to share and
+turn sharing on. Folders you add later stay private until you tick them.
 
 ## Code
 

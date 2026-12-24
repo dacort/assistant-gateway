@@ -41,11 +41,14 @@ public struct ToolError: LocalizedError, Sendable, Hashable, Codable {
 /// Something that happened outside a tool result, for the user's Activity
 /// page on the gateway.
 public struct HelperEvent: Sendable, Hashable, Codable {
+    /// Sent along so the gateway logs an event once even if it's sent twice.
+    public let id: String
     public let time: Date
     public let kind: String
     public let detail: [String: String]
 
     public init(time: Date = .now, kind: String, detail: [String: String]) {
+        id = UUID().uuidString
         self.time = time
         self.kind = kind
         self.detail = detail

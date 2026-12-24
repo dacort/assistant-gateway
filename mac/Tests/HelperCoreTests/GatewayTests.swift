@@ -43,7 +43,15 @@ struct GatewayTests {
         let missing = try await gateway.call("read_note", ["id": "gone"], token: token)
         #expect(missing.isError && missing.text.contains("No available note"))
         #expect(await logged.next()?.outcome == "Failed: not_found")
-        try await client.send([HelperEvent(kind: "test_event", detail: ["about": "nothing"])])
+        try await client.send([HelperEvent(kind: "browser_visit", detail: ["url": "https://shop.example/"])])
+
+        // Turning a tool off reaches the gateway without restarting the app.
+        await client.update(modules: [])
+        while let next = await seen.next(), next != .connected {}
+        let off = try await gateway.call("search_notes", ["query": "x"], token: token)
+        #expect(off.isError && off.text.contains("turned off"))
+        await client.update(modules: [StandIn()])
+        while let next = await seen.next(), next != .connected {}
 
         gateway.stop()
         var dropped = false
@@ -55,7 +63,8 @@ struct GatewayTests {
         while let next = await seen.next(), next != .connected {}
         #expect(try await !gateway.call("search_notes", ["query": "again"], token: token).isError)
 
-        try await gateway.removeMac(pairing.id)
+        try await GatewayClient.unpair(pairing)
+        try await GatewayClient.unpair(pairing)  // already gone is fine
         while let next = await seen.next(), next != .unpaired {}
         await running.value  // it gives up rather than trying again
     }
@@ -129,10 +138,6 @@ private final class Gateway {
         let (page, _) = try await post("account/mac", form: [:], expect: 200)
         guard let code = page.firstMatch(of: /value="([A-Z0-9]{5}-[A-Z0-9]{5})"/) else { throw Failure("no code on the page") }
         return String(code.1)
-    }
-
-    func removeMac(_ id: String) async throws {
-        _ = try await post("account/mac/remove", form: ["id": id], expect: 303)
     }
 
     // MARK: An assistant

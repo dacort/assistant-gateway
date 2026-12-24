@@ -3,37 +3,57 @@ import HelperCore
 import Security
 
 /// The pairing, key included, as one Keychain item.
+///
+/// It belongs in the data protection keychain, where "this device only" is
+/// enforced. That one needs an entitlement only a provisioning profile can
+/// grant, so builds without one use the login keychain, where only this app
+/// can read it without asking but backups and migrations include it.
 enum KeyStore {
-    private static var query: [String: Any] {
+    private static let places = [true, false]  // whether to use data protection
+
+    private static func query(protected: Bool) -> [String: Any] {
         [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: "com.dacort.assistant-gateway.mac",
             kSecAttrAccount as String: "pairing",
+            kSecUseDataProtectionKeychain as String: protected,
         ]
     }
 
     static func load() throws -> Pairing? {
-        var item: CFTypeRef?
-        let status = SecItemCopyMatching(query.merging([kSecReturnData as String: true]) { $1 } as CFDictionary, &item)
-        if status == errSecItemNotFound { return nil }
-        guard status == errSecSuccess, let data = item as? Data else { throw KeychainError(status: status) }
-        return try JSONDecoder().decode(Pairing.self, from: data)
+        for protected in places {
+            var item: CFTypeRef?
+            let query = query(protected: protected).merging([kSecReturnData as String: true]) { $1 }
+            let status = SecItemCopyMatching(query as CFDictionary, &item)
+            if status == errSecItemNotFound || (protected && status == errSecMissingEntitlement) { continue }
+            guard status == errSecSuccess, let data = item as? Data else { throw KeychainError(status: status) }
+            return try JSONDecoder().decode(Pairing.self, from: data)
+        }
+        return nil
     }
 
     static func save(_ pairing: Pairing) throws {
-        try delete()
-        let data = try JSONEncoder().encode(pairing)
-        let item = query.merging([
-            kSecValueData as String: data,
+        let new: [String: Any] = [
+            kSecValueData as String: try JSONEncoder().encode(pairing),
             kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
-        ]) { $1 }
-        let status = SecItemAdd(item as CFDictionary, nil)
-        guard status == errSecSuccess else { throw KeychainError(status: status) }
+        ]
+        for protected in places {
+            let query = query(protected: protected)
+            // Updating in place keeps the old pairing if this fails.
+            var status = SecItemUpdate(query as CFDictionary, new as CFDictionary)
+            if status == errSecItemNotFound { status = SecItemAdd(query.merging(new) { $1 } as CFDictionary, nil) }
+            if protected, status == errSecMissingEntitlement { continue }
+            guard status == errSecSuccess else { throw KeychainError(status: status) }
+            return
+        }
     }
 
     static func delete() throws {
-        let status = SecItemDelete(query as CFDictionary)
-        guard status == errSecSuccess || status == errSecItemNotFound else { throw KeychainError(status: status) }
+        for protected in places {
+            let status = SecItemDelete(query(protected: protected) as CFDictionary)
+            if status == errSecItemNotFound || (protected && status == errSecMissingEntitlement) { continue }
+            guard status == errSecSuccess else { throw KeychainError(status: status) }
+        }
     }
 
     struct KeychainError: LocalizedError {
