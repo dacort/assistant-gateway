@@ -167,7 +167,11 @@ func run(log *slog.Logger) error {
 			Instructions: "Read-only access to the signed-in user's mail, calendar and GitHub, filtered by policy. Every call is logged. The user may have several Google accounts connected; whoami lists them, and mail and calendar tools take an optional account.\n\n" + catalog.Instructions(),
 			Capabilities: skills.Capabilities(),
 		})
-	approvals := approval.NewStore()
+	approvals, err := approval.Open(filepath.Join(dataDir, "approvals.db"))
+	if err != nil {
+		return err
+	}
+	defer approvals.Close()
 	deps := &tools.Deps{Policy: pol, Audit: auditLog, Google: gclient, GitHub: gh, Logger: log, Approvals: approvals, PublicURL: publicURL}
 	tools.Register(server, deps)
 	catalog.Register(server)

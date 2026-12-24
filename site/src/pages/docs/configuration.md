@@ -32,6 +32,7 @@ lede: Set these environment variables on the server. Keep passwords, tokens and 
 | `login.db` | users, passkeys, sessions (hashed) |
 | `connections.db` | connected Google accounts and GitHub connections (sealed) |
 | `audit.db` | the audit log, append-only (updates and deletes are blocked by triggers) |
+| `approvals.db` | approval requests and grants, deleted when they expire (about 10 minutes) |
 
 Back up the volume. Store the encryption key separately in a password manager.
 You need both to restore connected accounts. Treat the backup as sensitive even

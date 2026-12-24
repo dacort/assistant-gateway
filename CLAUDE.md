@@ -45,12 +45,15 @@ on the code.
   unknown methods before middleware. Server `instructions` also point at the skill URIs
   for hosts without the extension. Long workflow guidance belongs in skills, not tool
   descriptions. Tool-level disclosure (lazy tool schemas) is still a WG topic, not spec.
-- `internal/approval`: owner approvals for withheld items (in memory, 10-minute TTLs). Drop rules
+- `internal/approval`: owner approvals for withheld items, in `/data/approvals.db` (10-minute TTLs;
+  expired rows are deleted, so a deploy or an idle stop keeps live requests and grants). Drop rules
   with `approvable: true` leave stubs in lists; reading the item opens a request keyed by
   client + `account:id` and records the user who owns the assistant. `/account/approvals/{id}`
   approves or denies it, for that user only (the owner also decides pre-setup requests).
   Pending requests are listed on `/account`. Approval lifts that
-  rule plus approvable redactions for that client and item. Delivery in `tools/approval.go`:
+  rule plus approvable redactions for that client and item until it expires (not once: paging
+  and client retries are separate reads; `uses` counts them). Decision hooks stay in memory.
+  Delivery in `tools/approval.go`:
   URL-mode elicitation as an input request (protocol >= 2026-07-28), else
   `URLElicitationRequiredError` + `elicitation/complete` on decision, else a result carrying
   `approval.url`. Form-mode elicitation is deliberately not used: the client would answer

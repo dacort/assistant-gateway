@@ -117,18 +117,31 @@ func add[In any](s *mcp.Server, d *Deps, name, desc string, h handler[In]) {
 		released := ""
 		if err == nil && rep.RootDropped != "" && rep.RootApprovable && d.Approvals != nil {
 			if item := itemKey(rep.Root); item != "" {
-				cur, ok := d.Approvals.Current(c.ClientID, item)
+				cur, ok, aerr := d.Approvals.Current(c.ClientID, item)
 				switch {
+				case aerr != nil:
+					// Fail closed: the item stays withheld.
+					e.Decision, e.Reason = "error", "approval store: "+aerr.Error()
+					record()
+					return nil, nil, errors.New("internal error checking approvals")
 				case ok && cur.Status == approval.Approved:
 					cleaned, rep, err = c.Profile.Apply(raw, maxItems, cur.Lift)
 					released = cur.ID
+					if uerr := d.Approvals.Use(cur.ID); uerr != nil {
+						d.Logger.Info("approval use not counted", "err", uerr, "approval", cur.ID)
+					}
 				case ok && cur.Status == approval.Denied:
 					cleaned["reason"] = "the owner declined to release this item; don't ask again"
 				default:
-					r, created := d.Approvals.Open(approval.Request{
+					r, created, oerr := d.Approvals.Open(approval.Request{
 						UserID: c.UserID, ClientID: c.ClientID, ClientName: c.ClientName, Tool: name, Item: item,
 						Rule: rep.RootDropped, Lift: c.Profile.Lift(rep.RootDropped), Summary: rep.Root,
 					})
+					if oerr != nil {
+						e.Decision, e.Reason = "error", "approval store: "+oerr.Error()
+						record()
+						return nil, nil, errors.New("internal error opening an approval request")
+					}
 					e.Decision, e.Reason = "approval_required", rep.RootDropped+" (request "+r.ID+")"
 					record()
 					return d.askApproval(req, c, r, created)

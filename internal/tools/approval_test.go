@@ -120,7 +120,10 @@ func call(t *testing.T, cs *mcp.ClientSession, thread string) (map[string]any, *
 
 func onlyPending(t *testing.T, g *gw) approval.Request {
 	t.Helper()
-	p := g.deps.Approvals.Pending()
+	p, err := g.deps.Approvals.Pending()
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(p) != 1 {
 		t.Fatalf("want one pending approval, got %d", len(p))
 	}
@@ -159,8 +162,11 @@ func TestApprovalFallbackLink(t *testing.T) {
 		}
 
 		// Asking again before a decision reuses the request.
-		if _, _, err := call(t, cs, "t1"); err != nil || len(g.deps.Approvals.Pending()) != 1 {
-			t.Fatalf("retry while pending: %v, %d pending", err, len(g.deps.Approvals.Pending()))
+		if _, _, err := call(t, cs, "t1"); err != nil {
+			t.Fatalf("retry while pending: %v", err)
+		}
+		if p, _ := g.deps.Approvals.Pending(); len(p) != 1 {
+			t.Fatalf("retry while pending: %d pending", len(p))
 		}
 
 		if _, err := g.deps.Approvals.Decide(req.ID, true); err != nil {
@@ -199,7 +205,7 @@ func TestNonApprovableRuleNeverAsks(t *testing.T) {
 	both(t, func(t *testing.T, g *gw) {
 		cs := g.connect(t, &mcp.ClientOptions{Capabilities: &mcp.ClientCapabilities{}}, "2025-11-25")
 		out, _, _ := call(t, cs, "reset")
-		if out["withheld"] != true || out["approval"] != nil || len(g.deps.Approvals.Pending()) != 0 {
+		if p, _ := g.deps.Approvals.Pending(); out["withheld"] != true || out["approval"] != nil || len(p) != 0 {
 			t.Fatalf("password resets are never approvable: %v", out)
 		}
 	})

@@ -178,7 +178,12 @@ func (a *Admin) renderAccount(w http.ResponseWriter, r *http.Request, status int
 	}
 	v := web.AccountView{Assistants: asst, MCPURL: a.MCPURL, AuditPath: "/account/audit", RevokePath: "/account/clients/revoke",
 		GoogleConfigured: a.Google != nil}
-	for _, p := range a.pending(me) {
+	pending, err := a.pending(me)
+	if err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	for _, p := range pending {
 		v.Approvals = append(v.Approvals, web.PendingApproval{ID: p.ID, ClientName: p.ClientName, Rule: p.Rule, Subject: p.Summary["subject"]})
 	}
 	if a.Google != nil {
@@ -398,9 +403,9 @@ func (a *Admin) googleChange(w http.ResponseWriter, r *http.Request, change func
 	http.Redirect(w, r, "/account", http.StatusSeeOther)
 }
 
-func (a *Admin) pending(me *login.User) []approval.Request {
+func (a *Admin) pending(me *login.User) ([]approval.Request, error) {
 	if a.Approvals == nil {
-		return nil
+		return nil, nil
 	}
 	return a.Approvals.Pending(auditUsers(me)...)
 }
