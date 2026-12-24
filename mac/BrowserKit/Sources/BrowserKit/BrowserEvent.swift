@@ -11,9 +11,12 @@ public struct BrowserEvent: Sendable, Equatable, Encodable {
     public let kind: Kind
     /// Keys: url, title, driver ("agent" or "human"), reason, host (of the page a handoff is about) and seconds, where they apply.
     public let detail: [String: String]
+    /// The `client` whose tab this is about, or nil when the person did it. A handoff's end has the same one as its
+    /// start. Not encoded: it is the app's own identifier, for the app to turn into a name.
+    public let client: String?
 
-    init(_ kind: Kind, at time: Date = .now, _ detail: [String: String]) {
-        self.kind = kind; self.time = time
+    init(_ kind: Kind, at time: Date = .now, client: String? = nil, _ detail: [String: String]) {
+        self.kind = kind; self.time = time; self.client = client
         self.detail = Dictionary(uniqueKeysWithValues: detail.map { k, v in (k, k == "url" ? v.capped(2000, bytes: 2000) : k == "title" ? v.capped(200, bytes: 600) : v.capped(300, bytes: 900)) })
     }
 

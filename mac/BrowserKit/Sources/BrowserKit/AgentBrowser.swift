@@ -183,7 +183,7 @@ public final class AgentBrowser {
         let raw = try a.string("url")
         guard let url = AddressRules.parse(raw) else { throw BrowserToolError.badArgs("url is not a web address.") }
         if let why = address.refusal(url, mainFrame: true) {
-            emit(.blocked, ["url": AddressRules.loggable(url), "reason": why, "driver": "agent"])
+            emit(.blocked, client: client, ["url": AddressRules.loggable(url), "reason": why, "driver": "agent"])
             throw BrowserToolError.blocked(why)
         }
         if safety.isPurchase(url: url) { throw BrowserToolError.needsPerson("this address looks like it would place an order") }
@@ -733,7 +733,7 @@ public final class AgentBrowser {
         ensureWindow().present(reason: reason, activate: false)
         var d = ["reason": reason, "driver": driver]
         if let u = tab?.committed { d["url"] = AddressRules.loggable(u); d["host"] = u.host()?.lowercased() }
-        emit(.handoffStart, d)
+        emit(.handoffStart, client: client, d)
     }
 
     private func endHandoff(_ how: String) {
@@ -749,12 +749,14 @@ public final class AgentBrowser {
         }
         for t in tabs { t.shot = nil; t.web.setAllMediaPlaybackSuspended(true) }
         window?.park()
-        emit(.handoffEnd, ["reason": how, "driver": "human", "seconds": String(Int(Date.now.timeIntervalSince(h.since)))])
+        emit(.handoffEnd, client: h.client, ["reason": how, "driver": "human", "seconds": String(Int(Date.now.timeIntervalSince(h.since)))])
     }
 
     // MARK: - callbacks from tabs
 
-    func emit(_ k: BrowserEvent.Kind, at t: Date = .now, _ d: [String: String]) { onEvent?(BrowserEvent(k, at: t, d)) }
+    func emit(_ k: BrowserEvent.Kind, at t: Date = .now, client: String?, _ d: [String: String]) { onEvent?(BrowserEvent(k, at: t, client: client, d)) }
+    /// Is this tab in the person's hands? During one assistant's handoff they can't reach another's tabs.
+    func personHas(_ t: Tab) -> Bool { handoff.map { $0.client == nil || $0.client == t.client } ?? false }
     func notice(_ s: String, on t: Tab) { if handoff == nil, calls(t), effects.notices.count < 5 { effects.notices.append(s) } }
     func refuse(_ e: BrowserToolError, on t: Tab) { if calls(t) { effects.refusal = e } }
 

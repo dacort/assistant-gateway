@@ -18,7 +18,7 @@ let result = try await browser.call("browser_open", args: Data(#"{"url":"example
 | | |
 |---|---|
 | `call(_:args:client:) async throws -> Data` | One tool, JSON objects in and out. `client` says which assistant is calling (default `""`). Throws `BrowserToolError(code:message:)` for the assistant to read, `CancellationError` if its task is cancelled. Calls run one at a time and end within 45 seconds. |
-| `onEvent` | `BrowserEvent`, encoding to `{"time","kind","detail"}`. Kinds: `browser_visit`, `browser_blocked`, `browser_handoff_start`, `browser_handoff_end`. A handoff start has `reason`, `driver`, and the page's `url` and `host` for your alert. Titles are cut to 200 characters and 600 bytes, addresses to 2,000 bytes. |
+| `onEvent` | `BrowserEvent`, encoding to `{"time","kind","detail"}`. Kinds: `browser_visit`, `browser_blocked`, `browser_handoff_start`, `browser_handoff_end`. A handoff start has `reason`, `driver`, and the page's `url` and `host` for your alert. `event.client` is the assistant whose tab it is about, or nil when the person did it; it is not in the JSON. Titles are cut to 200 characters and 600 bytes, addresses to 2,000 bytes. |
 | `showWindow()` | Opens the window for the person, with every assistant's tabs. This is a handoff, so all assistants pause. |
 | `stop()` / `start()` | Off switch: ends the running call, closes every page, refuses calls with `off`. |
 | `clearData()` | Closes every page and deletes cookies, storage and caches. Calls are refused with `timeout` until it returns. |
@@ -119,9 +119,6 @@ All of this is enforced in code, not left to tool descriptions.
 
 ### Not verified yet
 
-- **Cmd+V.** The Edit menu's paste action works on the web view in the sandboxed app. The shortcut itself has not
-  been confirmed; run `./Harness/check.sh --paste` with the screen unlocked.
-- **Leaving the front app alone.** The tests check it, but so far have only run behind a locked screen.
 - **Long periods behind a locked screen.** Checked for 20 seconds with this build. An earlier 10-minute run of a
   prototype slowed to 30 frames a second and one-second timers after about five minutes.
 - **Other macOS versions.** Only run on macOS 27.2.1.

@@ -434,6 +434,41 @@ final class ReviewTests: BrowserTestCase {
         await fails("handoff_required") { try await self.text(as: "a") }
         XCTAssertTrue(browser.shown === tab)
     }
+    func testEventsNameTheAssistant() async throws {
+        func last(_ k: BrowserEvent.Kind, _ path: String = "") -> BrowserEvent? { events.last { $0.kind == k && ($0.detail["url"] ?? "").hasSuffix(path) } }
+        try await open("/later?2500", as: "a"); try await open("/plain", as: "b")
+        // A's page moves on by itself, after A's call and while B's tab is in the window.
+        let moved = await until(6) { last(.visit, "/signin") != nil }; XCTAssertTrue(moved)
+        XCTAssertEqual(last(.visit, "/signin")?.client, "a"); XCTAssertEqual(last(.visit, "/plain")?.client, "b")
+        await fails("blocked_site") { try await self.run("browser_open", ["url": "http://10.0.0.1/"], as: "b") }
+        XCTAssertEqual(last(.blocked)?.client, "b")
+        await fails("handoff_required") { try await self.text(as: "a") }
+        XCTAssertEqual(last(.handoffStart)?.client, "a")
+        // The person can reach A's tab now, but not B's.
+        let theirs = browser.tabs[1].web
+        _ = try await theirs.callAsyncJavaScript("location='/input'", arguments: [:], in: nil, contentWorld: .page)
+        _ = await pageSays("(location='/spoof', 0)")
+        let both = await until(5) { last(.visit, "/input") != nil && last(.visit, "/spoof") != nil }; XCTAssertTrue(both, "\(events)")
+        XCTAssertEqual(last(.visit, "/input")?.client, "b"); XCTAssertEqual(last(.visit, "/input")?.detail["driver"], "agent")
+        XCTAssertNil(last(.visit, "/spoof")?.client); XCTAssertEqual(last(.visit, "/spoof")?.detail["driver"], "human")
+        giveBack(); XCTAssertEqual(last(.handoffEnd)?.client, "a")
+        browser.showWindow(); XCTAssertNotNil(last(.handoffStart)); XCTAssertNil(last(.handoffStart)?.client)
+        giveBack(); XCTAssertNil(last(.handoffEnd)?.client)
+        try await open("/plain"); let own = await until { last(.visit, "/plain")?.client == "" }; XCTAssertTrue(own, "the default client is not nil")
+    }
+    func testVisitKeepsWhoOpenedIt() async throws {
+        func pushed() -> BrowserEvent? { events.last { $0.kind == .visit && $0.detail["url"] == base + "/pushed" } }
+        try await open("/plain", as: "a")
+        // Given back before the visit is written down.
+        let tab = browser.shown!
+        _ = await pageSays("(history.pushState({},'','/pushed'), 0)")
+        let seen = await until { tab.committed?.path() == "/pushed" }; XCTAssertTrue(seen)
+        await pause(0.05)
+        XCTAssertNil(pushed())
+        browser.showWindow(); giveBack()
+        let logged = await until { pushed() != nil }; XCTAssertTrue(logged)
+        XCTAssertEqual(pushed()?.client, "a"); XCTAssertEqual(pushed()?.detail["driver"], "agent")
+    }
     func testClearingRefusesCalls() async throws {
         try await open("/plain")
         let b = browser!, done = Task { await b.clearData() }

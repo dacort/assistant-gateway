@@ -28,7 +28,8 @@ final class Tab: NSObject {
     private var pendingDriver = false
     /// Counts page loads, so a slow name lookup can't report on a load that has been replaced.
     private var attempt = 0
-    private var visit: (url: URL, time: Date)?
+    /// Who opened it is kept with it, because a handoff can end before the visit is logged.
+    private var visit: (url: URL, time: Date, person: Bool)?
     /// WebKit announces the title after the load finishes, and clears it when the next page starts.
     private var title = ""
     private var titleWatch: NSKeyValueObservation?
@@ -62,7 +63,7 @@ final class Tab: NSObject {
     var committed: URL? { web.backForwardList.currentItem?.url ?? (load == .done ? web.url : nil) }
     static func key(_ u: URL?) -> String { (u?.host()?.lowercased() ?? "") + (u?.path() ?? "") }
 
-    func start(_ url: URL) { load = .loading; pendingDriver = owner.handoff != nil; web.load(URLRequest(url: url)) }
+    func start(_ url: URL) { load = .loading; pendingDriver = owner.personHas(self); web.load(URLRequest(url: url)) }
 
     func close() {
         flushVisit()
@@ -131,8 +132,8 @@ final class Tab: NSObject {
         guard let u = committed else { return }
         owner.tabsChanged()
         guard visit == nil, AddressRules.loggable(u) != lastVisit, !lastVisit.isEmpty else { return }
-        personNavigated = owner.handoff != nil
-        visit = (u, .now)
+        personNavigated = owner.personHas(self)
+        visit = (u, .now, personNavigated)
         owner.review(self)
         // Give the page a moment to set its new title.
         flushSoon(0.5)
@@ -145,15 +146,16 @@ final class Tab: NSObject {
         let url = AddressRules.loggable(v.url)
         guard v.url.scheme?.hasPrefix("http") == true, url != lastVisit else { return }
         lastVisit = url
-        var d = ["url": url, "driver": personNavigated ? "human" : "agent"]
+        var d = ["url": url, "driver": v.person ? "human" : "agent"]
         // Titles of pages the person opened often repeat what they typed, such as a search.
-        if !personNavigated { d["title"] = title }
-        owner.emit(.visit, at: v.time, d)
+        if !v.person { d["title"] = title }
+        owner.emit(.visit, at: v.time, client: v.person ? nil : client, d)
     }
 
     fileprivate func block(_ url: URL, _ why: String, mainFrame: Bool) {
         if mainFrame { load = .blocked(why) }
-        owner.emit(.blocked, ["url": AddressRules.loggable(url), "reason": why, "driver": owner.handoff == nil ? "agent" : "human"])
+        let person = owner.personHas(self)
+        owner.emit(.blocked, client: person ? nil : client, ["url": AddressRules.loggable(url), "reason": why, "driver": person ? "human" : "agent"])
     }
 }
 
@@ -162,7 +164,7 @@ final class Tab: NSObject {
 extension Tab: WKNavigationDelegate {
     func webView(_ w: WKWebView, decidePolicyFor a: WKNavigationAction, preferences p: WKWebpagePreferences,
                  decisionHandler done: @escaping @MainActor @Sendable (WKNavigationActionPolicy, WKWebpagePreferences) -> Void) {
-        let main = a.targetFrame?.isMainFrame ?? true, person = owner.handoff != nil
+        let main = a.targetFrame?.isMainFrame ?? true, person = owner.personHas(self)
         guard !owner.isStopped, let url = a.request.url else { return done(.cancel, p) }
         if a.shouldPerformDownload { owner.notice("The page offered a download, which this browser refuses.", on: self); return done(.cancel, p) }
         if let why = owner.address.refusal(url, mainFrame: main) { block(url, why, mainFrame: main); return done(.cancel, p) }
@@ -211,7 +213,7 @@ extension Tab: WKNavigationDelegate {
         title = ""
         personNavigated = pendingDriver
         unresponsive = false
-        if let u = w.url { visit = (u, .now); if Self.key(u) != acknowledged { acknowledged = nil } }
+        if let u = w.url { visit = (u, .now, personNavigated); if Self.key(u) != acknowledged { acknowledged = nil } }
         flushSoon(8)
         owner.tabsChanged()
         owner.review(self)
