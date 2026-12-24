@@ -23,7 +23,7 @@ profiles:
       search_code:    { allow: true, max_results: 30 }
       # On the user's own Mac, through the helper app.
       search_notes:   { allow: true, max_results: 25 }
-      read_note:      { allow: true }
+      read_note:      { allow: true, max_bytes: 80000 }
       # The agent's own browser on that Mac. It can click and type, but not buy.
       browser_open:     { allow: true }
       browser_snapshot: { allow: true, max_bytes: 200000 }

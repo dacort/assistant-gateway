@@ -33,6 +33,8 @@ type Deps struct {
 	// Approvals releases withheld items on the owner's say-so; nil disables it.
 	Approvals *approval.Store
 	PublicURL string
+
+	names map[string]bool // every tool registered through add
 }
 
 // caller is who is calling: the gateway user, through which assistant client.
@@ -94,6 +96,10 @@ func addAnnotated[In any](s *mcp.Server, d *Deps, name, desc string, ann *mcp.To
 		Description: desc,
 		Annotations: ann,
 	}
+	if d.names == nil {
+		d.names = map[string]bool{}
+	}
+	d.names[name] = true
 	mcp.AddTool(s, tool, func(ctx context.Context, req *mcp.CallToolRequest, in In) (*mcp.CallToolResult, any, error) {
 		start := time.Now()
 		var ti *auth.TokenInfo
@@ -121,6 +127,15 @@ func addAnnotated[In any](s *mcp.Server, d *Deps, name, desc string, ann *mcp.To
 		}
 
 		raw, err := h(ctx, c, in)
+		var fromMac *mac.ToolError
+		if errors.As(err, &fromMac) {
+			// The Mac's wording gets the same masking as its results.
+			rep := &policy.Report{Redactions: map[string]int{}}
+			err = errors.New(clip(c.Profile.RedactString(fromMac.Message, rep), maxMacError))
+			if !rep.Empty() {
+				e.Redactions = audit.JSON(rep)
+			}
+		}
 		if err != nil {
 			e.Decision, e.Reason = "error", err.Error()
 			if errors.Is(err, errDenied) {
@@ -179,6 +194,16 @@ func addAnnotated[In any](s *mcp.Server, d *Deps, name, desc string, ann *mcp.To
 		record()
 		return nil, cleaned, nil
 	})
+}
+
+// maxMacError is plenty for a sentence or two about what went wrong.
+const maxMacError = 1000
+
+func clip(s string, max int) string {
+	if len(s) <= max {
+		return s
+	}
+	return strings.ToValidUTF8(s[:max], "") + "…"
 }
 
 // noteWithheld tells the assistant how many results policy left out and why,

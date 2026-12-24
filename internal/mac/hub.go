@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 )
@@ -24,15 +25,23 @@ type Hub struct {
 	AckTimeout  time.Duration // how long a Mac has to accept a call
 	CallTimeout time.Duration // how long a call may take in all
 	PingEvery   time.Duration
+	StickFor    time.Duration // how long to wait for an assistant's Mac before using another
 
 	mu     sync.Mutex
 	conns  map[string]*conn // by Mac ID
+	last   map[string]use   // the Mac each assistant is using, by pickKey
 	closed bool
+}
+
+// use is the Mac an assistant last called.
+type use struct {
+	mac string
+	at  time.Time
 }
 
 func NewHub(s *Store) *Hub {
 	return &Hub{Store: s, AckTimeout: 10 * time.Second, CallTimeout: 60 * time.Second, PingEvery: 20 * time.Second,
-		conns: map[string]*conn{}}
+		StickFor: 2 * time.Minute, conns: map[string]*conn{}, last: map[string]use{}}
 }
 
 // Caller names the assistant a call is for, so the Mac can show it.
@@ -77,7 +86,6 @@ type conn struct {
 	mac     Mac
 	version string
 	tools   []string
-	since   time.Time
 	out     chan request
 	gone    chan struct{} // closed when the stream ends
 	once    sync.Once
@@ -185,9 +193,21 @@ func (h *Hub) List(userID string) ([]Status, error) {
 	return out, nil
 }
 
-// pick chooses the user's connected Mac that offers tool, the most recently
-// connected if there are several, or explains why there is none.
-func (h *Hub) pick(userID, tool string) (*conn, error) {
+// pickKey names one assistant's use of one kind of tool. The browser counts
+// separately, since it may be turned on on only one of several Macs.
+func pickKey(userID, clientID, tool string) string {
+	kind := "data"
+	if strings.HasPrefix(tool, "browser_") {
+		kind = "browser"
+	}
+	return userID + "\x00" + clientID + "\x00" + kind
+}
+
+// pick chooses the user's connected Mac that offers tool, or explains why
+// there is none. An assistant stays with the Mac it used last, because note
+// IDs and browser pages mean nothing on another one; a new assistant gets the
+// Mac that was paired first.
+func (h *Hub) pick(userID, clientID, tool string) (*conn, error) {
 	macs, err := h.List(userID)
 	if err != nil {
 		return nil, err
@@ -195,25 +215,36 @@ func (h *Hub) pick(userID, tool string) (*conn, error) {
 	if len(macs) == 0 {
 		return nil, fmt.Errorf("no Mac is paired with this gateway; the user can add one at %s", h.AccountURL)
 	}
+	offline := func(name string) error {
+		return fmt.Errorf("the user's Mac (%s) isn't connected; it may be asleep, offline or have the gateway's app closed", name)
+	}
+	key := pickKey(h.user(userID), clientID, tool)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	last := h.last[key]
 	var best *conn
 	online := false
 	for _, m := range macs {
-		c := h.conn(m.ID)
+		c := h.conns[m.ID]
 		if c == nil {
+			if m.ID == last.mac && time.Since(last.at) < h.StickFor {
+				return nil, offline(m.Name)
+			}
 			continue
 		}
 		online = true
-		if slices.Contains(c.tools, tool) && (best == nil || c.since.After(best.since)) {
+		if slices.Contains(c.tools, tool) && (best == nil || m.ID == last.mac) {
 			best = c
 		}
 	}
 	switch {
 	case best != nil:
+		h.last[key] = use{best.mac.ID, time.Now()}
 		return best, nil
 	case online:
 		return nil, fmt.Errorf("the user's Mac is connected but %s is turned off, or its app is too old; the user can check the gateway's app on their Mac", tool)
 	default:
-		return nil, fmt.Errorf("the user's Mac (%s) isn't connected; it may be asleep, offline or have the gateway's app closed", macs[0].Name)
+		return nil, offline(macs[0].Name)
 	}
 }
 
@@ -224,7 +255,7 @@ var errLost = errors.New("the connection to the user's Mac was lost during the c
 // of an ack never ran; any later failure says the outcome is unknown.
 // Nothing is retried.
 func (h *Hub) Call(ctx context.Context, userID string, caller Caller, tool string, args any) (map[string]any, error) {
-	c, err := h.pick(userID, tool)
+	c, err := h.pick(userID, caller.ClientID, tool)
 	if err != nil {
 		return nil, err
 	}
@@ -299,6 +330,11 @@ func (h *Hub) Call(ctx context.Context, userID string, caller Caller, tool strin
 				return nil, errLost
 			}
 		case <-ctx.Done():
+			select {
+			case r := <-p.done: // it finished just in time
+				return finish(r)
+			default:
+			}
 			select {
 			case c.out <- request{Type: "cancel", ID: id}:
 			default:

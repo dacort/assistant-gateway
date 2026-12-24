@@ -116,7 +116,8 @@ on the code.
   open; calls go down it as JSON lines and answers come back on `/mac/v1/replies`
   (`docs/mac-protocol.md`). `Hub.Call` picks the user's connected Mac offering the tool.
   A Mac must ack a call before running it, so an unacked call never ran and anything later
-  is reported as outcome unknown; never retry one. Paired at `/account/mac` with a one-time
+  is reported as outcome unknown; never retry one. An assistant sticks to the Mac it used last
+  (`Hub.pick`). Error text from a Mac is masked and capped, and its events are limited to `eventKinds`. Paired at `/account/mac` with a one-time
   code; keys and codes are hashed in `/data/macs.db`. Mac tools are defined in
   `tools/mac.go`, never by the Mac. The browser's are in `tools/browser.go` and carry their own
   annotations (`addAnnotated`), because hosts ask before calls that aren't read-only; its rules

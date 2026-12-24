@@ -321,3 +321,72 @@ func TestEvents(t *testing.T) {
 		t.Fatal(st)
 	}
 }
+
+func TestAssistantStaysWithItsMac(t *testing.T) {
+	e := setup(t)
+	idA, keyA := e.pair("u1")
+	e.hub.Store.now = func() time.Time { return time.Now().Add(time.Minute) } // paired later
+	idB, keyB := e.pair("u1")
+	picks := func(client, tool, want string) {
+		t.Helper()
+		got := "none"
+		if c, err := e.hub.pick("u1", client, tool); err == nil {
+			got = c.mac.ID
+		}
+		if got != want {
+			t.Fatalf("%s %s: got %s, want %s (A %s, B %s)", client, tool, got, want, idA, idB)
+		}
+	}
+	b := e.connect(keyB, "read_note", "browser_open")
+	picks("c1", "read_note", idB)
+	a := e.connect(keyA, "read_note")
+	picks("c1", "read_note", idB)    // the newer connection doesn't take over
+	picks("c2", "read_note", idA)    // a new assistant gets the first one paired
+	picks("c2", "browser_open", idB) // the only one offering it
+	picks("c2", "read_note", idA)    // which doesn't move its notes
+
+	b.stop()
+	for deadline := time.Now().Add(3 * time.Second); e.hub.conn(idB) != nil && time.Now().Before(deadline); {
+		time.Sleep(5 * time.Millisecond)
+	}
+	picks("c1", "read_note", "none") // probably just the network
+	e.hub.StickFor = 0
+	picks("c1", "read_note", idA)
+	_ = a
+}
+
+func TestEventsAreLoggedOnceAndCannotLookLikeCalls(t *testing.T) {
+	e := setup(t)
+	_, key := e.pair("u1")
+	send := func(ev map[string]any) int {
+		st, _ := e.post(EventsPath, key, map[string]any{"events": []any{ev}})
+		return st
+	}
+	visit := map[string]any{"id": "e1", "time": time.Now().Add(-time.Hour), "kind": "browser_visit"}
+	for range 2 {
+		if st := send(visit); st != http.StatusNoContent {
+			t.Fatal(st)
+		}
+	}
+	if len(e.events) != 1 || e.events[0].Detail["received"] == "" {
+		t.Fatalf("%+v", e.events)
+	}
+	if st := send(map[string]any{"kind": "search_mail"}); st != http.StatusBadRequest || len(e.events) != 1 {
+		t.Fatal(st, e.events)
+	}
+}
+
+func TestUnpairFromTheMac(t *testing.T) {
+	e := setup(t)
+	_, key := e.pair("u1")
+	s := e.connect(key, "read_note")
+	if st, _ := e.post(UnpairPath, key, map[string]any{}); st != http.StatusNoContent {
+		t.Fatal(st)
+	}
+	if l := s.next(e); l.Type != "closed" {
+		t.Fatalf("%+v", l)
+	}
+	if st, _ := e.post(ConnectPath, key, map[string]any{}); st != http.StatusUnauthorized {
+		t.Fatal(st)
+	}
+}

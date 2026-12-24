@@ -5,7 +5,6 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -18,6 +17,7 @@ const (
 	ConnectPath = "/mac/v1/connect"
 	RepliesPath = "/mac/v1/replies"
 	EventsPath  = "/mac/v1/events"
+	UnpairPath  = "/mac/v1/unpair"
 )
 
 const (
@@ -30,6 +30,7 @@ const (
 // Event is something that happened on the Mac outside a tool result, such as
 // the agent's browser opening a page.
 type Event struct {
+	ID     string            `json:"id"` // optional; the same ID is recorded once
 	Time   time.Time         `json:"time"`
 	Kind   string            `json:"kind"`
 	Detail map[string]string `json:"detail"`
@@ -40,6 +41,7 @@ func (h *Hub) Routes(mux *http.ServeMux, log *slog.Logger) {
 	mux.HandleFunc("POST "+ConnectPath, h.withMac(h.connect))
 	mux.HandleFunc("POST "+RepliesPath, h.withMac(h.replies))
 	mux.HandleFunc("POST "+EventsPath, h.withMac(h.events))
+	mux.HandleFunc("POST "+UnpairPath, h.withMac(h.unpair))
 }
 
 func fail(w http.ResponseWriter, status int, msg string) {
@@ -119,7 +121,7 @@ func (h *Hub) connect(w http.ResponseWriter, r *http.Request, m Mac) {
 		return
 	}
 	slices.Sort(hello.Tools)
-	c := &conn{mac: m, version: clip(hello.Version, 40), tools: hello.Tools, since: time.Now(),
+	c := &conn{mac: m, version: clip(hello.Version, 40), tools: hello.Tools,
 		out: make(chan request, 16), gone: make(chan struct{}), calls: map[string]*pending{}}
 	if !h.attach(c) {
 		fail(w, http.StatusServiceUnavailable, "restarting")
@@ -183,7 +185,18 @@ func (h *Hub) replies(w http.ResponseWriter, r *http.Request, m Mac) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-var eventKind = regexp.MustCompile(`^[a-z][a-z_]{0,39}$`)
+// eventKinds are the only things a Mac can report. They share the log with
+// tool calls, so a Mac mustn't be able to write a line that looks like one.
+var eventKinds = []string{"browser_visit", "browser_blocked", "browser_handoff_start", "browser_handoff_end"}
+
+// unpair lets the app give up its own key when the user unpairs there.
+func (h *Hub) unpair(w http.ResponseWriter, _ *http.Request, m Mac) {
+	if err := h.Remove(m.UserID, m.ID); err != nil {
+		fail(w, http.StatusInternalServerError, "server error")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
 
 func (h *Hub) events(w http.ResponseWriter, r *http.Request, m Mac) {
 	var in struct {
@@ -199,7 +212,7 @@ func (h *Hub) events(w http.ResponseWriter, r *http.Request, m Mac) {
 	now := time.Now()
 	for i := range in.Events {
 		e := &in.Events[i]
-		if !eventKind.MatchString(e.Kind) || len(e.Detail) > 10 {
+		if !slices.Contains(eventKinds, e.Kind) || len(e.Detail) > 10 || len(e.ID) > 64 {
 			fail(w, http.StatusBadRequest, "malformed event")
 			return
 		}
@@ -210,12 +223,27 @@ func (h *Hub) events(w http.ResponseWriter, r *http.Request, m Mac) {
 		if e.Time.After(now) || e.Time.Before(now.Add(-7*24*time.Hour)) {
 			e.Time = now
 		}
+		delete(e.Detail, "received") // ours to say
+		if now.Sub(e.Time) > time.Minute {
+			if e.Detail == nil {
+				e.Detail = map[string]string{}
+			}
+			e.Detail["received"] = now.UTC().Format(time.RFC3339)
+		}
 	}
 	for _, e := range in.Events {
 		if h.Record == nil {
 			break
 		}
-		if err := h.Record(m, e); err != nil {
+		// The app sends a batch again if it didn't hear back, and the log
+		// can't be edited afterwards.
+		done, err := h.Store.recorded(m.ID, e.ID)
+		if err == nil && !done {
+			if err = h.Record(m, e); err == nil {
+				err = h.Store.markRecorded(m.ID, e.ID)
+			}
+		}
+		if err != nil {
 			fail(w, http.StatusInternalServerError, "server error")
 			return
 		}
