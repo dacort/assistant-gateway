@@ -41,12 +41,55 @@ final class AddressRulesTests: XCTestCase {
         XCTAssertEqual(AddressRules.loggable(URL(string: "https://u:p@example.com/a/b?q=secret#frag")), "https://example.com/a/b")
         XCTAssertEqual(AddressRules.loggable(URL(string: "mailto:someone@example.com")), "mailto:")
     }
-    /// The same table through the content rules, so the two blocks can't drift apart. NSRegularExpression accepts the subset WebKit uses.
-    func testContentRulesAgree() throws {
-        let rules = AddressRules(sites: SiteRules(blocked: ["bad.example"]))
+    func testLookups() async {
+        let slow = await HostResolver.check("slow.example", limit: 0.05) { _ in Thread.sleep(forTimeInterval: 0.5); return .open }; XCTAssertEqual(slow, .failed, "too slow is refused")
+        let quick = await HostResolver.check("quick.example", limit: 5) { _ in .open }; XCTAssertEqual(quick, .open)
+        let literal = await HostResolver.check("8.8.8.8", limit: 5) { _ in .failed }; XCTAssertEqual(literal, .open)
+        XCTAssertEqual(HostResolver.answer(error: EAI_NONAME), .unknown); XCTAssertEqual(HostResolver.answer(error: EAI_AGAIN), .failed); XCTAssertEqual(HostResolver.answer(error: EAI_FAIL), .failed)
+    }
+    private func contentRules(_ rules: AddressRules) throws -> (String) -> Bool {
         let list = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(rules.contentRules().utf8)) as? [[String: [String: String]]])
         let res = try list.map { try NSRegularExpression(pattern: XCTUnwrap($0["trigger"]?["url-filter"])) }
-        func hit(_ s: String) -> Bool { res.contains { $0.firstMatch(in: s, range: NSRange(s.startIndex..., in: s)) != nil } }
+        return { s in res.contains { $0.firstMatch(in: s, range: NSRange(s.startIndex..., in: s)) != nil } }
+    }
+    /// An IPv6 address the way WebKit writes it in a URL: hex groups, the first longest run of zeros as "::".
+    private func written(_ b: [UInt8]) -> String {
+        let g = stride(from: 0, to: 16, by: 2).map { Int(b[$0]) << 8 | Int(b[$0 + 1]) }
+        var best = 0..<0, i = 0
+        while i < 8 { var j = i; while j < 8, g[j] == 0 { j += 1 }; if j - i > max(1, best.count) { best = i..<j }; i = max(j, i + 1) }
+        func hex(_ r: Range<Int>) -> String { r.map { String(g[$0], radix: 16) }.joined(separator: ":") }
+        return best.isEmpty ? hex(0..<8) : hex(0..<best.lowerBound) + "::" + hex(best.upperBound..<8)
+    }
+    /// Every way of carrying an IPv4 address inside an IPv6 one, at both edges of each local range, through both blocks.
+    func testIPv6LiteralsAgree() throws {
+        let hit = try contentRules(AddressRules())
+        let v4: [[UInt8]] = [[0, 0, 0, 0], [0, 0, 0, 1], [0, 0, 18, 52], [0, 5, 0, 0], [0, 255, 255, 255], [1, 0, 0, 0], [1, 1, 1, 1], [8, 8, 8, 8], [9, 255, 255, 255], [10, 0, 0, 0], [10, 0, 0, 1], [10, 255, 255, 255], [11, 0, 0, 0],
+                             [100, 63, 255, 255], [100, 64, 0, 0], [100, 127, 255, 255], [100, 128, 0, 0], [126, 255, 1, 1], [127, 0, 0, 0], [127, 0, 0, 1], [127, 255, 255, 255], [128, 0, 0, 1], [169, 253, 1, 1], [169, 254, 169, 254], [169, 255, 0, 0],
+                             [172, 15, 255, 255], [172, 16, 0, 0], [172, 31, 255, 255], [172, 32, 0, 0], [192, 0, 0, 0], [192, 0, 0, 9], [192, 0, 0, 255], [192, 0, 1, 0], [192, 0, 2, 1], [192, 167, 1, 1], [192, 168, 0, 0], [192, 168, 1, 1], [192, 169, 0, 0],
+                             [198, 17, 1, 1], [198, 18, 0, 0], [198, 19, 255, 255], [198, 20, 0, 0], [223, 255, 255, 255], [224, 0, 0, 0], [239, 1, 2, 3], [255, 255, 255, 255]]
+        func zeros(_ n: Int) -> [UInt8] { [UInt8](repeating: 0, count: n) }
+        let heads: [[UInt8]] = [[0xfb, 0xff], [0xfc, 0], [0xfd, 0x12], [0xfe, 0], [0xfe, 0x7f], [0xfe, 0x80], [0xfe, 0xc0], [0xfe, 0xff], [0xff, 2], [0x26, 6], [0x20, 1], [0, 0xfc], [0x0f, 0xf0], [0x20, 3]]
+        var all: [[UInt8]] = heads.map { h in h + zeros(13) + [1] }
+        let before: [[UInt8]] = [zeros(12), zeros(10) + [0xff, 0xff], [0, 0x64, 0xff, 0x9b] + zeros(8)]
+        let after: [[UInt8]] = [zeros(10), zeros(9) + [1], [0, 1, 0, 1, 0, 1, 0, 1, 0, 1]]
+        for a in v4 {
+            for p in before { all.append(p + a) }
+            for p in after { all.append([0x20, 0x02] + a + p) }
+        }
+        XCTAssertTrue(all.allSatisfy { $0.count == 16 })
+        var local = 0
+        for b in all {
+            let host = written(b), ip = try XCTUnwrap(IPAddress(host), host)
+            XCTAssertEqual(ip.bytes, b, host)
+            if ip.isLocal { local += 1 }
+            XCTAssertEqual(hit("http://[\(host)]/"), ip.isLocal, "\(host) \(b)"); XCTAssertEqual(hit("wss://[\(host)]:8443/x"), ip.isLocal, host)
+        }
+        XCTAssertGreaterThan(local, 100); XCTAssertGreaterThan(all.count - local, 60)
+        for s in ["[::7f00:1]", "[64:ff9b::7f00:1]", "[2002:7f00:1::]"] { XCTAssertTrue(hit("http://" + s + "/"), s) }
+    }
+    /// The same table through the content rules, so the two blocks can't drift apart. NSRegularExpression accepts the subset WebKit uses.
+    func testContentRulesAgree() throws {
+        let hit = try contentRules(AddressRules(sites: SiteRules(blocked: ["bad.example"])))
         for s in ["http://localhost/", "ws://localhost:3000/", "https://a.localhost/", "http://127.0.0.1/", "http://10.1.2.3:80/", "http://172.20.0.1/", "http://192.168.1.1/x", "http://169.254.169.254/", "http://100.100.1.1/",
                   "http://[::1]:80/", "http://[fe80::1]/", "http://[fd12::1]/", "http://[::ffff:7f00:1]/", "http://printer.local/", "http://x.internal/", "http://router/", "https://bad.example/", "https://a.bad.example/x", "http://240.0.0.1/", "http://0.0.0.0/"] { XCTAssertTrue(hit(s), s) }
         for s in ["https://example.com/", "https://10.example.com/", "http://172.32.0.1/", "http://100.128.0.1/", "https://notbad.example/", "https://example.com/?u=http://localhost/", "https://localhost.example.com/", "http://[2606:4700::1111]/", "http://8.8.8.8/"] { XCTAssertFalse(hit(s), s) }
@@ -68,6 +111,38 @@ final class SafetyRulesTests: XCTestCase {
     func testShoppingButtonsAreAllowed() {
         for n in ["Add to cart", "Add to bag", "Add 2 to cart", "Add to basket", "Add to Wish List", "Added to cart", "Add to cart - $24.99", "Pre-order: add to cart", "Subscribe and add to cart", "In den Warenkorb", "Ajouter au panier", "View cart", "Proceed to checkout", "Checkout", "Search", "Go", "Next", "Size M",
                   "Best Buy", "Buying guide", "See all buying options", "Buy again", "Order history", "Sort by", "Order by price", "Purchase history", "Filter", "Payment options", "Save for later", "Pick up today", "Show more", "Close", "Play", "Display", "Pay over time with Affirm, learn more"] { XCTAssertFalse(refused(button(n)), n) }
+    }
+    func testSendingDeletingAndBookingAreRefused() {
+        let send = ["Send", "SEND", "Send!", "✈ Send", "Send (⌘Enter)", "Send now", "Send message", "Send a message", "Send email", "Send reply", "Send invitation", "Send invites", "Send feedback", "Send to Jane", "Send & archive", "Resend", "Schedule send",
+                    "Post", "Post comment", "Post your answer", "Post reply", "Post review", "Post now", "Post all", "Publish", "Publish now", "Publish post", "Publish changes", "Tweet", "Retweet", "Repost", "Submit application", "Submit review", "Submit your application", "Submit form",
+                    "Senden", "Nachricht senden", "Absenden", "Veröffentlichen", "Envoyer", "Envoyer le message", "Publier", "Enviar", "Enviar mensaje", "Publicar", "Invia", "Pubblica", "Verzenden", "Versturen", "送信", "投稿する", "发送", "보내기"]
+        let delete = ["Delete", "Delete account", "Delete my account", "Delete message", "Delete forever", "Yes, delete it", "Permanently delete", "Close account", "Deactivate account", "Remove account", "Cancel subscription", "Cancel my subscription", "Cancel order", "Cancel reservation", "Cancel membership", "Empty trash",
+                      "Löschen", "Konto löschen", "Abo kündigen", "Supprimer", "Supprimer mon compte", "Eliminar", "Eliminar cuenta", "Annuler la commande", "Excluir conta", "Elimina", "Verwijderen", "削除", "删除"]
+        let move = ["Transfer", "Transfer money", "Transfer funds", "Transfer $500", "Transfer now", "Make a transfer", "Withdraw", "Withdraw funds", "Überweisen", "Transferir dinero"]
+        let book = ["Book now", "Book this room", "Book a table", "Book appointment", "Instant book", "Reserve", "Reserve now", "Reserve a table", "Request to book", "Request booking", "Schedule appointment", "Jetzt buchen", "Réserver", "Reservar ahora", "Prenota", "Nu boeken", "予約する"]
+        for (names, words) in [(send, "send or post"), (delete, "delete or cancel"), (move, "move money"), (book, "book something")] {
+            for n in names {
+                let why = rules.refusal([button(n)], page: URL(string: "https://site.example/p"), frame: nil); XCTAssertTrue(why?.contains(words) == true, "\(n): \(why ?? "allowed")")
+                XCTAssertFalse(refused(link(n)), "plain link \(n)")
+                XCTAssertFalse(refused(ElementFacts(tag: "input", type: "radio", names: [n])), "choice \(n)"); XCTAssertFalse(refused(ElementFacts(tag: "div", role: "tab", names: [n])), "tab \(n)")
+            }
+        }
+        XCTAssertTrue(refused(ElementFacts(tag: "div", role: "button", names: ["Send"])))
+        XCTAssertTrue(refused(ElementFacts(tag: "textarea", type: "textarea"), ElementFacts(tag: "button", type: "submit", names: ["Post"], submits: true)), "Enter in a box whose form posts")
+    }
+    func testOrdinaryButtonsStayUsable() {
+        for n in ["Search", "Go", "Filter", "Apply", "Apply filters", "Add to cart", "Remove from cart", "Remove", "Update quantity", "Update", "Save for later", "Save", "Sort", "Sort by post date", "Next", "Continue", "Accept cookies", "Accept all", "Reject cookies", "Reject all", "Post code", "Postcode", "Enter postcode", "Posts", "Post office", "Posted today",
+                  "Book", "Books", "Bookmarks", "Book reviews", "Booking details", "Bookings", "Reply", "Comment", "Comments", "Messages", "Sent", "Sender", "Send code", "Message", "Compose", "New post", "Search messages", "Publisher", "Publish date", "Publications", "Tweets", "Transfers", "Transfer history", "Reserved seating", "Reservations",
+                  "Cancel", "Close", "Clear", "Undo", "Deleted items", "Undelete", "Order status", "Cancelled orders", "Cancellation policy", "Remove filter", "Remove flight", "Delete from cart", "Submit", "Share", "Follow", "Like", "Log out", "Download", "Schedule", "View appointment", "Suchen", "Weiter", "Rechercher", "Buscar", "Cerca", "検索", "搜索"] { XCTAssertFalse(refused(button(n)), n) }
+        for n in ["Reply", "Comment", "Book", "Add comment", "Antworten", "返信"] {
+            XCTAssertTrue(refused(ElementFacts(tag: "button", type: "submit", names: [n], submits: true)), "\(n) on a submit button"); XCTAssertFalse(refused(ElementFacts(tag: "a", names: [n], href: "#")), "\(n) that opens a form")
+        }
+        for u in ["https://shop.example/cart", "https://shop.example/gp/cart/view.html", "https://shop.example/shopping-cart/", "https://shop.example/checkout/cart/", "https://cart.shop.example/", "https://shop.example/warenkorb"] {
+            for n in ["Delete", "Delete Blue mug", "Löschen", "Supprimer"] { XCTAssertNil(rules.refusal([ElementFacts(tag: "input", type: "submit", names: [n], submits: true)], page: URL(string: u), frame: nil), "\(n) on \(u)") }
+            XCTAssertNotNil(rules.refusal([button("Delete account")], page: URL(string: u), frame: nil), u)
+        }
+        XCTAssertTrue(refused(button("Delete")), "not a cart")
+        XCTAssertNotNil(rules.refusal([button("Delete")], page: URL(string: "https://mail.example/cartoons"), frame: nil))
     }
     func testLinksJudgedByStrongNameAndAddress() {
         for e in [link("Buy laptops", "https://store.example/shop/buy-laptop"), link("Subscribe", "https://news.example/subscribe"), link("Checkout", "https://shop.example/checkout"), link("Buy"), link("Donate")] { XCTAssertFalse(refused(e), "\(e)") }
@@ -106,6 +181,13 @@ final class SafetyRulesTests: XCTestCase {
             ("https://example.com/", nil), ("https://example.com/design/", nil), ("https://example.com/signage", nil), ("https://example.com/payments", nil),
         ]
         for (u, k) in table { XCTAssertEqual(rules.pageKind(URL(string: u)!), k, u) }
+    }
+    func testEventsHaveASizeLimit() throws {
+        let heavy = String(repeating: "e" + String(repeating: "\u{301}", count: 400), count: 200)
+        let d = BrowserEvent(.visit, ["title": heavy, "url": "https://example.com/" + String(repeating: "a", count: 9000), "reason": heavy, "driver": "agent"]).detail
+        XCTAssertLessThanOrEqual(d["title"]!.utf8.count, 600); XCTAssertGreaterThan(d["title"]!.utf8.count, 590)
+        XCTAssertEqual(d["url"]!.utf8.count, 2000); XCTAssertLessThanOrEqual(d["reason"]!.utf8.count, 900); XCTAssertEqual(d["driver"], "agent")
+        XCTAssertEqual(String(repeating: "x", count: 300).capped(200, bytes: 600).count, 200); XCTAssertEqual(String(repeating: "語", count: 300).capped(200, bytes: 600), String(repeating: "語", count: 200)); XCTAssertEqual("🧑‍🚀 ok".capped(200, bytes: 600), "🧑‍🚀 ok")
     }
     func testEventEncoding() throws {
         let e = BrowserEvent(.visit, at: Date(timeIntervalSince1970: 0), ["url": "https://example.com/", "driver": "agent"])
