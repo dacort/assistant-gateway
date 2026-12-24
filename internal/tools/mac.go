@@ -2,8 +2,10 @@ package tools
 
 import (
 	"context"
+	"slices"
 
 	"github.com/dacort/assistant-gateway/internal/mac"
+	"github.com/dacort/assistant-gateway/internal/policy"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -39,7 +41,8 @@ func (macConnector) Status(_ context.Context, d *Deps, c caller) map[string]any 
 	for _, m := range macs {
 		e := map[string]any{"name": m.Name, "connected": m.Online}
 		if m.Online {
-			e["tools"] = m.Tools
+			// Only names the gateway defines: the rest is the Mac's own wording.
+			e["tools"] = slices.DeleteFunc(slices.Clone(m.Tools), func(t string) bool { return !d.names[t] })
 		}
 		list = append(list, e)
 	}
@@ -48,8 +51,24 @@ func (macConnector) Status(_ context.Context, d *Deps, c caller) map[string]any 
 }
 
 // onMac runs a tool of the same name on the calling user's Mac.
-func onMac(ctx context.Context, d *Deps, c caller, tool string, args any) (any, error) {
+func onMac(ctx context.Context, d *Deps, c caller, tool string, args any) (map[string]any, error) {
 	return d.Macs.Call(ctx, c.UserID, mac.Caller{ClientID: c.ClientID, Name: c.ClientName}, tool, args)
+}
+
+// paged hands part of a note to policy with the text the Mac sent around
+// it, so masking sees past where it was cut.
+func paged(note map[string]any, field string) {
+	text, ok := note[field].(string)
+	if !ok {
+		return
+	}
+	count := func(k string) int {
+		n, _ := note[k].(float64)
+		return int(min(max(n, 0), float64(len(text))))
+	}
+	note[field] = policy.Window{Text: text, Before: count("before"), After: count("after")}
+	delete(note, "before")
+	delete(note, "after")
 }
 
 func (macConnector) register(s *mcp.Server, d *Deps) {
@@ -59,11 +78,26 @@ func (macConnector) register(s *mcp.Server, d *Deps) {
 	add(s, d, "search_notes", "Search Apple Notes on the user's Mac, newest change first. Returns titles, folders and a short snippet; use read_note for the text.",
 		func(ctx context.Context, c caller, in searchNotesIn) (any, error) {
 			in.Limit = c.Profile.Limit("search_notes", in.Limit, 10)
-			return onMac(ctx, d, c, "search_notes", in)
+			res, err := onMac(ctx, d, c, "search_notes", in)
+			if err != nil {
+				return nil, err
+			}
+			items, _ := res["items"].([]any)
+			for _, it := range items {
+				if note, ok := it.(map[string]any); ok {
+					paged(note, "snippet")
+				}
+			}
+			return res, nil
 		})
 	add(s, d, "read_note", "Read one Apple note as text, with checklists as [ ] and [x]. Attachments are listed by name only.",
 		func(ctx context.Context, c caller, in readNoteIn) (any, error) {
 			in.Offset = max(in.Offset, 0)
-			return onMac(ctx, d, c, "read_note", in)
+			res, err := onMac(ctx, d, c, "read_note", in)
+			if err != nil {
+				return nil, err
+			}
+			paged(res, "text")
+			return res, nil
 		})
 }

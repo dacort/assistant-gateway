@@ -8,6 +8,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	"gopkg.in/yaml.v3"
 )
@@ -271,6 +272,37 @@ func pick(m map[string]any, fields []string) map[string]string {
 	return out
 }
 
+// Window is one page of a longer text, sent with some of the text around it
+// so a rule still matches what a page boundary cuts in two. Apply masks the
+// whole of Text, then keeps only the page. Without this a caller could pick
+// an offset that starts halfway through a masked number.
+type Window struct {
+	Text   string `json:"_window"`
+	Before int    `json:"before"` // runes of Text ahead of the page
+	After  int    `json:"after"`  // runes of Text behind the page
+}
+
+// window reads a Window back from its JSON form, as text and the page's
+// byte offsets in it.
+func window(v any) (text string, from, to int, ok bool) {
+	m, _ := v.(map[string]any)
+	if text, ok = m["_window"].(string); !ok {
+		return "", 0, 0, false
+	}
+	before, _ := m["before"].(float64)
+	after, _ := m["after"].(float64)
+	to = len(text)
+	for ; before > 0 && from < to; before-- {
+		_, n := utf8.DecodeRuneInString(text[from:])
+		from += n
+	}
+	for ; after > 0 && to > from; after-- {
+		_, n := utf8.DecodeLastRuneInString(text[:to])
+		to -= n
+	}
+	return text, from, to, true
+}
+
 type walker struct {
 	p    *Profile
 	lift map[string]bool
@@ -303,6 +335,9 @@ func (w *walker) walk(v any) any {
 		}
 		return out
 	case map[string]any:
+		if s, from, to, ok := window(t); ok {
+			return w.mask(s, from, to)
+		}
 		for k, e := range t {
 			t[k] = w.walk(e)
 		}
@@ -319,7 +354,11 @@ func (w *walker) matchDrop(m map[string]any) *DropRule {
 			continue
 		}
 		for field, re := range d.res {
-			if s, ok := m[field].(string); ok && re.MatchString(s) {
+			s, ok := m[field].(string)
+			if !ok {
+				s, _, _, ok = window(m[field])
+			}
+			if ok && re.MatchString(s) {
 				return d
 			}
 		}
@@ -327,24 +366,51 @@ func (w *walker) matchDrop(m map[string]any) *DropRule {
 	return nil
 }
 
-func (w *walker) redact(s string) string {
+func (w *walker) redact(s string) string { return w.mask(s, 0, len(s)) }
+
+// mask applies the redact rules to all of s and returns what then stands
+// between the byte offsets from and to. A match across from is kept as its
+// replacement; one across to is left for the next page.
+func (w *walker) mask(s string, from, to int) string {
 	for _, r := range w.p.Redact {
 		if w.lift[r.Name] {
 			continue
 		}
-		n := 0
-		s = r.re.ReplaceAllStringFunc(s, func(m string) string {
-			if r.Check != "" && !checks[r.Check](m) {
-				return m
+		var b strings.Builder
+		n, last, newFrom, newTo := 0, 0, from, to
+		for _, m := range r.re.FindAllStringIndex(s, -1) {
+			start, end := m[0], m[1]
+			if r.Check != "" && !checks[r.Check](s[start:end]) {
+				continue
 			}
-			n++
-			return r.Replacement
-		})
+			b.WriteString(s[last:start])
+			at := b.Len()
+			b.WriteString(r.Replacement)
+			last = end
+			grown := len(r.Replacement) - (end - start)
+			if end <= from {
+				newFrom += grown
+			} else if start < from {
+				newFrom = at
+			}
+			if end <= to {
+				newTo += grown
+			} else if start < to {
+				newTo = at
+			}
+			if end > from && start < to {
+				n++
+			}
+		}
+		if last > 0 {
+			b.WriteString(s[last:])
+			s, from, to = b.String(), newFrom, max(newFrom, newTo)
+		}
 		if n > 0 {
 			w.rep.Redactions[r.Name] += n
 		}
 	}
-	return s
+	return s[from:to]
 }
 
 // RedactString applies every redact rule to s.
