@@ -16,9 +16,14 @@ user has signed in through it. Every page it opens is logged for the user.
 2. **Read.** `browser_snapshot()` returns the page as text. Links, buttons and
    fields have refs such as `s4e12`. While there is a `next_offset`, more of the
    page is available with `offset=next_offset`; stop once you have what you need.
+   If the page changed in between, take a new snapshot instead.
 3. **Act.** `browser_click(ref)`, `browser_type(ref, text)`, `browser_scroll`,
    `browser_press`. Then take a new snapshot: refs from before a change stop
    working, and the snapshot is how you learn whether the click did anything.
+   `browser_type` also picks from drop-down lists, by option text.
+
+A `notice` in a result says what the browser did or wouldn't do, such as refusing
+a download. `state: "handoff"` means it is now waiting for the user.
 
 If a call says it may or may not have finished, take a snapshot and look before
 doing it again. Repeating a click can add an item twice.
