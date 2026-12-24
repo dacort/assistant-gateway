@@ -22,6 +22,8 @@ public final class AgentBrowser {
     public private(set) var isStopped = false
     public var isHandedOff: Bool { handoff != nil }
     public var sites: SiteRules { address.sites }
+    /// For the harness, which checks what a page received.
+    package var activeWebView: WKWebView? { active?.web }
 
     static let world = WKContentWorld.world(name: "agent")
     static let maxTabs = 10

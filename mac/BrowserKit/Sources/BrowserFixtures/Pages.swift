@@ -16,7 +16,7 @@ public enum Pages {
         <h1>Input</h1><button id=btn onclick="out.textContent='clicked '+(++window.n)">Press me</button><script>window.n=0</script>
         <p id=out>nothing yet</p>
         <label for=name>Your nickname</label><input id=name value="old">
-        <input id=react placeholder="Controlled">
+        <input id=react placeholder="Controlled" onfocus="this.setAttribute('role','combobox');this.placeholder='Controlled now'" onblur="this.placeholder='Controlled'">
         <textarea id=area aria-label="Notes"></textarea><div id=rich contenteditable=true aria-label="Rich" style="border:1px solid;min-height:20px"></div>
         <select id=size aria-label="Size"><option>Small</option><option>Medium</option><option>Large</option></select>
         <input type=date aria-label="Day">

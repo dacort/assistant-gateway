@@ -129,7 +129,9 @@ enum PageScript {
   // ---- snapshot
 
   let refs = new Map();
-  const print = el => [el.tagName, el.type || '', el.getAttribute('role') || '', nameOf(el), el.getAttribute('href') || ''].join('\u0001');
+  // What must stay the same for a ref to be used. Not the role: search boxes change theirs when focused,
+  // and the safety rules look at the element afresh each time anyway.
+  const print = el => [el.tagName, el.type || '', nameOf(el), el.getAttribute('href') || ''].join('\u0001');
   const snapshot = ({ prefix, start, mask }) => {
     refs = new Map();
     let n = start, count = 0, size = 0, cur = '', truncated = false;
@@ -289,7 +291,8 @@ enum PageScript {
       const h = deepHit(px, py);
       return h === f ? { x: px, y: py } : { covered: h ? h.tagName.toLowerCase() : 'nothing' };
     },
-    arm: ({ ref, kind, focused }) => { const el = focused ? active() : ref ? get(ref) : null; guard = { kind, el, until: Date.now() + 60000 }; return { ok: !!el }; },
+    arm: ({ ref, kind, focused }) => { // Clicking into a field may rename it (a label turning into a hint), so for keys being the same element is enough.
+      const r = refs.get(ref), el = focused ? active() : !ref ? null : kind === 'key' ? (r && r.el.isConnected ? r.el : null) : get(ref); guard = { kind, el, until: Date.now() + 60000 }; return { ok: !!el }; },
     disarm: () => { const g = guard; guard = null; return { reached: !!(g && g.reached), stopped: !!(g && g.stopped) }; },
     focus: ({ ref }) => { const el = get(ref); if (!el) return { stale: true }; el.scrollIntoView({ block: 'nearest', behavior: 'instant' }); el.focus({ preventScroll: true }); return {}; },
     /// Is the keyboard still pointed at this field, and is the field still one we may type in?

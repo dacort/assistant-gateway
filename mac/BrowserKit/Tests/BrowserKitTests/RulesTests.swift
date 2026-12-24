@@ -67,7 +67,7 @@ final class SafetyRulesTests: XCTestCase {
     }
     func testShoppingButtonsAreAllowed() {
         for n in ["Add to cart", "Add to bag", "Add 2 to cart", "Add to basket", "Add to Wish List", "Added to cart", "Add to cart - $24.99", "Pre-order: add to cart", "Subscribe and add to cart", "In den Warenkorb", "Ajouter au panier", "View cart", "Proceed to checkout", "Checkout", "Search", "Go", "Next", "Size M",
-                  "Best Buy", "Buying guide", "See all buying options", "Buy again", "Order history", "Sort by", "Order by price", "Purchase history", "Filter", "Payment options", "Save for later", "Pick up today", "Show more", "Close", "Play", "Display"] { XCTAssertFalse(refused(button(n)), n) }
+                  "Best Buy", "Buying guide", "See all buying options", "Buy again", "Order history", "Sort by", "Order by price", "Purchase history", "Filter", "Payment options", "Save for later", "Pick up today", "Show more", "Close", "Play", "Display", "Pay over time with Affirm, learn more"] { XCTAssertFalse(refused(button(n)), n) }
     }
     func testLinksJudgedByStrongNameAndAddress() {
         for e in [link("Buy laptops", "https://store.example/shop/buy-laptop"), link("Subscribe", "https://news.example/subscribe"), link("Checkout", "https://shop.example/checkout"), link("Buy"), link("Donate")] { XCTAssertFalse(refused(e), "\(e)") }

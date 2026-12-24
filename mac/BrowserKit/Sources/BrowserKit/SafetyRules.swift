@@ -51,7 +51,7 @@ struct SafetyRules: Sendable {
     static let purchaseButtonNames = [
         #"^buy\b(?! (new|used|again|online pick|guide|box|options))"#, #"^purchase\b(?! (history|protection|details|options))"#,
         #"^(pre[ -]?)order( (today|online|here))?( (for )?[$€£].*)?$"#, #"^order$"#,
-        #"^pay\b(?! (stub|scale|history|period))"#, #"\bsubscribe\b"#, #"^donate\b"#, #"^(place )?bid\b"#,
+        #"^pay\b(?! (stub|scale|history|period|over time))"#, #"\bsubscribe\b"#, #"^donate\b"#, #"^(place )?bid\b"#,
         #"\b(start|begin|activate|claim|get)\b.{0,20}\b(free )?trial\b"#, #"\btry\b.{0,20}\bfree\b"#,
         #"^(start|activate|renew|upgrade)( (my|your|to))?.{0,20}\b(subscription|membership|plan|premium|pro)\b"#,
         #"^(join|get) .{0,30}[$€£]\d"#, #"^(rent|get it) .{0,20}[$€£]\d"#, #"^send (money|payment)"#,
