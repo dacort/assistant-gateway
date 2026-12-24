@@ -66,4 +66,5 @@ func (macConnector) register(s *mcp.Server, d *Deps) {
 			in.Offset = max(in.Offset, 0)
 			return onMac(ctx, d, c, "read_note", in)
 		})
+	registerBrowser(s, d)
 }

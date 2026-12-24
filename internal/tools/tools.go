@@ -72,11 +72,16 @@ type handler[In any] func(ctx context.Context, c caller, in In) (any, error)
 
 var errDenied = errors.New("denied by gateway policy")
 
+// add registers a read-only tool. Everything goes through addAnnotated.
 func add[In any](s *mcp.Server, d *Deps, name, desc string, h handler[In]) {
+	addAnnotated(s, d, name, desc, &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true}, h)
+}
+
+func addAnnotated[In any](s *mcp.Server, d *Deps, name, desc string, ann *mcp.ToolAnnotations, h handler[In]) {
 	tool := &mcp.Tool{
 		Name:        name,
 		Description: desc,
-		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true},
+		Annotations: ann,
 	}
 	mcp.AddTool(s, tool, func(ctx context.Context, req *mcp.CallToolRequest, in In) (*mcp.CallToolResult, any, error) {
 		start := time.Now()

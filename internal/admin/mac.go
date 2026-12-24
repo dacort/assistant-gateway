@@ -16,6 +16,7 @@ const MacPath = "/account/mac"
 // macOffers names what a Mac's tools add up to, in display order.
 var macOffers = []struct{ tool, label string }{
 	{"search_notes", "Notes"},
+	{"browser_open", "Browser"},
 }
 
 func macView(m mac.Status) web.Mac {
