@@ -63,6 +63,50 @@ struct SafetyRules: Sendable {
         #"\bin den (warenkorb|einkaufswagen)\b"#, #"\bajouter au panier\b"#, #"\b(añadir|agregar) (al|a la) (carrito|cesta)\b"#,
         #"\baggiungi al carrello\b"#, #"\badicionar ao carrinho\b"#, #"\bin winkelwagen\b"#,
     ]
+    /// Names that send, post, delete, move money or book. The whole name has to match, give or take symbols and a
+    /// shortcut in brackets, so "Posts", "Post code" and "Search messages" stay usable. Never applied to plain links.
+    static let commitNames: [(why: String, names: [String])] = [
+        ("it looks like it would send or post something", [
+            #"(re)?send( (it|this|now|again|anyway|all))*"#, #"(re)?send( (a|an|the|my|your|this))?( \w+)? (message|email|e-mail|mail|reply|text|sms|dm|invites?|invitations?|request|feedback|comment|letter|note|application|enquiry|inquiry|response|report|form)( now)?"#,
+            #"(send|post|publish|submit) (to|as|and|&) .{1,60}"#, #"schedule (send|post|message|email)"#,
+            #"post( (it|this|now|all|anonymously))*"#, #"post( (a|an|the|my|your|this))?( \w+)? (comment|reply|answer|question|review|message|update|status|tweet|photo|video|story|thread|article|listing)( now)?"#,
+            #"publish( (it|this|now|all|changes|anyway))*"#, #"publish( (a|an|the|my|your|this))? (post|page|article|site|story|video|review|comment|release|listing|draft)( now)?"#,
+            #"(re)?tweet( (it|this|all|now))*"#, #"repost( (it|this|now))*"#,
+            #"submit( (a|an|the|my|your|this))?( \w+)? (application|comment|reply|review|answer|post|request|form|feedback|claim|response|enquiry|inquiry|ticket|report|message|question|complaint|listing|rating|vote)( now)?"#,
+            #"((nachricht|e-mail|kommentar|bewerbung) )?(senden|absenden|abschicken|verschicken)"#, #"((beitrag|kommentar) )?(posten|veröffentlichen)"#,
+            #"(envoyer|publier)( (le|la|un|une|mon|ma|votre))?( (message|e-mail|commentaire|avis|candidature))?"#,
+            #"(enviar|publicar)( (el|la|un|una|o|a|um|uma|mi|tu))?( (mensaje|mensagem|correo|e-mail|comentario|comentário|solicitud|reseña))?"#,
+            #"(invia|pubblica)( (il|la|un))?( (messaggio|e-mail|commento|candidatura|recensione))?"#, #"((bericht|reactie) )?(verzenden|versturen|plaatsen)"#, #"verstuur"#,
+            #"(メッセージを)?(送信|投稿)(する)?"#, #"(公開|ツイート|ポスト)(する)?"#, #"(发送|發送|傳送|发布|發佈|發布|发表|發表|提交申请)(消息|訊息)?"#, #"(메시지 )?(보내기|전송|게시|게시하기)"#,
+        ]),
+        ("it looks like it would delete or cancel something", [
+            #"(yes,? )?(permanently )?(delete|close|deactivate|remove|erase|terminate) (my |your |this |the )?(\w+ )?(accounts?|profile|memberships?|subscriptions?)( .{1,40})?"#,
+            #"(yes,? )?cancel (my |your |this |the )?(\w+ )?(accounts?|memberships?|subscriptions?|orders?|bookings?|reservations?|appointments?|trip|flight|plan|trial)( .{1,40})?"#,
+            #"empty (the )?(trash|bin|recycle bin)( now)?"#,
+            #"((mein |das )?konto|abo|abonnement) (löschen|kündigen)"#, #"(jetzt )?kündigen"#, #"(supprimer|fermer) (mon |le |votre )?compte"#, #"(annuler|résilier) (ma |mon |la |l')?(commande|abonnement|réservation)"#,
+            #"(eliminar|borrar|cancelar|excluir|cerrar) (mi |la |el |tu |minha |a |o )?(cuenta|conta|suscripción|assinatura|pedido|reserva)"#, #"(elimina|annulla|disdici) (il |l'|la )?(tuo |mio )?(account|ordine|abbonamento|prenotazione)"#,
+            #"(アカウントを?削除|退会|解約)(する)?"#, #"(删除|刪除|注销|註銷)(账户|账号|帳戶|帳號)"#, #"(계정 삭제|회원 ?탈퇴)"#,
+        ]),
+        ("it looks like it would move money", [
+            #"transfer( (it|now|money|funds|cash|balance))*"#, #"transfer .{0,20}[$€£¥] ?\d.*"#, #"(make|send|start|schedule|initiate)( (a|an|the|this|my))? (transfer|payment|wire|wire transfer)( now)?"#,
+            #"withdraw( (it|now|money|funds|cash))*"#, #"(jetzt )?(geld )?überweisen"#, #"(faire|effectuer) (un |le )?virement"#, #"transferir( (dinero|dinheiro|fondos|ahora|agora))?"#, #"(trasferisci|invia) denaro"#, #"(geld )?overmaken"#, #"(振り込む|振込する|转账|轉帳|송금|이체)"#,
+        ]),
+        ("it looks like it would book something", [
+            #"book( (it|this|now|today|instantly))+"#, #"book (this|the|my|your) .{1,40}"#, #"book( (a|an))? (table|room|appointment|seat)( now)?"#, #"instant book"#,
+            #"reserve( (it|this|now|today|instantly))*"#, #"reserve( (a|an|the|my|your|this))? .{1,40}"#, #"request (to (book|reserve)|(a |this )?(booking|reservation|appointment))"#, #"schedule( (a|an|the|my|this))? (appointment|visit|viewing|tour|pickup|test drive)"#,
+            #"(jetzt |verbindlich )?(buchen|reservieren)"#, #"réserver( maintenant)?"#, #"reservar( (ahora|agora|ya))?"#, #"prenota( (ora|adesso|subito))?"#, #"(nu )?(boeken|reserveren)"#, #"(予約する|予約を確定|立即预订|立即預訂|예약하기)"#,
+        ]),
+    ]
+    /// Also the name of a control that only opens a form, or of a category, so they count on a submit button only.
+    static let commitOnSubmitNames = [#"(reply|comment|respond|book|contact)( all)?"#, #"add( (a|your))? (comment|reply|review)"#, #"(antworten|kommentieren|répondre|commenter|responder|comentar|rispondi|commenta|beantwoorden|返信|回复|回覆|답글)"#]
+    /// Allowed for a line in a cart, which is as easy to put back.
+    static let deleteNames = [
+        #"(yes,? )?(permanently )?delete( .{1,60})?"#, #"(endgültig )?löschen"#, #"supprimer( définitivement)?"#, #"(eliminar|borrar|excluir|apagar)"#, #"elimina"#, #"verwijderen"#, #"(削除|删除|刪除|삭제)(する|하기)?"#,
+    ]
+    static let cartAddresses = [#"/([a-z]*[-_])?(my|shopping|view)?[-_]?(cart|basket|bag|trolley|warenkorb|panier|carrito|cesta|carrello|carrinho|winkelwagen)([/.;?]|$)"#]
+    static let cartHosts = [#"^(cart|basket)\."#]
+    static let cartWords = [#"\b(cart|bag|basket|trolley|warenkorb|einkaufswagen|panier|carrito|cesta|carrello|carrinho|winkelwagen)\b"#]
+
     /// Matched after splitting camelCase and punctuation into words, so submit.placeOrder reads "submit place order".
     static let purchaseIDs = [
         #"\bbuy ?(it ?)?now\b"#, #"\bplace ?(your ?|my ?)?order\b"#, #"\b(one|1) ?click\b"#, #"\bsubmit ?(order|payment|purchase)\b"#,
@@ -126,6 +170,10 @@ struct SafetyRules: Sendable {
         let ids = compile(SafetyRules.purchaseIDs), urls = compile(SafetyRules.purchaseURLs), paymentHosts = compile(SafetyRules.paymentHosts)
         let signInHosts = compile(SafetyRules.signInHosts), signInPaths = compile(SafetyRules.signInPaths)
         let checkoutHosts = compile(SafetyRules.checkoutHosts), checkoutPaths = compile(SafetyRules.checkoutPaths), paymentPaths = compile(SafetyRules.paymentPaths)
+        // Trailing brackets hold a shortcut, as in "Send (⌘Enter)".
+        private static func whole(_ p: [String]) -> [NSRegularExpression] { compile(p.map { #"^[^\p{L}\p{N}]*("# + $0 + #")( ?\([^)]{1,30}\))?[^\p{L}\p{N}]*$"# }) }
+        let commits = SafetyRules.commitNames.map { (why: $0.why, names: whole($0.names)) }, onSubmit = whole(SafetyRules.commitOnSubmitNames), deletes = whole(SafetyRules.deleteNames)
+        let cartAddresses = compile(SafetyRules.cartAddresses), cartHosts = compile(SafetyRules.cartHosts), cartWords = compile(SafetyRules.cartWords)
         let cartPaths = compile(SafetyRules.cartPaths), readingHosts = compile(SafetyRules.readingHosts), readingPaths = compile(SafetyRules.readingPaths)
     }
     private static func compile(_ p: [String]) -> [NSRegularExpression] { p.map { try! NSRegularExpression(pattern: $0) } }
@@ -173,8 +221,21 @@ struct SafetyRules: Sendable {
             if e.formPrivate && (e.submits || e.tag == "button" || e.role == "button") { return "it submits a sign-in or payment form" }
             if names.contains(where: { Self.any(table.cartNames, $0) }) { continue }
             if names.contains(where: { Self.any(table.buttonNames, $0) }) { return "it looks like it would buy, pay or subscribe" }
+            if let why = commitment(e, names, page: page) { return why }
         }
         return nil
+    }
+
+    /// Sending, deleting and booking can't be taken back, so they are the person's too.
+    private func commitment(_ e: ElementFacts, _ names: [String], page: URL?) -> String? {
+        for (why, rules) in table.commits where names.contains(where: { Self.any(rules, $0) }) { return why }
+        if e.submits, names.contains(where: { Self.any(table.onSubmit, $0) }) { return "it looks like it would send, post or book something" }
+        if names.contains(where: { Self.any(table.deletes, $0) }), !(names.contains { Self.any(table.cartWords, $0) }), !isCart(page) { return table.commits[1].why }
+        return nil
+    }
+    private func isCart(_ u: URL?) -> Bool {
+        guard let u, let host = u.host()?.lowercased() else { return false }
+        return Self.any(table.cartHosts, host) || Self.any(table.cartAddresses, u.path().lowercased()) || Self.any(table.cartPaths, u.path().lowercased())
     }
 
     /// On a sign-in, checkout or payment page the assistant may read and leave, but not act.
@@ -188,11 +249,12 @@ struct SafetyRules: Sendable {
 
 extension PageKind {
     var label: String { switch self { case .signIn: "sign-in"; case .checkout: "checkout"; case .payment: "payment" } }
-    var handoffReason: String {
-        switch self {
-        case .signIn: "This page asks you to sign in."
-        case .checkout: "This is a checkout page. Placing the order is up to you."
-        case .payment: "This page asks for payment details."
+    func handoffReason(_ host: String) -> String {
+        let site = host.isEmpty ? "This page" : host
+        return switch self {
+        case .signIn: "\(site) asks you to sign in."
+        case .checkout: "\(site) is showing a checkout page. Placing the order is up to you."
+        case .payment: "\(site) asks for payment details."
         }
     }
 }
