@@ -1,0 +1,33 @@
+# Mac app
+
+A menu bar app that lets assistants use things on your Mac through your gateway.
+Notes works today; an agent browser and Messages are next.
+
+- It connects out to your gateway and never accepts connections.
+- It runs in the App Sandbox. It reads only the Notes folder you pick, read-only, and
+  doesn't need Full Disk Access.
+- You choose what's on and which Notes folders are shared. Locked and recently deleted
+  notes are never shared.
+- **Recent requests** in its window shows what assistants asked for, without contents. The
+  gateway's Activity page has the full log.
+
+## Build and pair
+
+Needs macOS 15.1 and Swift 6.1 (Xcode 16.3) or later.
+
+```bash
+mac/build.sh
+open "mac/build/Assistant Gateway.app"
+```
+
+On your gateway's Home page choose **Add a Mac**, then enter the address and code in the app.
+Click **Allow Reading Notes** and confirm the folder it opens.
+
+## Code
+
+`Sources/HelperCore` has the connection (`GatewayClient`, see `docs/mac-protocol.md`) and the
+modules that answer tool calls. `Sources/App` is the menu bar app. To add a feature, write a
+`HelperModule`, add it to `AppModel.modules` with a switch, and define its tools in the
+gateway's `internal/tools`. Notes are read with [TopoText](https://github.com/mattt/TopoText).
+
+`swift test` in this folder runs the tests.
