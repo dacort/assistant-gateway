@@ -18,7 +18,7 @@ let result = try await browser.call("browser_open", args: Data(#"{"url":"example
 | | |
 |---|---|
 | `call(_:args:client:) async throws -> Data` | One tool, JSON objects in and out. `client` says which assistant is calling (default `""`). Throws `BrowserToolError(code:message:)` for the assistant to read, `CancellationError` if its task is cancelled. Calls run one at a time and end within 45 seconds. |
-| `onEvent` | `BrowserEvent`, encoding to `{"time","kind","detail"}`. Kinds: `browser_visit`, `browser_blocked`, `browser_handoff_start`, `browser_handoff_end`. A handoff start has `reason`, `driver`, and the page's `url` and `host` for your alert. Titles are cut to 200 characters and 600 bytes, addresses to 2,000 bytes. |
+| `onEvent` | `BrowserEvent`, encoding to `{"time","kind","detail"}`. Kinds: `browser_visit`, `browser_blocked`, `browser_handoff_start`, `browser_handoff_end`. A handoff start has `reason`, `driver`, and the page's `url` and `host` for your alert. `event.client` is the assistant whose tab it is about, or nil when the person did it; it is not in the JSON. Titles are cut to 200 characters and 600 bytes, addresses to 2,000 bytes. |
 | `showWindow()` | Opens the window for the person, with every assistant's tabs. This is a handoff, so all assistants pause. |
 | `stop()` / `start()` | Off switch: ends the running call, closes every page, refuses calls with `off`. |
 | `clearData()` | Closes every page and deletes cookies, storage and caches. Calls are refused with `timeout` until it returns. |

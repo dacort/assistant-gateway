@@ -190,8 +190,9 @@ final class SafetyRulesTests: XCTestCase {
         XCTAssertEqual(String(repeating: "x", count: 300).capped(200, bytes: 600).count, 200); XCTAssertEqual(String(repeating: "語", count: 300).capped(200, bytes: 600), String(repeating: "語", count: 200)); XCTAssertEqual("🧑‍🚀 ok".capped(200, bytes: 600), "🧑‍🚀 ok")
     }
     func testEventEncoding() throws {
-        let e = BrowserEvent(.visit, at: Date(timeIntervalSince1970: 0), ["url": "https://example.com/", "driver": "agent"])
+        let e = BrowserEvent(.visit, at: Date(timeIntervalSince1970: 0), client: "assistant-1", ["url": "https://example.com/", "driver": "agent"])
         let o = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(e)) as? [String: Any])
+        XCTAssertEqual(e.client, "assistant-1"); XCTAssertEqual(Set(o.keys), ["time", "kind", "detail"], "the client stays out of the JSON")
         XCTAssertEqual(o["time"] as? String, "1970-01-01T00:00:00Z"); XCTAssertEqual(o["kind"] as? String, "browser_visit"); XCTAssertEqual((o["detail"] as? [String: String])?["driver"], "agent")
     }
 }
