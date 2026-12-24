@@ -23,16 +23,19 @@ public final class AgentBrowser {
     public var isHandedOff: Bool { handoff != nil }
     public var sites: SiteRules { address.sites }
     /// For the harness, which checks what a page received.
-    package var activeWebView: WKWebView? { active?.web }
+    package var activeWebView: WKWebView? { shown?.web }
 
     static let world = WKContentWorld.world(name: "agent")
     static let maxTabs = 10
     private static let snapshotLimit = 30_000
 
-    struct Handoff { let reason: String; let since: Date; let automatic: Bool }
+    /// `client` is the assistant whose tab the person is dealing with, or nil when they opened the window themselves.
+    struct Handoff { let reason: String; let since: Date; let client: String? }
     private(set) var handoff: Handoff?
     private(set) var address: AddressRules
     let safety = SafetyRules.standard
+    /// Tests put their own answers here.
+    var resolve: @Sendable (String) async -> HostResolver.Answer = HostResolver.check
 
     private let store: WKWebsiteDataStore
     private let content = WKUserContentController()
@@ -40,15 +43,25 @@ public final class AgentBrowser {
     private var ruleList: Task<WKContentRuleList, any Error>?
     private var installed: WKContentRuleList?
     private(set) var window: BrowserWindow?
+    /// Every assistant's tabs. Which one a tab belongs to is `Tab.client`, and no tool may look past it.
     private(set) var tabs: [Tab] = []
-    private(set) var active: Tab?
+    private(set) var active: [String: Tab] = [:]
+    /// The tab in the window, which holds one page at a time.
+    private(set) var shown: Tab?
     private var tabCount = 0, snapshotCount = 0
     private var busy = false
+    private(set) var clearing = 0
     private var running: Task<Data, any Error>?
     /// Once the person has used the window, field values the assistant didn't type itself stay hidden.
     private var personUsedBrowser = false
     private var acknowledgedHosts: Set<String> = []
     private var endSheet: (() -> Void)?
+
+    /// The latest call: whose it is, the tab it uses, and when it ended.
+    private struct Turn { let client: String; var tab: Tab?; var ended: ContinuousClock.Instant? }
+    private var turn: Turn?
+    /// How long after a call its page may still bring the window forward. Later, the next call on that tab does.
+    var grace = Duration.seconds(10)
 
     /// What happened during the running call, for its result.
     private struct Effects { var opened: String?; var dialog: String?; var notices: [String] = []; var refusal: BrowserToolError?; var handedOff = false }
@@ -74,22 +87,26 @@ public final class AgentBrowser {
 
     /// Runs one tool. `args` and the result are JSON objects. Throws `BrowserToolError` for anything the
     /// assistant should read, and `CancellationError` when the calling task is cancelled.
-    public func call(_ tool: String, args: Data) async throws -> Data {
+    /// `client` names the assistant. Each has its own tabs and can't see or use another's; sign-ins are shared.
+    public func call(_ tool: String, args: Data, client: String = "") async throws -> Data {
         guard Self.toolNames.contains(tool) else { throw BrowserToolError.badArgs("There is no tool called \(tool).") }
         if isStopped { throw BrowserToolError.off }
+        if clearing > 0 { throw BrowserToolError.clearing }
         let a = try Arguments(args)
         // Status has to answer while the person has the window or another call is running.
-        if tool == "browser_status" { try a.allow([]); return try json(status()) }
+        if tool == "browser_status" { try a.allow([]); return try json(status(client)) }
         let started = ContinuousClock.now
         while busy {
             if started.duration(to: .now) > .seconds(35) { throw BrowserToolError(code: "timeout", message: "Another browser call is still running. Try again.") }
             try await Task.sleep(for: .milliseconds(20))
         }
         if isStopped { throw BrowserToolError.off }
+        if clearing > 0 { throw BrowserToolError.clearing }
         busy = true
-        defer { busy = false; running = nil }
+        defer { busy = false; running = nil; turn?.ended = .now }
         effects = Effects()
-        let work = Task { try await self.run(tool, a) }
+        turn = Turn(client: client)
+        let work = Task { try await self.run(tool, a, client) }
         running = work
         var timedOut = false
         let limit = Task { if (try? await Task.sleep(until: started + .seconds(40))) != nil { timedOut = true; work.cancel() } }
@@ -98,16 +115,17 @@ public final class AgentBrowser {
             return try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
         } catch {
             if isStopped { throw BrowserToolError.off }
+            if clearing > 0 { throw BrowserToolError.clearing }
             if timedOut { throw BrowserToolError(code: "timeout", message: "The page took too long. It may still have gone through, so take a new browser_snapshot before trying again.") }
             if error is FrameGone { throw BrowserToolError.staleRef }
             throw error
         }
     }
 
-    /// Opens the window for the person. This is a handoff: the assistant waits until they give it back.
+    /// Opens the window for the person, with every assistant's tabs. This is a handoff: all of them wait until it is given back.
     public func showWindow() {
         guard !isStopped else { return }
-        if handoff == nil { beginHandoff("You opened the browser. The assistant is paused.", automatic: false, by: "human") }
+        if handoff == nil { beginHandoff("You opened the browser. The assistant is paused.", on: shown ?? tabs.last, for: nil, by: "human") }
         window?.present(reason: handoff?.reason ?? "", activate: true)
     }
 
@@ -121,8 +139,11 @@ public final class AgentBrowser {
     }
     public func start() { isStopped = false }
 
-    /// Signs out everywhere: closes every page and deletes cookies, storage and caches.
+    /// Signs out everywhere: closes every page and deletes cookies, storage and caches. Calls are refused until it is done,
+    /// because a page opened meanwhile could keep or restore what is being deleted.
     public func clearData() async {
+        clearing += 1
+        defer { clearing -= 1 }
         running?.cancel()
         endHandoff("data cleared")
         closeAll()
@@ -135,28 +156,29 @@ public final class AgentBrowser {
     public func setSites(_ s: SiteRules) async throws {
         address.sites = s
         compileRules()
-        for t in tabs { if let u = t.web.url, address.refusal(u, mainFrame: true) != nil { close(t) } }
+        // web.url is the one still loading, if any.
+        for t in tabs where [t.committed, t.web.url].contains(where: { $0.map { address.refusal($0, mainFrame: true) != nil } ?? false }) { close(t) }
         try await installRules()
     }
 
     // MARK: - tools
 
-    private func run(_ tool: String, _ a: Arguments) async throws -> Data {
+    private func run(_ tool: String, _ a: Arguments, _ client: String) async throws -> Data {
         if handoff != nil, tool != "browser_status" { throw BrowserToolError.handoffActive }
         switch tool {
-        case "browser_open": return try json(try await open(a))
-        case "browser_snapshot": return try json(try await snapshot(a))
-        case "browser_click": return try json(try await click(a))
-        case "browser_type": return try json(try await type(a))
-        case "browser_press": return try json(try await press(a))
-        case "browser_scroll": return try json(try await scroll(a))
-        case "browser_back": return try json(try await back(a))
-        case "browser_tabs": return try json(try listTabs(a))
-        default: return try json(try askPerson(a))
+        case "browser_open": return try json(try await open(a, client))
+        case "browser_snapshot": return try json(try await snapshot(a, client))
+        case "browser_click": return try json(try await click(a, client))
+        case "browser_type": return try json(try await type(a, client))
+        case "browser_press": return try json(try await press(a, client))
+        case "browser_scroll": return try json(try await scroll(a, client))
+        case "browser_back": return try json(try await back(a, client))
+        case "browser_tabs": return try json(try listTabs(a, client))
+        default: return try json(try askPerson(a, client))
         }
     }
 
-    private func open(_ a: Arguments) async throws -> [String: Any] {
+    private func open(_ a: Arguments, _ client: String) async throws -> [String: Any] {
         try a.allow(["url", "tab"])
         let raw = try a.string("url")
         guard let url = AddressRules.parse(raw) else { throw BrowserToolError.badArgs("url is not a web address.") }
@@ -167,10 +189,10 @@ public final class AgentBrowser {
         if safety.isPurchase(url: url) { throw BrowserToolError.needsPerson("this address looks like it would place an order") }
         var tab: Tab
         if let id = try a.optionalString("tab") {
-            tab = try find(id)
+            tab = try find(id, client)
             // A hung page can block the next load in the same web view.
-            if tab.unresponsive { let old = tab; tab = try await newTab(id: old.id); drop(old) }
-        } else { tab = try await newTab() }
+            if tab.unresponsive { let old = tab; tab = try await newTab(client, id: old.id); drop(old) }
+        } else { tab = try await newTab(client) }
         try drive()
         select(tab)
         tab.start(url)
@@ -185,11 +207,9 @@ public final class AgentBrowser {
         return page(tab)
     }
 
-    private func snapshot(_ a: Arguments) async throws -> [String: Any] {
+    private func snapshot(_ a: Arguments, _ client: String) async throws -> [String: Any] {
         try a.allow(["tab", "offset"])
-        let tab = try a.optionalString("tab").map(find) ?? current()
-        let offset = try a.int("offset") ?? 0
-        select(tab)
+        let tab = try chosen(a, client), offset = try a.int("offset") ?? 0
         if offset > 0 {
             guard let s = tab.shot, s.document == tab.mainFrame else { throw BrowserToolError.notFound("The page has changed since that snapshot. Call browser_snapshot without offset.") }
             return try slice(tab, s, offset)
@@ -260,9 +280,9 @@ public final class AgentBrowser {
     private struct Guarded: Codable, Sendable { let reached: Bool; let stopped: Bool }
     private struct OK: Codable, Sendable { let ok: Bool }
 
-    private func click(_ a: Arguments) async throws -> [String: Any] {
+    private func click(_ a: Arguments, _ client: String) async throws -> [String: Any] {
         try a.allow(["ref"])
-        let (tab, frame, ref) = try target(try a.string("ref"))
+        let (tab, frame, ref) = try target(try a.string("ref"), client)
         let kind = try await checkFields(tab)
         let e = try await inspect(tab, frame, ref)
         if e.disabled == true { throw BrowserToolError.badArgs("That element is disabled on the page.") }
@@ -274,7 +294,7 @@ public final class AgentBrowser {
         try await pointAndClick(tab, frame, ref, kind)
         try await settle(tab)
         if let r = effects.refusal { throw r }
-        return page(active ?? tab)
+        return page(active[client] ?? tab)
     }
     private static let pickers: Set<String> = ["color", "date", "time", "month", "week", "datetime-local"]
     private static let pickerMessage = "Date, time and color pickers are not supported. If the page has no other way, use browser_handoff."
@@ -284,7 +304,7 @@ public final class AgentBrowser {
         // Moving the mouse can shift the page (a hover menu closing), so aim again until it holds still.
         for attempt in 0..<5 {
             let (p, chain) = try await locate(tab, frame, ref)
-            if let why = safety.refusal(chain, page: tab.web.url, frame: tab.frames[frame]?.request.url) { throw BrowserToolError.needsPerson(why) }
+            if let why = safety.refusal(chain, page: tab.committed, frame: tab.frames[frame]?.request.url) { throw BrowserToolError.needsPerson(why) }
             if let kind, let why = safety.refusalOnPrivatePage(kind, chain) { throw BrowserToolError.needsPerson(why) }
             spot = p
             if tab.input.isAt(p) { break }
@@ -303,10 +323,10 @@ public final class AgentBrowser {
         if let g, !g.reached, handoff == nil { throw BrowserToolError(code: "covered", message: "Something else moved in front of that element, so the click was stopped. Take a new browser_snapshot.") }
     }
 
-    private func type(_ a: Arguments) async throws -> [String: Any] {
+    private func type(_ a: Arguments, _ client: String) async throws -> [String: Any] {
         try a.allow(["ref", "text", "clear", "submit"])
         let text = try a.string("text", allowEmpty: true), clear = try a.bool("clear") ?? true, submit = try a.bool("submit") ?? false
-        let (tab, frame, ref) = try target(try a.string("ref"))
+        let (tab, frame, ref) = try target(try a.string("ref"), client)
         guard text.count <= 10_000 else { throw BrowserToolError.badArgs("text is too long (10,000 characters at most).") }
         let kind = try await checkFields(tab)
         let e = try await inspect(tab, frame, ref)
@@ -349,7 +369,7 @@ public final class AgentBrowser {
         }
         try await settle(tab, quick: !submit)
         if let r = effects.refusal { throw r }
-        return page(active ?? tab)
+        return page(active[client] ?? tab)
     }
 
     static func collapsed(_ s: String) -> String { let t = s.split(whereSeparator: \.isWhitespace).joined(separator: " "); return t.count > 300 ? t.prefix(299) + "…" : t }
@@ -385,14 +405,14 @@ public final class AgentBrowser {
         }
     }
 
-    private func press(_ a: Arguments) async throws -> [String: Any] {
-        try a.allow(["key"])
+    private func press(_ a: Arguments, _ client: String) async throws -> [String: Any] {
+        try a.allow(["key", "tab"])
         guard let k = PressKey(name: try a.string("key")) else { throw BrowserToolError.badArgs("key must be one of: " + PressKey.allCases.map(\.rawValue).joined(separator: ", ") + ".") }
-        let tab = try current(), kind = try await checkFields(tab)
+        let tab = try chosen(a, client), kind = try await checkFields(tab)
         try await strike(k, tab, kind, done: "The key was not pressed.")
         try await settle(tab, quick: k != .enter && k != .space)
         if let r = effects.refusal { throw r }
-        return page(active ?? tab)
+        return page(active[client] ?? tab)
     }
 
     private func strike(_ k: PressKey, _ tab: Tab, _ kind: PageKind?, done: String) async throws {
@@ -408,7 +428,7 @@ public final class AgentBrowser {
             if f.private == true, k != .tab, k != .escape { throw BrowserToolError.needsPerson("the cursor is in a password, code or card field", done: done) }
             if chain.first?.tag == "select", ![.tab, .escape].contains(k) { throw BrowserToolError.badArgs("Use browser_type with the option's text to choose from this list.") }
             if k == .enter || (k == .space && f.field != true) {
-                if let why = safety.refusal(chain, page: tab.web.url, frame: tab.frames[token]?.request.url) { throw BrowserToolError.needsPerson(why, done: done) }
+                if let why = safety.refusal(chain, page: tab.committed, frame: tab.frames[token]?.request.url) { throw BrowserToolError.needsPerson(why, done: done) }
             }
             if let kind, [.enter, .space, .backspace].contains(k), !chain.isEmpty, safety.refusalOnPrivatePage(kind, chain) != nil { throw BrowserToolError.needsPerson("this is a \(kind.label) page", done: done) }
             try drive()
@@ -418,18 +438,21 @@ public final class AgentBrowser {
         await disarm(tab)
     }
 
-    private func scroll(_ a: Arguments) async throws -> [String: Any] {
-        try a.allow(["direction", "ref"])
+    private func scroll(_ a: Arguments, _ client: String) async throws -> [String: Any] {
+        try a.allow(["direction", "ref", "tab"])
         struct Position: Codable, Sendable { let top: Int; let height: Int; let view: Int }
         let tab: Tab
         if let r = try a.optionalString("ref") {
-            let t = try target(r)
+            let t = try target(r, client)
+            if let id = try a.optionalString("tab"), id != t.tab.id { throw BrowserToolError.badArgs("That ref is in tab \(t.tab.id), not \(id).") }
             tab = t.tab
+            try await checkFields(tab)
             // Being covered doesn't matter for looking.
             do { _ = try await locate(tab, t.frame, t.ref) } catch let e as BrowserToolError where e.code == "covered" {}
         } else {
             guard let down = ["up": false, "down": true][try a.string("direction")] else { throw BrowserToolError.badArgs("direction must be up or down.") }
-            tab = try current()
+            tab = try chosen(a, client)
+            try await checkFields(tab)
             let size = tab.web.bounds.size
             await tab.input.move(to: NSPoint(x: size.width / 2, y: size.height / 2))
             try drive()
@@ -441,39 +464,38 @@ public final class AgentBrowser {
         return r
     }
 
-    private func back(_ a: Arguments) async throws -> [String: Any] {
+    private func back(_ a: Arguments, _ client: String) async throws -> [String: Any] {
         try a.allow(["tab"])
-        let tab = try a.optionalString("tab").map(find) ?? current()
-        select(tab)
+        let tab = try chosen(a, client)
         guard tab.web.canGoBack else { throw BrowserToolError.notFound("There is no earlier page in this tab.") }
         tab.web.goBack()
         try await settle(tab)
         return page(tab)
     }
 
-    private func listTabs(_ a: Arguments) throws -> [String: Any] {
+    private func listTabs(_ a: Arguments, _ client: String) throws -> [String: Any] {
         try a.allow(["close"])
-        if let id = try a.optionalString("close") { close(try find(id)) }
-        return ["items": tabs.map { t in
+        if let id = try a.optionalString("close") { close(try find(id, client)) }
+        return ["items": tabs.filter { $0.client == client }.map { t in
             var p = page(t, result: false)
             p["state"] = nil
-            p["active"] = t === active
+            p["active"] = t === active[client]
             return p
         }]
     }
 
-    private func askPerson(_ a: Arguments) throws -> [String: Any] {
+    private func askPerson(_ a: Arguments, _ client: String) throws -> [String: Any] {
         try a.allow(["reason"])
         let why = try a.string("reason")
-        let tab = try current()
-        beginHandoff("The assistant asks: " + String(SafetyRules.oneLine(why).prefix(200)), automatic: false)
+        let tab = try current(client)
+        beginHandoff("The assistant asks: " + SafetyRules.oneLine(why).capped(200, bytes: 600), on: tab, for: client)
         return page(tab)
     }
 
-    private func status() -> [String: Any] {
-        // Where the person is while they have the window is theirs.
-        if let h = handoff { return ["state": "handoff", "reason": h.reason, "waiting_seconds": Int(Date.now.timeIntervalSince(h.since))] }
-        return active.map { ["state": "ready", "page": page($0, result: false)] } ?? ["state": "ready"]
+    private func status(_ client: String) -> [String: Any] {
+        // Where the person is while they have the window is theirs, and why is between them and the assistant that asked.
+        if let h = handoff { return ["state": "handoff", "reason": h.client.map { $0 == client } ?? true ? h.reason : "The person is using the browser.", "waiting_seconds": Int(Date.now.timeIntervalSince(h.since))] }
+        return active[client].map { ["state": "ready", "page": page($0, result: false)] } ?? ["state": "ready"]
     }
 
     // MARK: - steps shared by tools
@@ -489,8 +511,8 @@ public final class AgentBrowser {
     private func settle(_ tab: Tab, quick: Bool = false) async throws {
         try await step(quick ? 0.1 : 0.35)
         let end = ContinuousClock.now + .seconds(12)
-        while handoff == nil, .now < end, let t = tabs.contains(where: { $0 === tab }) ? active : nil, t.web.isLoading || t.load == .loading { try await step(0.1) }
-        if handoff == nil, let t = active { if !quick { try await step(0.15) }; do { try await checkFields(t) } catch let e as BrowserToolError where e.code == "handoff_required" {} }
+        while handoff == nil, .now < end, let t = tabs.contains(where: { $0 === tab }) ? active[tab.client] : nil, t.web.isLoading || t.load == .loading { try await step(0.1) }
+        if handoff == nil, let t = active[tab.client] { if !quick { try await step(0.15) }; do { try await checkFields(t) } catch let e as BrowserToolError where e.code == "handoff_required" {} }
     }
 
     /// Hands off if the page shows sign-in or card fields. Returns the kind of private page the person has
@@ -508,15 +530,15 @@ public final class AgentBrowser {
         try drive()
         let url = tab.committed, host = url?.host()?.lowercased() ?? ""
         if let found, found == .payment ? tab.acknowledged != Tab.key(url) : !acknowledgedHosts.contains(host) {
-            beginHandoff(found.handoffReason, automatic: true)
+            beginHandoff(found.handoffReason(host), on: tab, for: tab.client, automatic: true)
             try drive()
         }
         return url.flatMap(safety.pageKind) ?? (found == .payment ? .payment : nil)
     }
 
-    private func target(_ ref: String) throws -> (tab: Tab, frame: String, ref: String) {
+    private func target(_ ref: String, _ client: String) throws -> (tab: Tab, frame: String, ref: String) {
         guard let m = ref.wholeMatch(of: /s(\d{1,9})e(\d{1,9})/), let s = Int(m.1), let n = Int(m.2), n > 0 else { throw BrowserToolError.badArgs("ref should look like s4e12, from browser_snapshot.") }
-        guard let tab = tabs.first(where: { $0.shot?.number == s }), let f = tab.shot?.frames.first(where: { n <= $0.last }) else { throw BrowserToolError.staleRef }
+        guard let tab = tabs.first(where: { $0.client == client && $0.shot?.number == s }), let f = tab.shot?.frames.first(where: { n <= $0.last }) else { throw BrowserToolError.staleRef }
         select(tab)
         return (tab, f.token, ref)
     }
@@ -561,17 +583,18 @@ public final class AgentBrowser {
     }
 
     private func page(_ t: Tab, result: Bool = true) -> [String: Any] {
-        var c = t.web.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }
+        var c = t.committed.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }
         c?.fragment = nil; c?.user = nil; c?.password = nil
         // The person may have typed what is in the query.
         if t.personNavigated { c?.query = nil }
-        var r: [String: Any] = ["tab": t.id, "url": c?.string ?? "", "title": String(SafetyRules.oneLine(t.web.title ?? "").prefix(200)),
+        var r: [String: Any] = ["tab": t.id, "url": c?.string ?? "", "title": SafetyRules.oneLine(t.web.title ?? "").capped(200, bytes: 600),
                                 "state": handoff != nil ? "handoff" : t.load == .loading || t.web.isLoading ? "loading" : "ready"]
         guard result else { return r }
         if let o = effects.opened { r["opened_tab"] = o }
         if let d = effects.dialog { r["dialog"] = d }
         var notes = effects.notices
         if case .blocked(let why) = t.load { notes.append("A page was not opened, because \(why).") }
+        if case .failed(let why) = t.load { notes.append("A page didn't load: \(why)") }
         if let h = handoff, effects.handedOff { notes.append("\(h.reason) The browser window has been brought forward for the person. Tell them, and wait until browser_status says ready.") }
         if !notes.isEmpty { r["notice"] = notes.joined(separator: " ") }
         return r
@@ -581,11 +604,18 @@ public final class AgentBrowser {
 
     // MARK: - tabs
 
-    private func current() throws -> Tab { if let active { return active }; throw BrowserToolError.noPage }
-    private func find(_ id: String) throws -> Tab { if let t = tabs.first(where: { $0.id == id }) { return t }; throw BrowserToolError.notFound("There is no tab \(id). Use browser_tabs to list them.") }
+    private func current(_ client: String) throws -> Tab { if let t = active[client] { return t }; throw BrowserToolError.noPage }
+    /// The tab a tool names, or the caller's active one, brought into the window.
+    private func chosen(_ a: Arguments, _ client: String) throws -> Tab {
+        let t = try a.optionalString("tab").map { try find($0, client) } ?? current(client)
+        select(t)
+        return t
+    }
+    private func find(_ id: String, _ client: String) throws -> Tab { if let t = tabs.first(where: { $0.client == client && $0.id == id }) { return t }; throw BrowserToolError.notFound("There is no tab \(id). Use browser_tabs to list them.") }
 
-    private func newTab(id: String? = nil) async throws -> Tab {
-        if id == nil, tabs.count >= Self.maxTabs { throw BrowserToolError.badArgs("\(Self.maxTabs) tabs are open, which is the limit. Pass tab to reuse one, or close one with browser_tabs.") }
+    private func full(_ client: String) -> Bool { tabs.count { $0.client == client } >= Self.maxTabs }
+    private func newTab(_ client: String, id: String? = nil) async throws -> Tab {
+        if id == nil, full(client) { throw BrowserToolError.badArgs("\(Self.maxTabs) tabs are open, which is the limit. Pass tab to reuse one, or close one with browser_tabs.") }
         // No page may load before the block list is in place.
         do { try await installRules() } catch { throw BrowserToolError.loadFailed("The browser's block list could not be prepared, so nothing was opened.") }
         try drive()
@@ -595,12 +625,12 @@ public final class AgentBrowser {
         c.preferences.javaScriptCanOpenWindowsAutomatically = false
         c.mediaTypesRequiringUserActionForPlayback = .all
         c.writingToolsBehavior = .none
-        return add(c, id: id, opener: nil)
+        return add(c, client, id: id, opener: nil)
     }
 
-    private func add(_ c: WKWebViewConfiguration, id: String?, opener: String?) -> Tab {
+    private func add(_ c: WKWebViewConfiguration, _ client: String, id: String?, opener: String?) -> Tab {
         if id == nil { tabCount += 1 }
-        let t = Tab(id: id ?? "t\(tabCount)", configuration: c, owner: self, opener: opener)
+        let t = Tab(id: id ?? "t\(tabCount)", client: client, configuration: c, owner: self, opener: opener)
         // Clicks count as the person's, so pages could otherwise start playing sound from a hidden window.
         t.web.setAllMediaPlaybackSuspended(handoff == nil)
         tabs.append(t)
@@ -609,19 +639,28 @@ public final class AgentBrowser {
 
     func openPopup(_ c: WKWebViewConfiguration, from: Tab) -> WKWebView? {
         guard !isStopped else { return nil }
-        guard tabs.count < Self.maxTabs else { notice("The page tried to open a new tab, but the limit of \(Self.maxTabs) is reached."); return nil }
-        let t = add(c, id: nil, opener: from.id)
-        effects.opened = t.id
+        guard !full(from.client) else { notice("The page tried to open a new tab, but the limit of \(Self.maxTabs) is reached.", on: from); return nil }
+        let t = add(c, from.client, id: nil, opener: from.id)
+        if calls(from) { effects.opened = t.id }
         select(t)
         return t.web
     }
 
+    /// Makes a tab its assistant's active one. It also goes into the window, unless that is in use for someone else.
     private func select(_ t: Tab) {
-        guard active !== t || window == nil else { return }
-        active = t
+        active[t.client] = t
+        if let h = handoff { if let c = h.client, c != t.client { return } } else if busy, turn?.client != t.client { return }
+        if handoff == nil, turn?.client == t.client { turn?.tab = t }
+        show(t)
+    }
+    private func show(_ t: Tab) {
+        guard shown !== t || window == nil else { return }
+        shown = t
         ensureWindow().show(tab: t.web)
         tabsChanged()
     }
+    /// Does the running call belong to this tab's assistant? Others must not hear what the tab does.
+    private func calls(_ t: Tab) -> Bool { busy && turn?.client == t.client }
 
     private func ensureWindow() -> BrowserWindow {
         if let window { return window }
@@ -632,23 +671,36 @@ public final class AgentBrowser {
         return w
     }
 
-    func tabsChanged() { window?.update(url: active?.web.url, tabs: tabs.map { ($0.id, $0.web.title ?? "") }, active: active?.id) }
+    func tabsChanged() {
+        let theirs = tabs.filter { t in handoff.map { $0.client == nil || $0.client == t.client } ?? (t.client == shown?.client) }
+        window?.update(url: shown?.committed, tabs: theirs.map { ($0.id, $0.web.title ?? "") }, active: shown?.id)
+    }
 
     func close(_ t: Tab) {
         guard tabs.contains(where: { $0 === t }) else { return }
+        let mine = tabs.filter { $0.client == t.client && $0 !== t }, next = mine.first { $0.id == t.opener } ?? mine.last
+        let wasActive = active[t.client] === t, wasShown = shown === t
         drop(t)
-        if active === t {
-            active = nil
-            if let next = tabs.first(where: { $0.id == t.opener }) ?? tabs.last { select(next) } else { window?.show(tab: nil) }
+        if wasActive { active[t.client] = nil; if let next { select(next) } }
+        if wasShown, shown == nil {
+            // Someone looking through every assistant's tabs goes on to the next one.
+            if let h = handoff, h.client == nil, let last = tabs.last { select(last) } else { window?.show(tab: nil) }
         }
         tabsChanged()
     }
-    private func drop(_ t: Tab) { t.close(); tabs.removeAll { $0 === t } }
+    private func drop(_ t: Tab) {
+        t.close()
+        tabs.removeAll { $0 === t }
+        if shown === t { shown = nil }
+        if turn?.tab === t { turn?.tab = nil }
+    }
 
     private func closeAll() {
         tabs.forEach { $0.close() }
         tabs = []
-        active = nil
+        active = [:]
+        shown = nil
+        turn = nil
         window?.tearDown()
         window = nil
     }
@@ -662,21 +714,25 @@ public final class AgentBrowser {
 
     // MARK: - handoff
 
-    /// Sign-in, checkout and payment addresses go to the person as soon as they appear.
+    /// Sign-in, checkout and payment addresses go to the person as soon as they appear, but only in the tab of the
+    /// running call or one that just ended. A page left alone can't bring the window up at a moment of its choosing.
     func review(_ tab: Tab) {
-        guard tab === active, handoff == nil, !isStopped, let url = tab.committed, let kind = safety.pageKind(url), tab.acknowledged != Tab.key(url) else { return }
-        beginHandoff(kind.handoffReason, automatic: true)
+        guard let turn, turn.tab === tab, turn.ended.map({ $0.duration(to: .now) < grace }) ?? true else { return }
+        guard handoff == nil, !isStopped, let url = tab.committed, let kind = safety.pageKind(url), tab.acknowledged != Tab.key(url) else { return }
+        beginHandoff(kind.handoffReason(url.host()?.lowercased() ?? ""), on: tab, for: tab.client, automatic: true)
     }
 
-    private func beginHandoff(_ reason: String, automatic: Bool, by driver: String = "agent") {
+    private func beginHandoff(_ reason: String, on tab: Tab?, for client: String?, automatic: Bool = false, by driver: String = "agent") {
         guard handoff == nil, !isStopped else { return }
-        handoff = Handoff(reason: reason, since: .now, automatic: automatic)
-        effects.handedOff = automatic
+        handoff = Handoff(reason: reason, since: .now, client: client)
+        effects.handedOff = automatic && busy && turn?.client == client
+        if let tab { show(tab) }
+        tabsChanged()
         // A guard left on by an interrupted call would block the person's own clicks.
         for t in tabs { t.web.setAllMediaPlaybackSuspended(false); if busy { Task { await disarm(t) } } }
         ensureWindow().present(reason: reason, activate: false)
         var d = ["reason": reason, "driver": driver]
-        if let u = active?.committed { d["url"] = AddressRules.loggable(u) }
+        if let u = tab?.committed { d["url"] = AddressRules.loggable(u); d["host"] = u.host()?.lowercased() }
         emit(.handoffStart, d)
     }
 
@@ -685,7 +741,7 @@ public final class AgentBrowser {
         endSheet?()
         handoff = nil
         personUsedBrowser = true
-        if let t = active {
+        if let t = shown {
             t.acknowledged = Tab.key(t.committed)
             if let host = t.committed?.host() { acknowledgedHosts.insert(host.lowercased()) }
             // What is showing now is where the person left it.
@@ -699,14 +755,14 @@ public final class AgentBrowser {
     // MARK: - callbacks from tabs
 
     func emit(_ k: BrowserEvent.Kind, at t: Date = .now, _ d: [String: String]) { onEvent?(BrowserEvent(k, at: t, d)) }
-    func notice(_ s: String) { if handoff == nil, effects.notices.count < 5 { effects.notices.append(s) } }
-    func refuse(_ e: BrowserToolError) { effects.refusal = e }
+    func notice(_ s: String, on t: Tab) { if handoff == nil, calls(t), effects.notices.count < 5 { effects.notices.append(s) } }
+    func refuse(_ e: BrowserToolError, on t: Tab) { if calls(t) { effects.refusal = e } }
 
     /// The assistant never answers a question from a page: alerts are closed and the rest cancelled.
     /// During a handoff the person gets a normal dialog, which ends with the handoff.
     func dialog(_ message: String, on tab: Tab, cancel: Bool, field: String? = nil, done: @escaping @MainActor (Bool, String) -> Void) {
-        guard handoff != nil, let window, endSheet == nil else {
-            if handoff == nil { effects.dialog = String(SafetyRules.oneLine(message).prefix(500)) }
+        guard handoff != nil, tab === shown, let window, endSheet == nil else {
+            if handoff == nil, calls(tab) { effects.dialog = SafetyRules.oneLine(message).capped(500, bytes: 1500) }
             return done(!cancel, "")
         }
         let alert = NSAlert()

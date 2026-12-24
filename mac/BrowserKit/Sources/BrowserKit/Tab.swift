@@ -9,6 +9,7 @@ final class Tab: NSObject {
     enum Load: Equatable { case idle, loading, done, failed(String), blocked(String) }
 
     let id: String
+    let client: String
     let web: WKWebView
     let input: Input
     unowned let owner: AgentBrowser
@@ -25,6 +26,8 @@ final class Tab: NSObject {
     var shot: Snapshot?
 
     private var pendingDriver = false
+    /// Counts page loads, so a slow name lookup can't report on a load that has been replaced.
+    private var attempt = 0
     private var visit: (url: URL, time: Date)?
     /// WebKit announces the title after the load finishes, and clears it when the next page starts.
     private var title = ""
@@ -32,8 +35,9 @@ final class Tab: NSObject {
     private var lastVisit = ""
     private var urlWatch: NSKeyValueObservation?
 
-    init(id: String, configuration: WKWebViewConfiguration, owner: AgentBrowser, opener: String?) {
+    init(id: String, client: String, configuration: WKWebViewConfiguration, owner: AgentBrowser, opener: String?) {
         self.id = id
+        self.client = client
         self.owner = owner
         self.opener = opener
         web = WKWebView(frame: NSRect(origin: .zero, size: BrowserWindow.pageSize), configuration: configuration)
@@ -143,7 +147,7 @@ final class Tab: NSObject {
         lastVisit = url
         var d = ["url": url, "driver": personNavigated ? "human" : "agent"]
         // Titles of pages the person opened often repeat what they typed, such as a search.
-        if !personNavigated { d["title"] = String(title.prefix(200)) }
+        if !personNavigated { d["title"] = title }
         owner.emit(.visit, at: v.time, d)
     }
 
@@ -160,29 +164,37 @@ extension Tab: WKNavigationDelegate {
                  decisionHandler done: @escaping @MainActor @Sendable (WKNavigationActionPolicy, WKWebpagePreferences) -> Void) {
         let main = a.targetFrame?.isMainFrame ?? true, person = owner.handoff != nil
         guard !owner.isStopped, let url = a.request.url else { return done(.cancel, p) }
-        if a.shouldPerformDownload { owner.notice("The page offered a download, which this browser refuses."); return done(.cancel, p) }
+        if a.shouldPerformDownload { owner.notice("The page offered a download, which this browser refuses.", on: self); return done(.cancel, p) }
         if let why = owner.address.refusal(url, mainFrame: main) { block(url, why, mainFrame: main); return done(.cancel, p) }
         if main, !person, owner.safety.isPurchase(url: url) {
-            owner.refuse(.needsPerson("this address looks like it would place an order"))
+            owner.refuse(.needsPerson("this address looks like it would place an order"), on: self)
             block(url, "looks like it would place an order", mainFrame: true)
             return done(.cancel, p)
         }
         let host = url.host(percentEncoded: false) ?? "", exempt = host.isEmpty || owner.address.isException(url, host: host)
         if #available(macOS 15.2, *), !exempt { p.preferredHTTPSNavigationPolicy = .automaticFallbackToHTTP }
-        if main { pendingDriver = person; load = .loading }
+        if main { pendingDriver = person; load = .loading; attempt += 1 }
         if exempt { return done(.allow, p) }
+        let n = attempt
         Task {
-            if await HostResolver.resolvesToLocal(host) {
-                block(url, "this name points into the local network", mainFrame: main)
-                done(.cancel, p)
-            } else { done(owner.isStopped ? .cancel : .allow, p) }
+            let answer = await owner.resolve(host), latest = main && n == attempt
+            // The site lists may have changed during the lookup.
+            if owner.isStopped { return done(.cancel, p) }
+            if let why = owner.address.refusal(url, mainFrame: main) { block(url, why, mainFrame: latest); return done(.cancel, p) }
+            switch answer {
+            case .open: return done(.allow, p)
+            case .local: block(url, "this name points into the local network", mainFrame: latest)
+            case .unknown: if latest { load = .failed("There is no site called \(host.prefix(253)). Check the spelling, or whether this Mac is online.") }
+            case .failed: if latest { load = .failed("This Mac couldn't look up \(host.prefix(253)), so it was not opened. Try again in a moment.") }
+            }
+            done(.cancel, p)
         }
     }
 
     func webView(_ w: WKWebView, decidePolicyFor r: WKNavigationResponse, decisionHandler done: @escaping @MainActor @Sendable (WKNavigationResponsePolicy) -> Void) {
         let attached = (r.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition")?.lowercased().hasPrefix("attachment") == true
         if attached || !r.canShowMIMEType {
-            owner.notice("The page offered a download, which this browser refuses.")
+            owner.notice("The page offered a download, which this browser refuses.", on: self)
             if r.isForMainFrame { load = .blocked("it is a download") }
             return done(.cancel)
         }
@@ -211,6 +223,7 @@ extension Tab: WKNavigationDelegate {
         let e = e as NSError
         // Cancelled means another navigation took over; that one reports for itself.
         if case .blocked = load { return }
+        if case .failed = load { return }
         if e.domain == NSURLErrorDomain && e.code == NSURLErrorCancelled { return }
         // WebKit reports a refused policy decision as "frame load interrupted".
         if e.domain == "WebKitErrorDomain" && e.code == 102 { load = .done; return }
@@ -240,11 +253,11 @@ extension Tab: WKUIDelegate {
         owner.dialog(m, on: self, cancel: true, field: t ?? "") { ok, s in done(ok ? s : nil) }
     }
     func webView(_ w: WKWebView, runOpenPanelWith p: WKOpenPanelParameters, initiatedByFrame f: WKFrameInfo, completionHandler done: @escaping @MainActor @Sendable ([URL]?) -> Void) {
-        owner.notice("The page asked for a file, which this browser refuses.")
+        owner.notice("The page asked for a file, which this browser refuses.", on: self)
         done(nil)
     }
     func webView(_ w: WKWebView, requestMediaCapturePermissionFor o: WKSecurityOrigin, initiatedByFrame f: WKFrameInfo, type: WKMediaCaptureType, decisionHandler done: @escaping @MainActor @Sendable (WKPermissionDecision) -> Void) {
-        owner.notice("The page asked for the camera or microphone, which this browser refuses.")
+        owner.notice("The page asked for the camera or microphone, which this browser refuses.", on: self)
         done(.deny)
     }
     @available(macOS 27.0, *)

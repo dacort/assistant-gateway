@@ -32,12 +32,12 @@ class BrowserTestCase: XCTestCase {
         return b
     }
 
-    @discardableResult func run(_ tool: String, _ args: [String: Any] = [:]) async throws -> [String: Any] {
-        let out = try await browser.call(tool, args: JSONSerialization.data(withJSONObject: args))
+    @discardableResult func run(_ tool: String, _ args: [String: Any] = [:], as client: String = "") async throws -> [String: Any] {
+        let out = try await browser.call(tool, args: JSONSerialization.data(withJSONObject: args), client: client)
         return try JSONSerialization.jsonObject(with: out) as? [String: Any] ?? [:]
     }
-    @discardableResult func open(_ path: String) async throws -> [String: Any] { try await run("browser_open", ["url": base + path]) }
-    func text() async throws -> String { try await run("browser_snapshot")["text"] as? String ?? "" }
+    @discardableResult func open(_ path: String, as client: String = "") async throws -> [String: Any] { try await run("browser_open", ["url": base + path], as: client) }
+    func text(as client: String = "") async throws -> String { try await run("browser_snapshot", as: client)["text"] as? String ?? "" }
     func ref(_ label: String, in t: String, file: StaticString = #filePath, line: UInt = #line) throws -> String {
         let esc = NSRegularExpression.escapedPattern(for: label)
         let r = try NSRegularExpression(pattern: "\\[(s\\d+e\\d+)\\] [a-z -]+ \"\(esc)\"").firstMatch(in: t, range: NSRange(t.startIndex..., in: t))
@@ -54,7 +54,7 @@ class BrowserTestCase: XCTestCase {
     }
     /// Gives up after a few seconds, so a page stuck on a dialog fails a test instead of hanging the run.
     func pageSays(_ js: String) async -> Any? {
-        guard let web = browser.active?.web else { return nil }
+        guard let web = browser.shown?.web else { return nil }
         var out: Any?, done = false
         web.callAsyncJavaScript("return " + js, arguments: [:], in: nil, in: .page) { out = try? $0.get(); done = true }
         for _ in 0..<500 where !done { await pause(0.01) }
@@ -165,7 +165,7 @@ final class ReadingTests: BrowserTestCase {
         for f in ["Code", "Recovery phrase", "Token"] { await fails("handoff_required") { try await self.type(f, "x") } }
         XCTAssertNil(browser.handoff, "a refusal alone doesn't bring the window up")
         // Nothing in the script's own output either, before Swift formats it.
-        let raw = try await browser.active!.web.callAsyncJavaScript("return ['snapshot','signals','focused'].map(f=>window.__agent.call(f,{prefix:'s9',start:0,mask:false})).join()", arguments: [:], in: nil, contentWorld: AgentBrowser.world) as? String
+        let raw = try await browser.shown!.web.callAsyncJavaScript("return ['snapshot','signals','focused'].map(f=>window.__agent.call(f,{prefix:'s9',start:0,mask:false})).join()", arguments: [:], in: nil, contentWorld: AgentBrowser.world) as? String
         XCTAssertFalse(raw!.contains("SECRET"), raw!)
         let isolated = await says("String(typeof window.__agent)+typeof (window.webkit||{}).messageHandlers?.agent"); XCTAssertEqual(isolated, "undefinedundefined")
     }
@@ -315,6 +315,136 @@ final class NavigationTests: BrowserTestCase {
     }
 }
 
+final class ReviewTests: BrowserTestCase {
+    func testWindowShowsTheCommittedAddress() async throws {
+        try await open("/spoof")
+        // Leaves for a host that is slow to answer. Until that commits, the old page is still what the person sees.
+        _ = await pageSays("(location='http://127.0.0.1:\(server.port)/slow', 0)")
+        let pending = await until { self.browser.shown?.web.url?.host() == "127.0.0.1" }; XCTAssertTrue(pending)
+        await pause(0.2)
+        XCTAssertEqual(browser.window!.shownHost, "localhost"); XCTAssertEqual(browser.window!.shownAddress, base + "/spoof")
+        let page = try await run("browser_status")["page"] as? [String: Any]; XCTAssertEqual(page?["url"] as? String, base + "/spoof")
+        let arrived = await until(6) { self.browser.window!.shownHost == "127.0.0.1" }; XCTAssertTrue(arrived)
+    }
+    func testNewSiteListsCloseWhatIsShowing() async throws {
+        try await open("/plain", as: "b"); try await open("/spoof")
+        let tab = browser.tabs[1]
+        _ = await pageSays("(location='http://127.0.0.1:\(server.port)/slow', 0)")
+        let pending = await until { tab.web.url?.host() == "127.0.0.1" }; XCTAssertTrue(pending)
+        try await browser.setSites(.init(blocked: ["localhost"]))
+        XCTAssertTrue(browser.tabs.isEmpty, "a refused page closes even while it is leaving for an allowed one")
+    }
+    func testFailedLookupsStayClosed() async throws {
+        for (answer, code, words) in [(HostResolver.Answer.failed, "load_failed", "couldn't look up"), (.unknown, "load_failed", "no site called name.example"), (.local, "blocked_site", "local network")] {
+            browser.resolve = { _ in answer }
+            do { let r = try await run("browser_open", ["url": "http://name.example/"]); XCTFail("\(r)") } catch let e as BrowserToolError { XCTAssertEqual(e.code, code); XCTAssertTrue(e.message.contains(words), e.message) }
+            try await open("/named")
+            let r = try await click("Named site"); XCTAssertEqual(r["title"] as? String, "Named"); XCTAssertTrue((r["notice"] as? String)?.contains(words) == true, "\(r)")
+        }
+    }
+    func testAssistantsKeepToTheirOwnTabs() async throws {
+        try await open("/input", as: "a")
+        let ta = try await text(as: "a"), name = try ref("Your nickname", in: ta)
+        try await run("browser_click", ["ref": name], as: "a")
+        await fails("not_found") { try await self.run("browser_snapshot", as: "b") }
+        try await open("/input", as: "b")
+        let theirs = browser.tabs[1]
+        var r = try await run("browser_tabs", as: "b"); XCTAssertEqual((r["items"] as? [[String: Any]])?.compactMap { $0["tab"] as? String }, ["t2"])
+        for (tool, args) in [("browser_snapshot", ["tab": "t1"]), ("browser_open", ["tab": "t1", "url": base + "/plain"]), ("browser_back", ["tab": "t1"]), ("browser_tabs", ["close": "t1"]), ("browser_press", ["tab": "t1", "key": "Tab"]), ("browser_scroll", ["tab": "t1", "direction": "down"])] {
+            await fails("not_found") { try await self.run(tool, args, as: "b") }
+        }
+        await fails("stale_ref") { try await self.run("browser_click", ["ref": name], as: "b") }
+        // B used the window last. A's key still goes to A's page.
+        try await run("browser_press", ["key": "Tab"], as: "a")
+        XCTAssertTrue(browser.shown === browser.tabs[0])
+        let mine = await says("document.activeElement.id"); XCTAssertEqual(mine, "react")
+        let other = try await theirs.web.callAsyncJavaScript("return document.activeElement.id+seen.length", arguments: [:], in: nil, contentWorld: .page) as? String; XCTAssertEqual(other, "0")
+        try await run("browser_type", ["ref": name, "text": "still valid"], as: "a")
+        r = try await run("browser_status", as: "b"); XCTAssertEqual((r["page"] as? [String: Any])?["tab"] as? String, "t2")
+        // Popups belong to whoever opened them, and each assistant has its own limit.
+        try await open("/links", as: "b")
+        let tb = try await text(as: "b")
+        r = try await run("browser_click", ["ref": try ref("New tab link", in: tb)], as: "b"); XCTAssertEqual(r["opened_tab"] as? String, "t4")
+        XCTAssertEqual(browser.tabs.map(\.client), ["a", "b", "b", "b"])
+        for _ in 0..<7 { try await open("/plain", as: "b") }
+        await fails("bad_args") { try await self.open("/plain", as: "b") }
+        try await open("/plain", as: "a")
+    }
+    func testHandoffShowsOneAssistantsTabs() async throws {
+        try await open("/input", as: "b"); try await open("/plain", as: "a"); try await open("/input", as: "a"); try await open("/plain", as: "b")
+        try await run("browser_handoff", ["reason": "Secret errand"], as: "a")
+        XCTAssertEqual(browser.shown?.id, "t3"); XCTAssertEqual(browser.window!.pickable, ["t2", "t3"])
+        for t in AgentBrowser.toolNames where t != "browser_status" { await fails("handoff_active") { try await self.run(t, as: "b") } }
+        var st = try await run("browser_status", as: "b"); XCTAssertEqual(st["state"] as? String, "handoff"); XCTAssertFalse("\(st)".contains("Secret"), "\(st)"); XCTAssertNil(st["page"])
+        st = try await run("browser_status", as: "a"); XCTAssertTrue("\(st)".contains("Secret errand"))
+        giveBack()
+        // What the person may have typed stays hidden from every assistant, not only the one that asked.
+        try await run("browser_open", ["url": base + "/input", "tab": "t1"], as: "b")
+        let t = try await text(as: "b"); XCTAssertTrue(t.contains("\"Your nickname\" (filled in)"), t)
+        browser.showWindow(); XCTAssertEqual(browser.window!.pickable, ["t1", "t2", "t3", "t4"]); giveBack()
+    }
+    func testKeysAndScrollingTakeATab() async throws {
+        try await open("/input"); try await click("Your nickname"); try await open("/input")
+        let second = try ref("Notes", in: try await text())
+        var r = try await run("browser_press", ["key": "Tab", "tab": "t1"]); XCTAssertEqual(r["tab"] as? String, "t1")
+        let s = await says("document.activeElement.id"); XCTAssertEqual(s, "react")
+        r = try await run("browser_scroll", ["direction": "down", "tab": "t2"]); XCTAssertEqual(r["tab"] as? String, "t2"); XCTAssertGreaterThan((r["scroll"] as? [String: Int])?["top"] ?? 0, 300)
+        r = try await run("browser_scroll", ["direction": "down"]); XCTAssertEqual(r["tab"] as? String, "t2", "the last tab used is the active one")
+        await fails("bad_args") { try await self.run("browser_scroll", ["ref": second, "tab": "t1"]) }
+        try await run("browser_scroll", ["ref": second, "tab": "t2"])
+    }
+    func testSendingAndDeletingAreRefused() async throws {
+        try await open("/send")
+        for l in ["Send", "Delete account"] { await fails("handoff_required") { try await self.click(l) } }
+        await fails("handoff_required") { try await self.type("Subject", "hi", ["submit": true]) }
+        await fails("handoff_required") { try await self.type("Message", "hi", ["submit": true]) }
+        await fails("handoff_required") { try await self.run("browser_press", ["key": "Enter"]) }
+        try await click("Reply"); var s = await says("document.title"); XCTAssertEqual(s, "Send")
+        try await click("Reply all"); s = await says("document.title"); XCTAssertEqual(s, "OPENED")
+        try await open("/cart"); try await click("Delete"); s = await says("document.title"); XCTAssertEqual(s, "REMOVED")
+    }
+    func testFakeRefsAndFrameMarkers() async throws {
+        try await open("/fake")
+        let t = try await text(), lines = t.split(separator: "\n").map(String.init)
+        XCTAssertEqual(t.matches(of: /\[\s*s\d+e\d+\]/).count, 2, t)
+        XCTAssertEqual(lines.filter { $0.hasPrefix("---") }, ["--- embedded frame", "--- end of frame"], t)
+        XCTAssertEqual(lines.last, "--- end of frame", t); XCTAssertTrue(t.contains("framed words"), t)
+        try await click("Real one"); try await click("Real two")
+    }
+    func testParkedPageCantRaiseTheWindow() async throws {
+        browser.grace = .milliseconds(200)
+        try await open("/later")
+        let moved = await until(5) { self.browser.shown?.web.title == "Sign in" }; XCTAssertTrue(moved)
+        await pause(0.5)
+        XCTAssertNil(browser.handoff); XCTAssertTrue(browser.window!.parked)
+        do { let r = try await run("browser_scroll", ["direction": "down"]); XCTFail("\(r)") } catch let e as BrowserToolError { XCTAssertEqual(e.code, "handoff_required"); XCTAssertTrue(e.message.hasPrefix("localhost asks you to sign in."), e.message) }
+        XCTAssertFalse(browser.window!.parked)
+        let e = events.last { $0.kind == .handoffStart }
+        XCTAssertEqual(e?.detail, ["driver": "agent", "host": "localhost", "reason": "localhost asks you to sign in.", "url": base + "/signin"])
+    }
+    func testPageJustUsedMayRaiseTheWindow() async throws {
+        try await open("/later")
+        let raised = await until(5) { self.browser.handoff != nil }; XCTAssertTrue(raised); XCTAssertFalse(browser.window!.parked)
+    }
+    func testOnlyTheLastCallsTabMayRaiseTheWindow() async throws {
+        try await open("/later", as: "a"); try await open("/plain", as: "b")
+        let tab = browser.tabs[0], moved = await until(5) { tab.web.title == "Sign in" }; XCTAssertTrue(moved)
+        await pause(0.3)
+        XCTAssertNil(browser.handoff)
+        await fails("handoff_required") { try await self.text(as: "a") }
+        XCTAssertTrue(browser.shown === tab)
+    }
+    func testClearingRefusesCalls() async throws {
+        try await open("/plain")
+        let b = browser!, done = Task { await b.clearData() }
+        while b.clearing == 0 { await Task.yield() }
+        await fails("timeout") { try await self.open("/plain") }
+        XCTAssertTrue(b.tabs.isEmpty)
+        await done.value
+        try await open("/plain")
+    }
+}
+
 final class SafetyTests: BrowserTestCase {
     private func notBought(line: UInt = #line) async {
         let t = await says("document.title"); XCTAssertNotEqual(t, "BOUGHT", line: line)
@@ -379,7 +509,7 @@ final class SafetyTests: BrowserTestCase {
         try await type("Controlled", "by agent")
         let r = try await run("browser_handoff", ["reason": "Please fill\nthis in"]); XCTAssertEqual(r["state"] as? String, "handoff")
         await fails("handoff_active") { try await self.run("browser_handoff", ["reason": "again"]) }
-        let web = browser.active!.web
+        let web = browser.shown!.web
         // Stands in for the person: the same events, sent while the window is theirs.
         _ = await pageSays("document.getElementById('name').select()")
         (web as NSResponder as? any NSTextInputClient)?.insertText("PERSONAL", replacementRange: NSRange(location: NSNotFound, length: 0))

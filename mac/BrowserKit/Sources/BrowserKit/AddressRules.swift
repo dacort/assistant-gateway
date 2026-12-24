@@ -29,9 +29,9 @@ struct AddressRules: Sendable {
         if url.absoluteString == "about:blank" { return nil }
         guard scheme == "http" || scheme == "https" else { return "only web pages (http and https) can be opened" }
         guard let host = Self.host(url) else { return "the address has no valid host" }
+        if sites.blocked.contains(where: { Self.covers($0, host) }) { return "this site is on the blocked list" }
         if isException(url, host: host) { return nil }
         if Self.isLocal(host: host) { return "local and private network addresses are blocked" }
-        if sites.blocked.contains(where: { Self.covers($0, host) }) { return "this site is on the blocked list" }
         if mainFrame, let only = sites.allowOnly, !only.contains(where: { Self.covers($0, host) }) { return "this site is not on the allowed list" }
         return nil
     }
@@ -84,6 +84,19 @@ struct AddressRules: Sendable {
 
     // MARK: content rules
 
+    /// `IPAddress.isLocal` for IPv6 literals, as WebKit writes them: lowercase hex, the longest run of zeros as "::".
+    private static let localIPv6: [String] = {
+        let x = "[0-9a-f]", low = x + "?" + x + "?"
+        // The local IPv4 ranges as the two groups they fill inside an IPv6 address.
+        let embedded = ["\(x)\(x)?", "a\(x)\(x)", "7f\(x)\(x)", "a9fe", "c0a8", "ac1\(x)", "64[4-7]\(x)", "c61[23]", "[ef]\(x)\(x)\(x)"].map { ($0, "\(x)*") } + [("c000", low)]
+        var out = ["f[cd]\(x)\(x):[0-9a-f:]*", "fe[89a-f]\(x):[0-9a-f:]*", "ff\(x)\(x):[0-9a-f:]*"]
+        // Compatible, mapped, NAT64, then 6to4, where the rest of the address follows.
+        for (high, low) in embedded { out += ["::", "::ffff:", "64:ff9b::"].map { $0 + high + ":" + low } + ["2002:\(high):\(low):[0-9a-f:]*"] }
+        // A first group of zero disappears into the "::".
+        out += ["::\(x)*", "64:ff9b::\(x)*", "2002::[0-9a-f:]*"]
+        return out.map { "\\[" + $0 + "\\]" }
+    }()
+
     /// The same blocks for what pages load themselves (fetch, images, scripts, sockets), which never
     /// reaches the navigation delegate. WebKit's rule regexes have no alternation or {n}, hence one rule each.
     func contentRules() -> String {
@@ -93,7 +106,7 @@ struct AddressRules: Sendable {
                   "172\\.1[6-9]\\.", "172\\.2[0-9]\\.", "172\\.3[01]\\.",
                   "100\\.6[4-9]\\.", "100\\.[7-9][0-9]\\.", "100\\.1[01][0-9]\\.", "100\\.12[0-7]\\.",
                   "22[4-9]\\.", "2[345][0-9]\\."].map { $0 + rest }
-        hosts += ["\\[::1?\\]", "\\[::ffff:[0-9a-f:]+\\]", "\\[f[cd][0-9a-f]*:[0-9a-f:]*\\]", "\\[fe[89a-f][0-9a-f]:[0-9a-f:]*\\]"]
+        hosts += Self.localIPv6
         hosts.append("[^/:@.\\[]+")
         hosts += sites.blocked.sorted().map { "([^/:@]*\\.)?" + NSRegularExpression.escapedPattern(for: $0) + "\\.?" }
         var rules: [[String: Any]] = hosts.map { ["trigger": ["url-filter": start + $0 + end], "action": ["type": "block"]] }
@@ -138,34 +151,43 @@ struct IPAddress: Equatable, Sendable {
 }
 
 enum HostResolver {
-    /// True when a public-looking name points into the local network (localtest.me, split DNS).
+    /// `failed` covers a lookup that broke or took too long. The page stays closed then: a hostile name
+    /// server could otherwise get a local address through by answering slowly.
+    enum Answer: Sendable, Equatable { case open, local, unknown, failed }
+
+    /// Whether a public-looking name points into the local network (localtest.me, split DNS).
     /// WebKit resolves the name again itself, so this can't stop DNS rebinding.
-    static func resolvesToLocal(_ host: String) async -> Bool {
-        if IPAddress(host) != nil { return false }
+    @Sendable static func check(_ host: String) async -> Answer { await check(host, limit: 5, lookup) }
+
+    static func check(_ host: String, limit: Double, _ lookup: @escaping @Sendable (String) -> Answer) async -> Answer {
+        if IPAddress(host) != nil { return .open }
         return await withCheckedContinuation { done in
             let once = Once()
-            let finish: @Sendable (Bool) -> Void = { if once.take() { done.resume(returning: $0) } }
+            let finish: @Sendable (Answer) -> Void = { if once.take() { done.resume(returning: $0) } }
             DispatchQueue.global(qos: .userInitiated).async { finish(lookup(host)) }
-            DispatchQueue.global().asyncAfter(deadline: .now() + 3) { finish(false) }
+            DispatchQueue.global().asyncAfter(deadline: .now() + limit) { finish(.failed) }
         }
     }
 
-    private static func lookup(_ host: String) -> Bool {
+    static func answer(error: Int32) -> Answer { error == EAI_NONAME || error == EAI_NODATA ? .unknown : .failed }
+
+    @Sendable private static func lookup(_ host: String) -> Answer {
         var hints = addrinfo(), list: UnsafeMutablePointer<addrinfo>?
         hints.ai_socktype = SOCK_STREAM
-        guard getaddrinfo(host, nil, &hints, &list) == 0 else { return false }
+        let error = getaddrinfo(host, nil, &hints, &list)
+        guard error == 0 else { return answer(error: error) }
         defer { freeaddrinfo(list) }
         var next = list
         while let a = next {
             let raw = UnsafeRawPointer(a.pointee.ai_addr!)
             switch a.pointee.ai_family {
-            case AF_INET: if IPAddress(bytes: withUnsafeBytes(of: raw.load(as: sockaddr_in.self).sin_addr) { Array($0) }).isLocal { return true }
-            case AF_INET6: if IPAddress(bytes: withUnsafeBytes(of: raw.load(as: sockaddr_in6.self).sin6_addr) { Array($0) }).isLocal { return true }
+            case AF_INET: if IPAddress(bytes: withUnsafeBytes(of: raw.load(as: sockaddr_in.self).sin_addr) { Array($0) }).isLocal { return .local }
+            case AF_INET6: if IPAddress(bytes: withUnsafeBytes(of: raw.load(as: sockaddr_in6.self).sin6_addr) { Array($0) }).isLocal { return .local }
             default: break
             }
             next = a.pointee.ai_next
         }
-        return false
+        return .open
     }
 }
 

@@ -76,9 +76,11 @@ enum PageScript {
   const SEL = 'a[href],area[href],button,input:not([type=hidden]),select,textarea,summary,[role=button],[role=link],[role=menuitem],[role=menuitemradio],[role=menuitemcheckbox],[role=tab],[role=checkbox],[role=radio],[role=switch],[role=combobox],[role=option],[role=textbox],[role=searchbox],[contenteditable=""],[contenteditable=true],[contenteditable=plaintext-only],[onclick],[tabindex]:not([tabindex="-1"])';
   const up = n => n.assignedSlot || n.parentNode || n.host || null;
   const within = (n, el) => { for (; n; n = up(n)) if (n === el) return true; return false; };
-  const clean = s => String(s || '').replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\u{e0000}-\u{e007f}]/gu, m => /\s/.test(m) ? ' ' : '')
-    // Page text must not be able to look like one of our element refs.
-    .replace(/\[(?=s\d+e\d)/g, '(');
+  const clean = s => String(s || '').replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\u{e0000}-\u{e007f}]/gu, m => /\s/.test(m) ? ' ' : '');
+  // Page text must not be able to look like one of our element refs or frame markers. This has to see the
+  // finished line, since a page can spread either over several elements. Our own brackets are \u0001 until
+  // then, which clean() never lets through from a page.
+  const honest = s => s.replace(/[\[［](?=\s*s\s*\d+\s*e\s*\d)/gi, '(').replace(/^(?=[-\u2010-\u2015\u2212](\s*[-\u2010-\u2015\u2212]){2})/, '\\').replace(/\u0001/g, '[');
   const short = (s, n = 100) => { s = clean(s).replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
   const onPage = r => r.width >= 2 && r.height >= 2 && r.right + scrollX > 0 && r.bottom + scrollY > 0;
   const clipped = (cs, r) => /^rect\((0|1)px[, ]+(0|1)px[, ]+(0|1)px[, ]+(0|1)px\)$/.test(cs.clip) || /^inset\((50|100)%/.test(cs.clipPath)
@@ -137,8 +139,8 @@ enum PageScript {
     let n = start, count = 0, size = 0, cur = '', truncated = false;
     const parts = [], styles = new Map();
     const css = el => { let s = styles.get(el); if (!s) styles.set(el, s = getComputedStyle(el)); return s; };
-    const flush = () => { const s = cur.replace(/\s+/g, ' ').trim(); cur = ''; if (s && !/^[-|#\s]+$/.test(s)) { parts.push(s); size += s.length + 1; } };
-    const put = el => { const id = prefix + 'e' + ++n; refs.set(id, { el, print: print(el) }); const name = nameOf(el); return `[${id}] ${roleOf(el)}${name ? ' "' + name.replace(/"/g, "'") + '"' : ''}${stateOf(el, mask)}`; };
+    const flush = () => { const s = honest(cur.replace(/\s+/g, ' ').trim()); cur = ''; if (s && !/^[-|#\s]+$/.test(s)) { parts.push(s); size += s.length + 1; } };
+    const put = el => { const id = prefix + 'e' + ++n; refs.set(id, { el, print: print(el) }); const name = nameOf(el); return `\u0001${id}] ${roleOf(el)}${name ? ' "' + name.replace(/"/g, "'") + '"' : ''}${stateOf(el, mask)}`; };
     const camouflaged = el => {
       const c = css(el).webkitTextFillColor || css(el).color;
       if (/^rgba\(.*, 0(\.0\d*)?\)$/.test(c)) return !/text/.test(css(el).webkitBackgroundClip || css(el).backgroundClip || '');
@@ -306,6 +308,8 @@ enum PageScript {
       if (/^I?FRAME$/.test(el.tagName)) return { inFrame: true };
       const c = chain(el, el);
       if (f && isField(el) && el.tagName !== 'TEXTAREA' && !isEditable(el)) { const b = [...f.elements].find(submitsForm); c.push(b ? facts(b) : { ...facts(f), submits: true, tag: 'form' }); }
+      // Enter in a larger box often sends too, in chats and comment forms.
+      else if (f && isField(el) && el.tagName !== 'SELECT') { const b = [...f.elements].find(submitsForm); if (b) c.push(facts(b)); }
       return { private: isPrivate(el), field: isField(el), hasFocus: document.hasFocus(), chain: c };
     },
     scroll: () => { const d = document.scrollingElement || document.documentElement; return { top: Math.round(scrollY), height: d ? d.scrollHeight : 0, view: innerHeight }; },

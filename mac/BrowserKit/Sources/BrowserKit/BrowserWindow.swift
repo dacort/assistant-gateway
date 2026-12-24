@@ -11,7 +11,11 @@ final class BrowserWindow: NSWindow, NSWindowDelegate {
     var onGiveBack: (() -> Void)?
     var onPickTab: ((String) -> Void)?
     private(set) var parked = true
+    var shownHost: String { host.stringValue }
+    var shownAddress: String { address.stringValue }
+    var pickable: [String] { picker.itemArray.compactMap { $0.representedObject as? String } }
 
+    private let host = NSTextField(labelWithString: "")
     private let address = NSTextField(labelWithString: "")
     private let reason = NSTextField(labelWithString: "")
     private let picker = NSPopUpButton(frame: .zero, pullsDown: false)
@@ -47,18 +51,25 @@ final class BrowserWindow: NSWindow, NSWindowDelegate {
         let back = NSButton(title: "Give it back", target: self, action: #selector(giveBack))
         back.bezelStyle = .push
         back.setAccessibilityHelp("Hides this window and lets the assistant continue")
-        address.lineBreakMode = .byTruncatingMiddle
+        // The end of a host says who runs the site, so that part always stays visible.
+        host.lineBreakMode = .byTruncatingHead
+        host.font = .boldSystemFont(ofSize: NSFont.systemFontSize)
+        host.isSelectable = true
+        address.lineBreakMode = .byTruncatingTail
         address.textColor = .secondaryLabelColor
         address.isSelectable = true
         reason.lineBreakMode = .byTruncatingTail
-        reason.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
         picker.target = self
         picker.action = #selector(pickTab)
-        let texts = NSStackView(views: [reason, address])
+        let place = NSStackView(views: [host, address])
+        place.alignment = .firstBaseline
+        place.spacing = 8
+        let texts = NSStackView(views: [reason, place])
         texts.orientation = .vertical
         texts.alignment = .leading
         texts.spacing = 1
         for v in [address, reason] { v.setContentCompressionResistancePriority(.defaultLow, for: .horizontal) }
+        host.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
         texts.setHuggingPriority(.defaultLow, for: .horizontal)
         picker.widthAnchor.constraint(lessThanOrEqualToConstant: 240).isActive = true
         let bar = NSStackView(views: [texts, picker, back])
@@ -88,7 +99,12 @@ final class BrowserWindow: NSWindow, NSWindowDelegate {
     }
 
     func update(url: URL?, tabs: [(id: String, title: String)], active: String?) {
-        address.stringValue = url?.absoluteString ?? ""
+        var full = url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }
+        // "https://bank.example@evil.example" would show another site's name.
+        full?.user = nil; full?.password = nil
+        host.stringValue = url?.host() ?? (url == nil ? "No page yet" : "")
+        host.toolTip = host.stringValue
+        address.stringValue = full?.string ?? ""
         picker.isHidden = tabs.count < 2
         picker.removeAllItems()
         for t in tabs {
