@@ -28,10 +28,10 @@ import Testing
     }
 
     @Test func snippetSurroundsTheMatch() throws {
-        let text = String(repeating: "before ", count: 40) + "tomatoes\n" + String(repeating: "after ", count: 40)
+        let text = String(repeating: "before ", count: 80) + "tomatoes\n" + String(repeating: "after ", count: 80)
         let snippet = try #require(NotesModule.snippet(of: text, around: ["tomatoes"]))
         #expect(snippet.visible.contains("tomatoes after") && snippet.visible.count == 160)
-        #expect(snippet.before > 200 && snippet.after == NotesModule.context)
+        #expect(snippet.before == NotesModule.context && snippet.after == NotesModule.context)
         #expect(NotesModule.snippet(of: "short", around: ["absent"])?.visible == "short")
     }
 
