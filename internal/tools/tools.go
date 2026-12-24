@@ -34,6 +34,7 @@ type Deps struct {
 	Approvals *approval.Store
 	PublicURL string
 
+	guard guard
 	names map[string]bool // every tool registered through add
 }
 
@@ -127,6 +128,13 @@ func addAnnotated[In any](s *mcp.Server, d *Deps, name, desc string, ann *mcp.To
 		}
 
 		raw, err := h(ctx, c, in)
+		var ask *needsUser
+		if errors.As(err, &ask) {
+			r, created := d.Approvals.Open(ask.Request)
+			e.Decision, e.Reason = "approval_required", r.Rule+": "+r.Site+" (request "+r.ID+")"
+			record()
+			return d.askApproval(req, c, r, created)
+		}
 		var fromMac *mac.ToolError
 		if errors.As(err, &fromMac) {
 			// The Mac's wording gets the same masking as its results.
@@ -173,6 +181,7 @@ func addAnnotated[In any](s *mcp.Server, d *Deps, name, desc string, ann *mcp.To
 			record()
 			return nil, nil, errors.New("internal error applying policy")
 		}
+		d.guard.saw(c, name, cleaned)
 		fit := policy.Fit(cleaned, c.Profile.MaxBytes(name))
 		noteWithheld(cleaned, rep)
 		b, _ := json.Marshal(cleaned)

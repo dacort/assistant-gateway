@@ -14,7 +14,7 @@
 
 {{with .GitHub}}{{if .NeedsReconnect}}<div class="alert warn">{{template "i-alert"}}<span class="grow"><b>Reconnect GitHub.</b> GitHub stopped accepting the gateway's access, so assistants can't read your repos until you connect it again.</span><a class="btn" href="/account/github">Reconnect</a></div>{{end}}{{end}}
 
-{{range .Approvals}}<div class="alert warn">{{template "i-alert"}}<span class="grow"><b>{{.ClientName}} is asking for a withheld item.</b> {{.Rule}}{{with .Subject}}: {{.}}{{end}}</span><a class="btn" href="/account/approvals/{{.ID}}">Review</a></div>{{end}}
+{{range .Approvals}}<div class="alert warn">{{template "i-alert"}}<span class="grow">{{if .Site}}<b>{{.ClientName}} wants to use {{.Site}}</b> in the browser on your Mac.{{else}}<b>{{.ClientName}} is asking for a withheld item.</b> {{.Rule}}{{with .Subject}}: {{.}}{{end}}{{end}}</span><a class="btn" href="/account/approvals/{{.ID}}">Review</a></div>{{end}}
 
 <div class="cols">
 <section class="panel">
@@ -62,6 +62,15 @@
   {{if not .Macs}}<tr><td class="empty">Add a Mac to let assistants search its notes.</td></tr>{{end}}
   </table></div>
 </section>
+{{if .Sites}}
+<section class="panel">
+  <div class="panel-h"><h2>Allowed sites</h2></div>
+  <p class="panel-note sub">Your assistants can use these in the browser on your Mac without asking you.</p>
+  <div class="wrap"><table class="list">
+  {{range .Sites}}<tr><td><b>{{.}}</b></td>
+  <td class="acts"><form method="post" action="/account/sites/remove"><input type="hidden" name="site" value="{{.}}"><button class="btn sm" aria-label="Remove {{.}}">Remove</button></form></td></tr>{{end}}
+  </table></div>
+</section>{{end}}
 </div>
 {{end}}{{end}}
 {{define "total-calls"}}{{$n := 0}}{{range .}}{{$n = add $n .Calls}}{{end}}{{$n}}{{end}}

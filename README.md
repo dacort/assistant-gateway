@@ -294,7 +294,7 @@ run `docker compose restart`.
 
 **Data.** Everything is in five SQLite files in the data directory: `login.db` (people,
 passkeys, sessions), `gateway.db` (assistants and their tokens), `connections.db`
-(encrypted Google and GitHub tokens), `macs.db` (paired Macs, keys hashed) and
+(encrypted Google and GitHub tokens), `macs.db` (paired Macs, keys hashed, and sites you allowed) and
 `audit.db` (the call log). Back up the directory
 and your encryption key together. On Fly.io, volume snapshots are taken daily.
 

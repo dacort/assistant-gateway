@@ -188,6 +188,11 @@ fly deploy                      # or merge to main; CI deploys when FLY_APP is s
   websites (adding to a cart, say) once the user turns it on in the Mac app. Signing in,
   buying, sending, posting, deleting, transferring and booking are the user's, by handoff
   (`mac/BrowserKit` refuses them; telling them apart is best effort).
+- The browser could carry private data out in an address or typed text. `tools/browserguard.go`
+  asks the user (reusing `internal/approval`) only when an assistant that read something private in
+  the last 24 hours writes an address or text for a site outside `knownsites.txt` and the user's own
+  list, or opens a link from mail or an invitation. Clicks aren't checked, since the page wrote them.
+  Sites that let one visitor collect what another sends don't belong in `knownsites.txt`.
 - Audit rows can't be deleted, so arguments that can hold secrets implement `forAudit`
   (`tools.go`): typed text is logged as a length, addresses without query or fragment.
 - GitHub `read_file` is named `read_repo_file` so Drive's `read_file` (V2) can keep its name.

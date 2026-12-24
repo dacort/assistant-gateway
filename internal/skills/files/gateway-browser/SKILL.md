@@ -40,6 +40,17 @@ Sign-in and payment pages bring the window forward by themselves. Otherwise call
 2. Stop and wait for them to say they're done. Don't poll.
 3. Call `browser_status()`. Once it is `ready`, take a new snapshot.
 
+## When a site needs the user's OK
+
+`browser_open` and `browser_type` can come back with an `approval` link instead
+of a result. That happens with an address or text you wrote yourself for a site
+that isn't widely used, and with links from mail or invitations. Give the user the
+link and say which site and why. If another source would do, use that instead.
+Clicking links on a page never needs this, so prefer it to writing addresses.
+Never put the user's private information in an address.
+
+## What the browser refuses
+
 Don't look for another way to do something the browser refused, and never ask
 the user to tell you a password or code. If a site shows a check for robots,
 hand over; don't try to get past it.

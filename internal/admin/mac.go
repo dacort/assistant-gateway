@@ -55,3 +55,11 @@ func (a *Admin) macRemove(w http.ResponseWriter, r *http.Request) {
 	}
 	http.Redirect(w, r, "/account", http.StatusSeeOther)
 }
+
+func (a *Admin) siteRemove(w http.ResponseWriter, r *http.Request) {
+	if err := a.Macs.Store.ForgetSite(login.UserFrom(r.Context()).ID, r.FormValue("site")); err != nil {
+		a.renderAccount(w, r, http.StatusInternalServerError, err.Error())
+		return
+	}
+	http.Redirect(w, r, "/account", http.StatusSeeOther)
+}

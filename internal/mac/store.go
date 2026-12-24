@@ -11,6 +11,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -62,6 +63,12 @@ CREATE TABLE IF NOT EXISTS recorded_events (
   id TEXT NOT NULL,
   at INTEGER NOT NULL,
   PRIMARY KEY (mac_id, id)
+);
+CREATE TABLE IF NOT EXISTS allowed_sites (
+  user_id TEXT NOT NULL,
+  host TEXT NOT NULL,
+  added_at INTEGER NOT NULL,
+  PRIMARY KEY (user_id, host)
 );
 `
 
@@ -251,6 +258,44 @@ func (s *Store) removeUser(userID string) error {
 	if _, err := s.db.Exec(`DELETE FROM codes WHERE user_id = ?`, userID); err != nil {
 		return err
 	}
+	if _, err := s.db.Exec(`DELETE FROM allowed_sites WHERE user_id = ?`, userID); err != nil {
+		return err
+	}
 	_, err := s.db.Exec(`DELETE FROM macs WHERE user_id = ?`, userID)
 	return err
+}
+
+// AllowSite lets the user's assistants use a site in the browser without
+// asking again. It covers the site's subdomains.
+func (s *Store) AllowSite(userID, host string) error {
+	_, err := s.db.Exec(`INSERT OR IGNORE INTO allowed_sites (user_id, host, added_at) VALUES (?, ?, ?)`,
+		userID, strings.TrimPrefix(host, "www."), s.now().Unix())
+	return err
+}
+
+func (s *Store) ForgetSite(userID, host string) error {
+	_, err := s.db.Exec(`DELETE FROM allowed_sites WHERE user_id = ? AND host = ?`, userID, host)
+	return err
+}
+
+func (s *Store) Sites(userID string) ([]string, error) {
+	rows, err := s.db.Query(`SELECT host FROM allowed_sites WHERE user_id = ? ORDER BY host`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var h string
+		if err := rows.Scan(&h); err != nil {
+			return nil, err
+		}
+		out = append(out, h)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) SiteAllowed(userID, host string) (bool, error) {
+	sites, err := s.Sites(userID)
+	return slices.ContainsFunc(sites, func(h string) bool { return host == h || strings.HasSuffix(host, "."+h) }), err
 }

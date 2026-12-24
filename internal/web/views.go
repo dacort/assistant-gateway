@@ -110,6 +110,7 @@ type AccountView struct {
 	GoogleAccounts   []GoogleAccount
 	GitHub           GitHubStatus
 	Macs             []Mac
+	Sites            []string // allowed in the agent's browser; POST site to /account/sites/remove
 	Approvals        []PendingApproval
 	Assistants       []Assistant
 	MCPURL           string // the URL to add to an assistant
@@ -221,6 +222,7 @@ type PendingApproval struct {
 	ClientName string
 	Rule       string
 	Subject    string
+	Site       string // set when it asks to use a website, not to release an item
 }
 
 type Assistant struct {
@@ -314,6 +316,8 @@ type ApprovalView struct {
 	Summary    map[string]string
 	Status     string // pending | approved | denied | expired
 	Grant      string // how long an approval lasts
+	Site       string // the website it asks to use; "" for a withheld item
+	Remember   bool   // Site may be allowed from now on (POST decision=always)
 }
 
 // "consent": an assistant asking to connect. Locked like "approval".
