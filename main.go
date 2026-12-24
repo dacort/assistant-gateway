@@ -147,7 +147,15 @@ func run(log *slog.Logger) error {
 		adopt(owner)
 	}
 	signin.OnOwnerCreated = adopt
+	approvals, err := approval.Open(filepath.Join(dataDir, "approvals.db"))
+	if err != nil {
+		return err
+	}
+	defer approvals.Close()
 	signin.OnRemoveUser = func(id string) {
+		if err := approvals.DeleteUser(id); err != nil {
+			log.Error("cannot delete removed user's approvals", "err", err, "user", id)
+		}
 		if conns != nil {
 			if err := conns.DeleteUser(id); err != nil {
 				log.Error("cannot delete removed user's connections", "err", err, "user", id)
@@ -167,11 +175,6 @@ func run(log *slog.Logger) error {
 			Instructions: "Read-only access to the signed-in user's mail, calendar and GitHub, filtered by policy. Every call is logged. The user may have several Google accounts connected; whoami lists them, and mail and calendar tools take an optional account.\n\n" + catalog.Instructions(),
 			Capabilities: skills.Capabilities(),
 		})
-	approvals, err := approval.Open(filepath.Join(dataDir, "approvals.db"))
-	if err != nil {
-		return err
-	}
-	defer approvals.Close()
 	deps := &tools.Deps{Policy: pol, Audit: auditLog, Google: gclient, GitHub: gh, Logger: log, Approvals: approvals, PublicURL: publicURL}
 	tools.Register(server, deps)
 	catalog.Register(server)

@@ -1,7 +1,10 @@
 package approval
 
 import (
+	"bytes"
+	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 )
@@ -152,5 +155,69 @@ func TestSurvivesRestart(t *testing.T) {
 	var n int
 	if err := s2.db.QueryRow(`SELECT COUNT(*) FROM approvals WHERE id = ?`, stale.ID).Scan(&n); err != nil || n != 0 {
 		t.Fatalf("expired request kept on disk: %d %v", n, err)
+	}
+}
+
+// Expired rows are deleted by the background sweep, not only when a new
+// request opens, and secure_delete leaves no readable copy in the file.
+func TestExpiredRowsAreScrubbed(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "approvals.db")
+	var mu sync.Mutex
+	now := time.Now()
+	clockNow := func() time.Time { mu.Lock(); defer mu.Unlock(); return now }
+
+	s, err := open(path, clockNow, 10*time.Millisecond)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const subject = "Your sign-in code 482913"
+	if _, _, err := s.Open(Request{UserID: "alice", ClientID: "c1", Item: "me@x:t1",
+		Summary: map[string]string{"subject": subject}}); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	now = now.Add(PendingTTL + time.Second)
+	mu.Unlock()
+
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		var n int
+		if err := s.db.QueryRow(`SELECT COUNT(*) FROM approvals`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if n == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("expired row still stored after the sweep interval (%d rows)", n)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{path, path + "-wal"} {
+		b, err := os.ReadFile(f)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bytes.Contains(b, []byte(subject)) {
+			t.Fatalf("%s still holds the expired request's subject", filepath.Base(f))
+		}
+	}
+}
+
+func TestDeleteUser(t *testing.T) {
+	s := NewStore()
+	s.Open(Request{UserID: "alice", ClientID: "c1", Item: "a"})
+	s.Open(Request{UserID: "bob", ClientID: "c2", Item: "b"})
+	if err := s.DeleteUser("alice"); err != nil {
+		t.Fatal(err)
+	}
+	if got := pending(t, s); len(got) != 1 || got[0].UserID != "bob" {
+		t.Fatalf("after removing alice: %v", got)
 	}
 }

@@ -5,8 +5,8 @@
 //
 // Requests are kept in SQLite (approvals.db in the data directory), so a
 // pending request or a grant survives a deploy or Fly stopping the idle
-// machine. Rows are deleted once they expire, so withheld items' subjects
-// and senders don't linger on disk.
+// machine. Expired rows are deleted every SweepEvery, and the file uses
+// secure_delete, so withheld items' subjects and senders don't linger on disk.
 package approval
 
 import (
@@ -37,6 +37,8 @@ const (
 	// page through a long message. A read doesn't use the grant up: paging
 	// and client retries are separate calls for the same item.
 	GrantTTL = 10 * time.Minute
+	// SweepEvery is how often expired rows are deleted.
+	SweepEvery = time.Minute
 )
 
 type Request struct {
@@ -93,21 +95,43 @@ type Store struct {
 	// retry finds the decision in the database.
 	mu    sync.Mutex
 	hooks map[string][]func(Status)
+
+	stop     chan struct{}
+	stopOnce sync.Once
 }
 
-// Open opens (or creates) the approvals database at path and drops rows
-// that expired while the gateway was down.
-func Open(path string) (*Store, error) {
-	db, err := sqlitedb.Open(path, schema)
+// Open opens (or creates) the approvals database at path, drops rows that
+// expired while the gateway was down, and keeps deleting expired rows every
+// SweepEvery until Close.
+func Open(path string) (*Store, error) { return open(path, time.Now, SweepEvery) }
+
+func open(path string, now func() time.Time, every time.Duration) (*Store, error) {
+	// secure_delete overwrites deleted rows, so an expired request's subject
+	// isn't left readable in free pages.
+	db, err := sqlitedb.Open(path+"?_pragma=secure_delete(on)", schema)
 	if err != nil {
 		return nil, err
 	}
-	s := &Store{db: db, now: time.Now, hooks: map[string][]func(Status){}}
+	s := &Store{db: db, now: now, hooks: map[string][]func(Status){}, stop: make(chan struct{})}
 	if err := s.sweep(); err != nil {
 		db.Close()
 		return nil, err
 	}
+	go s.sweepLoop(every)
 	return s, nil
+}
+
+func (s *Store) sweepLoop(every time.Duration) {
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		select {
+		case <-s.stop:
+			return
+		case <-t.C:
+			_ = s.sweep() // the next tick retries; reads filter by expiry anyway
+		}
+	}
 }
 
 // NewStore returns a store in an in-memory database, for tests.
@@ -119,7 +143,10 @@ func NewStore() *Store {
 	return s
 }
 
-func (s *Store) Close() error { return s.db.Close() }
+func (s *Store) Close() error {
+	s.stopOnce.Do(func() { close(s.stop) })
+	return s.db.Close()
+}
 
 var ErrNotFound = errors.New("approval request not found or expired")
 
@@ -195,6 +222,13 @@ func (s *Store) Open(r Request) (out Request, created bool, err error) {
 	// A request for this client and item is already waiting.
 	out, err = scan(s.db.QueryRow(`SELECT `+cols+` FROM approvals
 	  WHERE client_id = ? AND item = ? AND status = 'pending'`, r.ClientID, r.Item))
+	if errors.Is(err, sql.ErrNoRows) {
+		// It was decided between the insert and this read.
+		if cur, ok, err := s.Current(r.ClientID, r.Item); err != nil || ok {
+			return cur, false, err
+		}
+		return Request{}, false, ErrNotFound
+	}
 	return out, false, err
 }
 
@@ -208,11 +242,13 @@ func nonNil[V any](m map[string]V) map[string]V {
 // OnDecide registers f to run once the owner decides, e.g. to tell an MCP
 // client its URL elicitation is complete.
 func (s *Store) OnDecide(id string, f func(Status)) {
+	// Held across the check and the append, and in Decide across the update
+	// and taking the hooks, so a decision can't slip in between.
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if r, err := s.Get(id); err != nil || r.Status != Pending {
 		return
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.hooks[id] = append(s.hooks[id], f)
 }
 
@@ -240,22 +276,29 @@ func (s *Store) Decide(id string, approve bool) (Request, error) {
 	now := s.now()
 	// A denial also stands for GrantTTL so a looping client can't
 	// immediately reopen the question.
+	s.mu.Lock()
 	res, err := s.db.Exec(`UPDATE approvals SET status = ?, decided_at = ?, expires_at = ?
 	  WHERE id = ? AND status = 'pending' AND expires_at > ?`, string(st), ms(now), ms(now.Add(GrantTTL)), id, ms(now))
+	var n int64
+	if err == nil {
+		n, _ = res.RowsAffected()
+	}
+	var hooks []func(Status)
+	if n == 1 {
+		hooks = s.hooks[id]
+		delete(s.hooks, id)
+	}
+	s.mu.Unlock()
 	if err != nil {
 		return Request{}, err
 	}
-	if n, _ := res.RowsAffected(); n != 1 {
+	if n != 1 {
 		// Decided or expired between the read and the write.
 		if r, err := s.Get(id); err == nil {
 			return r, errors.New("already " + string(r.Status))
 		}
 		return Request{}, ErrNotFound
 	}
-	s.mu.Lock()
-	hooks := s.hooks[id]
-	delete(s.hooks, id)
-	s.mu.Unlock()
 	out, err := s.Get(id)
 	if err != nil {
 		return Request{}, err
@@ -269,6 +312,12 @@ func (s *Store) Decide(id string, approve bool) (Request, error) {
 // Use counts one read released under an approval.
 func (s *Store) Use(id string) error {
 	_, err := s.db.Exec(`UPDATE approvals SET uses = uses + 1, last_used_at = ? WHERE id = ?`, ms(s.now()), id)
+	return err
+}
+
+// DeleteUser removes a removed user's requests and grants.
+func (s *Store) DeleteUser(userID string) error {
+	_, err := s.db.Exec(`DELETE FROM approvals WHERE user_id = ?`, userID)
 	return err
 }
 

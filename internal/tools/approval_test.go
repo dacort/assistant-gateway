@@ -296,3 +296,11 @@ func TestApprovalMultiRoundTrip(t *testing.T) {
 		checkReleased(t, out)
 	})
 }
+
+func TestStillLiftable(t *testing.T) {
+	got := stillLiftable(map[string]bool{"sign_in_code": true, "token_links": true},
+		map[string]bool{"sign_in_code": true})
+	if len(got) != 1 || !got["sign_in_code"] {
+		t.Fatalf("a rule no longer approvable must stay applied: %v", got)
+	}
+}

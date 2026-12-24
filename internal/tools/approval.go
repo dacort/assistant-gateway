@@ -93,3 +93,15 @@ func elicitationModes(caps *mcp.ClientCapabilities) []string {
 	}
 	return modes
 }
+
+// stillLiftable keeps the rules a grant lifts that the current policy would
+// still lift for the same withheld rule.
+func stillLiftable(granted, now map[string]bool) map[string]bool {
+	out := map[string]bool{}
+	for k, v := range granted {
+		if v && now[k] {
+			out[k] = true
+		}
+	}
+	return out
+}

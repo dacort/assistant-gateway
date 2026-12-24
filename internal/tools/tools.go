@@ -125,10 +125,12 @@ func add[In any](s *mcp.Server, d *Deps, name, desc string, h handler[In]) {
 					record()
 					return nil, nil, errors.New("internal error checking approvals")
 				case ok && cur.Status == approval.Approved:
-					cleaned, rep, err = c.Profile.Apply(raw, maxItems, cur.Lift)
+					// A grant can outlive a deploy now, so lift only what
+					// today's policy still allows for this rule.
+					cleaned, rep, err = c.Profile.Apply(raw, maxItems, stillLiftable(cur.Lift, c.Profile.Lift(rep.RootDropped)))
 					released = cur.ID
 					if uerr := d.Approvals.Use(cur.ID); uerr != nil {
-						d.Logger.Info("approval use not counted", "err", uerr, "approval", cur.ID)
+						d.Logger.Warn("approval use not counted", "err", uerr, "approval", cur.ID)
 					}
 				case ok && cur.Status == approval.Denied:
 					cleaned["reason"] = "the owner declined to release this item; don't ask again"

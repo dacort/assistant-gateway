@@ -178,10 +178,10 @@ func (a *Admin) renderAccount(w http.ResponseWriter, r *http.Request, status int
 	}
 	v := web.AccountView{Assistants: asst, MCPURL: a.MCPURL, AuditPath: "/account/audit", RevokePath: "/account/clients/revoke",
 		GoogleConfigured: a.Google != nil}
+	// The page still works if the approvals store doesn't.
 	pending, err := a.pending(me)
-	if err != nil {
-		http.Error(w, err.Error(), 500)
-		return
+	if err != nil && errMsg == "" {
+		errMsg = "approvals: " + err.Error()
 	}
 	for _, p := range pending {
 		v.Approvals = append(v.Approvals, web.PendingApproval{ID: p.ID, ClientName: p.ClientName, Rule: p.Rule, Subject: p.Summary["subject"]})
