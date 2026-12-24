@@ -8,8 +8,11 @@ struct BrowserModule: HelperModule {
     let name = "Browser"
     let tools = AgentBrowser.toolNames
     let browser: AgentBrowser
+    /// Hears who is calling, since the browser's events only have the ID.
+    let onCaller: @MainActor @Sendable (Caller) -> Void
 
     func call(_ tool: String, args: Data, caller: Caller) async throws -> Data {
+        await onCaller(caller)
         do { return try await browser.call(tool, args: args, client: caller.clientID) } catch let error as BrowserToolError {
             throw ToolError(code: error.code, message: error.message)
         }

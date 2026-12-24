@@ -43,6 +43,8 @@ final class AppModel {
     @ObservationIgnored private var browser: AgentBrowser?
     @ObservationIgnored private let alert = HandoffAlert()
     @ObservationIgnored private var events = EventQueue()
+    /// Names of the assistants that used the browser, by client ID.
+    @ObservationIgnored private var assistants: [String: String] = [:]
     @ObservationIgnored private var sending = false
     @ObservationIgnored private let network = NWPathMonitor()
     private let defaults = UserDefaults.standard
@@ -177,7 +179,9 @@ final class AppModel {
             alert.clear()
         case .visit, .blocked: break
         }
-        events.add(HelperEvent(time: event.time, kind: event.kind.rawValue, detail: event.detail))
+        var detail = event.detail
+        if let client = event.client, !client.isEmpty { detail["assistant"] = assistants[client] ?? client }
+        events.add(HelperEvent(time: event.time, kind: event.kind.rawValue, detail: detail))
         sendEvents()
     }
 
@@ -212,7 +216,7 @@ final class AppModel {
     private var modules: [any HelperModule] {
         var on: [any HelperModule] = []
         if notesOn, !sharedFolders.isEmpty, let notesFolder { on.append(NotesModule(root: notesFolder, included: sharedFolders)) }
-        if browserOn, let browser { on.append(BrowserModule(browser: browser)) }
+        if browserOn, let browser { on.append(BrowserModule(browser: browser) { [weak self] in self?.assistants[$0.clientID] = $0.name }) }
         return on
     }
 
