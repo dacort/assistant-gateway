@@ -55,21 +55,20 @@ func onMac(ctx context.Context, d *Deps, c caller, tool string, args any) (map[s
 	return d.Macs.Call(ctx, c.UserID, mac.Caller{ClientID: c.ClientID, Name: c.ClientName}, tool, args)
 }
 
-// paged hands a note's text to policy with the text the Mac sent around the
-// page, so masking sees across page boundaries.
-func paged(note map[string]any) map[string]any {
-	text, ok := note["text"].(string)
+// paged hands part of a note to policy with the text the Mac sent around
+// it, so masking sees past where it was cut.
+func paged(note map[string]any, field string) {
+	text, ok := note[field].(string)
 	if !ok {
-		return note
+		return
 	}
 	count := func(k string) int {
 		n, _ := note[k].(float64)
 		return int(min(max(n, 0), float64(len(text))))
 	}
-	note["text"] = policy.Window{Text: text, Before: count("before"), After: count("after")}
+	note[field] = policy.Window{Text: text, Before: count("before"), After: count("after")}
 	delete(note, "before")
 	delete(note, "after")
-	return note
 }
 
 func (macConnector) register(s *mcp.Server, d *Deps) {
@@ -79,7 +78,17 @@ func (macConnector) register(s *mcp.Server, d *Deps) {
 	add(s, d, "search_notes", "Search Apple Notes on the user's Mac, newest change first. Returns titles, folders and a short snippet; use read_note for the text.",
 		func(ctx context.Context, c caller, in searchNotesIn) (any, error) {
 			in.Limit = c.Profile.Limit("search_notes", in.Limit, 10)
-			return onMac(ctx, d, c, "search_notes", in)
+			res, err := onMac(ctx, d, c, "search_notes", in)
+			if err != nil {
+				return nil, err
+			}
+			items, _ := res["items"].([]any)
+			for _, it := range items {
+				if note, ok := it.(map[string]any); ok {
+					paged(note, "snippet")
+				}
+			}
+			return res, nil
 		})
 	add(s, d, "read_note", "Read one Apple note as text, with checklists as [ ] and [x]. Attachments are listed by name only.",
 		func(ctx context.Context, c caller, in readNoteIn) (any, error) {
@@ -88,6 +97,7 @@ func (macConnector) register(s *mcp.Server, d *Deps) {
 			if err != nil {
 				return nil, err
 			}
-			return paged(res), nil
+			paged(res, "text")
+			return res, nil
 		})
 }

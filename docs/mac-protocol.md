@@ -42,7 +42,7 @@ sends a call twice.
 
 `read_note` pages by code point. Its result has `text`, plus `before` and `after`: how many
 code points at each end of `text` lie outside the page asked for. Send a few hundred of each
-where there are any. The gateway masks the whole text and then trims it, so a page boundary
+where there are any. A `snippet` from `search_notes` can carry the same two counts. The gateway masks the whole text and then trims it, so a page boundary
 can't cut a card number in two and hide it from the policy. Keep the page itself within
 about 20 KB of JSON: over the tool's budget, the gateway shortens it.
 
