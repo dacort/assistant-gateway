@@ -8,17 +8,24 @@ public struct NotesModule: HelperModule {
     public let tools = ["search_notes", "read_note"]
 
     private let store: Store
-    private let excluded: Set<String>
+    private let included: Set<String>
 
     /// - Parameters:
     ///   - root: The Notes folder, with access already granted.
-    ///   - excluded: IDs of folders to leave out, subfolders included.
-    public init(root: URL, excluded: Set<String>) {
+    ///   - included: IDs of the folders to share. A folder inside one of them
+    ///     isn't shared unless it's listed too, so new folders stay private.
+    public init(root: URL, included: Set<String>) {
         store = Store(root: root)
-        self.excluded = excluded
+        self.included = included
     }
 
     static let pageSize = 12_000
+    /// Size of a page as JSON. Over the gateway's budget it would cut the
+    /// page short and the rest would be lost, so stay well below.
+    static let pageBytes = 20_000
+    /// Text sent from around a page or snippet, so the gateway can mask a
+    /// number that was cut in two. It removes the extra before anyone sees it.
+    static let context = 300
     static let searchTime = Duration.seconds(20)
 
     struct SearchArgs: Decodable {
@@ -38,6 +45,8 @@ public struct NotesModule: HelperModule {
         let folder: String?
         let modified: Date?
         let snippet: String?
+        var before: Int?
+        var after: Int?
     }
 
     struct Results: Encodable {
@@ -51,6 +60,7 @@ public struct NotesModule: HelperModule {
         let folder: String?
         let created, modified: Date?
         let text: String
+        let before, after: Int
         let chars: Int
         let nextOffset: Int?
         let attachments: [String]?
@@ -124,14 +134,9 @@ public struct NotesModule: HelperModule {
         return chain
     }
 
-    /// Folders the user shares: not deleted, and not in an excluded folder.
+    /// Folders the user shares, unless they've since been deleted.
     private func shared() async throws -> [Folder] {
-        let all = try await store.folders()
-        let parents = Self.parents(all)
-        return all.filter { folder in
-            !folder.isRecentlyDeleted
-                && excluded.isDisjoint(with: Self.ancestry(folder.id.description, parents: parents))
-        }
+        try await store.folders().filter { !$0.isRecentlyDeleted && included.contains($0.id.description) }
     }
 
     // MARK: Search
@@ -166,16 +171,17 @@ public struct NotesModule: HelperModule {
                 Note.FetchRequest(
                     query: lead, folderIDs: Set(folders.map(\.id)), limit: limit - items.count, scanLimit: 300, cursor: cursor))
             for note in page.notes where !note.isLocked {
-                var snippet = note.snippet
+                var snippet = note.snippet.map { Excerpt(text: $0, before: 0, after: 0) }
                 if !words.isEmpty {
                     let text = (try? await store.content(for: note.id).plainText()) ?? note.snippet ?? ""
                     guard Self.contains(words, in: note.title + "\n" + text) else { continue }
-                    snippet = Self.snippet(of: text, around: words) ?? note.snippet
+                    snippet = Self.snippet(of: text, around: words) ?? snippet
                 }
                 items.append(
                     Summary(
                         id: note.id.description, title: note.title, folder: note.folderID.flatMap { names[$0] },
-                        modified: note.modificationDate, snippet: snippet))
+                        modified: note.modificationDate, snippet: snippet?.text,
+                        before: snippet?.before, after: snippet?.after))
             }
             cursor = page.nextCursor
         } while cursor != nil && items.count < limit && .now < deadline
@@ -197,14 +203,30 @@ public struct NotesModule: HelperModule {
         words.allSatisfy { text.range(of: $0, options: loose) != nil }
     }
 
-    /// Up to about 160 characters around the first matching word.
-    static func snippet(of text: String, around words: [String]) -> String? {
+    /// Part of a text with some of what surrounds it. `before` and `after`
+    /// count the surrounding code points, which is how the gateway counts.
+    struct Excerpt: Hashable {
+        let text: String
+        let before, after: Int
+
+        var visible: String {
+            String(String.UnicodeScalarView(text.unicodeScalars.dropFirst(before).dropLast(after)))
+        }
+    }
+
+    /// About 160 characters around the first matching word.
+    static func snippet(of text: String, around words: [String]) -> Excerpt? {
         let flat = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         guard !flat.isEmpty else { return nil }
         let hit = words.compactMap { flat.range(of: $0, options: loose)?.lowerBound }.min() ?? flat.startIndex
         let start = flat.index(hit, offsetBy: -50, limitedBy: flat.startIndex) ?? flat.startIndex
         let end = flat.index(start, offsetBy: 160, limitedBy: flat.endIndex) ?? flat.endIndex
-        return (start > flat.startIndex ? "…" : "") + flat[start..<end] + (end < flat.endIndex ? "…" : "")
+        let scalars = flat.unicodeScalars
+        let from = scalars.index(start, offsetBy: -context, limitedBy: scalars.startIndex) ?? scalars.startIndex
+        let to = scalars.index(end, offsetBy: context, limitedBy: scalars.endIndex) ?? scalars.endIndex
+        return Excerpt(
+            text: String(scalars[from..<to]), before: scalars.distance(from: from, to: start),
+            after: scalars.distance(from: end, to: to))
     }
 
     // MARK: Read
@@ -222,13 +244,35 @@ public struct NotesModule: HelperModule {
             .map { $0.fileName ?? $0.title ?? "Untitled" }
         return Reading(
             id: args.id, title: note.title, folder: folder.name, created: note.creationDate, modified: note.modificationDate,
-            text: page.text, chars: page.total, nextOffset: page.next, attachments: files.isEmpty ? nil : files)
+            text: page.excerpt.text, before: page.excerpt.before, after: page.excerpt.after, chars: page.total, nextOffset: page.next, attachments: files.isEmpty ? nil : files)
     }
 
-    static func page(_ text: String, from offset: Int) -> (text: String, total: Int, next: Int?) {
-        let total = text.count
-        let start = min(max(offset, 0), total)
-        let end = min(start + pageSize, total)
-        return (String(text.dropFirst(start).prefix(end - start)), total, end < total ? end : nil)
+    /// One page of a text. Offsets count code points, as the gateway does.
+    static func page(_ text: String, from offset: Int) -> (excerpt: Excerpt, total: Int, next: Int?) {
+        let all = Array(text.unicodeScalars)
+        let start = min(max(offset, 0), all.count)
+        var end = start
+        var bytes = 0
+        while end < all.count, end - start < pageSize {
+            bytes += jsonBytes(all[end])
+            if bytes > pageBytes { break }
+            end += 1
+        }
+        let from = max(start - context, 0)
+        let to = min(end + context, all.count)
+        let excerpt = Excerpt(
+            text: String(String.UnicodeScalarView(all[from..<to])), before: start - from, after: to - end)
+        return (excerpt, all.count, end < all.count ? end : nil)
+    }
+
+    /// What a code point costs in the gateway's JSON, which escapes more than
+    /// most: Go also escapes <, >, & and two line separators.
+    static func jsonBytes(_ scalar: Unicode.Scalar) -> Int {
+        switch scalar {
+        case "\"", "\\", "\n", "\r", "\t": 2
+        case "<", ">", "&", "\u{2028}", "\u{2029}": 6
+        case _ where scalar.value < 0x20: 6
+        default: UTF8.width(scalar)
+        }
     }
 }

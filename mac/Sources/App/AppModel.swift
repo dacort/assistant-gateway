@@ -14,19 +14,27 @@ final class AppModel {
     private(set) var folders: [(id: String, path: String)] = []
     var problem: String?
 
-    var paused: Bool { didSet { save(paused, "paused") } }
+    var paused: Bool {
+        didSet {
+            defaults.set(paused, forKey: "paused")
+            reconnect()
+        }
+    }
+    /// Off until the user has picked folders and turns it on.
     var notesOn: Bool { didSet { save(notesOn, "notesOn") } }
-    var excludedFolders: Set<String> { didSet { save(Array(excludedFolders), "excludedFolders") } }
+    /// Only these are shared, so a folder made later stays private.
+    var sharedFolders: Set<String> { didSet { save(Array(sharedFolders), "sharedFolders") } }
 
     @ObservationIgnored private var connection: Task<Void, Never>?
+    @ObservationIgnored private var client: GatewayClient?
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private let network = NWPathMonitor()
     private let defaults = UserDefaults.standard
 
     init() {
         paused = defaults.bool(forKey: "paused")
-        notesOn = defaults.object(forKey: "notesOn") as? Bool ?? true
-        excludedFolders = Set(defaults.stringArray(forKey: "excludedFolders") ?? [])
+        notesOn = defaults.bool(forKey: "notesOn")
+        sharedFolders = Set(defaults.stringArray(forKey: "sharedFolders") ?? [])
         do { pairing = try KeyStore.load() } catch { problem = error.localizedDescription }
         notesFolder = NotesAccess.saved()
         log = LogFile.load()
@@ -66,12 +74,18 @@ final class AppModel {
         } catch { problem = error.localizedDescription }
     }
 
-    /// Forgets the key here. The gateway still lists this Mac until it's
-    /// removed there too.
+    /// Forgets the key here and asks the gateway to stop accepting it.
     func unpair() {
+        guard let old = pairing else { return }
+        problem = nil
         do { try KeyStore.delete() } catch { problem = error.localizedDescription }
         pairing = nil
         reconnect()
+        Task {
+            do { try await GatewayClient.unpair(old) } catch {
+                problem = "Unpaired here, but the gateway couldn't be told. Remove this Mac on its Home page too."
+            }
+        }
     }
 
     // MARK: Notes
@@ -81,7 +95,6 @@ final class AppModel {
         do {
             guard let url = try NotesAccess.ask() else { return }
             notesFolder = url
-            notesOn = true
             loadFolders()
         } catch { problem = error.localizedDescription }
     }
@@ -90,13 +103,14 @@ final class AppModel {
         NotesAccess.forget()
         notesFolder = nil
         folders = []
-        reconnect()
+        notesOn = false
+        sharedFolders = []
     }
 
     private func loadFolders() {
         guard let notesFolder else { return }
         Task {
-            do { folders = try await NotesModule(root: notesFolder, excluded: []).folders() } catch {
+            do { folders = try await NotesModule(root: notesFolder, included: []).folders() } catch {
                 problem = "Notes can't be read: " + error.localizedDescription
             }
         }
@@ -106,20 +120,21 @@ final class AppModel {
 
     private func save(_ value: Any, _ key: String) {
         defaults.set(value, forKey: key)
-        reconnect()
+        let modules = modules
+        if let client { Task { await client.update(modules: modules) } }
     }
 
     private var modules: [any HelperModule] {
         var on: [any HelperModule] = []
-        if notesOn, let notesFolder { on.append(NotesModule(root: notesFolder, excluded: excludedFolders)) }
+        if notesOn, !sharedFolders.isEmpty, let notesFolder { on.append(NotesModule(root: notesFolder, included: sharedFolders)) }
         return on
     }
 
-    /// Drops the connection, stopping anything in progress, and connects
-    /// again with today's settings. The gateway learns what's on that way.
+    /// Drops the connection, stopping anything in progress, and starts over.
     func reconnect() {
         connection?.cancel()
         connection = nil
+        client = nil
         generation += 1
         guard let pairing, !paused else { return }
         state = .connecting
@@ -135,6 +150,7 @@ final class AppModel {
                 }
             },
             onLog: { [weak self] entry in Task { @MainActor in self?.record(entry) } })
+        self.client = client
         connection = Task { await client.run() }
     }
 
@@ -150,12 +166,15 @@ final class AppModel {
         NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
         ) { [weak self] _ in MainActor.assumeIsolated { self?.reconnect() } }
-        var first = true
+        var last: String?
         network.pathUpdateHandler = { [weak self] path in
+            // Updates also come when nothing we depend on changed, and
+            // reconnecting would cut off whatever is running.
             let usable = path.status == .satisfied
+            let route = "\(path.status) \(path.availableInterfaces.first?.name ?? "") \(path.gateways)"
             MainActor.assumeIsolated {
-                defer { first = false }
-                if !first, usable { self?.reconnect() }
+                defer { last = route }
+                if let last, last != route, usable { self?.reconnect() }
             }
         }
         network.start(queue: .main)

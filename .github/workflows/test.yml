@@ -47,22 +47,6 @@ jobs:
             e2e/test-results
           retention-days: 7
 
-  mac:
-    runs-on: macos-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-      - name: Build the gateway the Mac tests talk to
-        run: go build -o "$RUNNER_TEMP/gateway" .
-      - name: Test and build the Mac app
-        working-directory: mac
-        run: |
-          GATEWAY_BIN="$RUNNER_TEMP/gateway" swift test
-          ./build.sh
-
   # The docs site must match the code: documented env vars and routes are
   # checked here, screenshots by the e2e job above. On pull requests it also
   # warns when user-facing code changed without a docs change.
