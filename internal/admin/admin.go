@@ -21,6 +21,7 @@ import (
 	"github.com/dacort/assistant-gateway/internal/github"
 	"github.com/dacort/assistant-gateway/internal/google"
 	"github.com/dacort/assistant-gateway/internal/login"
+	"github.com/dacort/assistant-gateway/internal/mac"
 	"github.com/dacort/assistant-gateway/internal/oauthserver"
 	"github.com/dacort/assistant-gateway/internal/policy"
 	"github.com/dacort/assistant-gateway/internal/web"
@@ -31,6 +32,7 @@ type Admin struct {
 	Audit     *audit.Log
 	Google    *google.Accounts // nil when Google isn't configured
 	GitHub    *github.Accounts
+	Macs      *mac.Hub
 	Approvals *approval.Store
 	Login     *login.Server
 	Policy    *policy.File  // for today's limits on the Activity page; nil hides them
@@ -58,6 +60,9 @@ func (a *Admin) Routes(mux *http.ServeMux) {
 	mux.Handle("GET /account/github", m(http.HandlerFunc(a.githubStart)))
 	// Registered as the GitHub App's callback URL.
 	mux.Handle("GET "+GitHubCallbackPath, m(http.HandlerFunc(a.githubCallback)))
+	mux.Handle("GET "+MacPath, m(http.HandlerFunc(a.macPage)))
+	mux.Handle("POST "+MacPath, m(http.HandlerFunc(a.macCode)))
+	mux.Handle("POST /account/mac/remove", m(http.HandlerFunc(a.macRemove)))
 	mux.Handle("GET /account/approvals/{id}", m(http.HandlerFunc(a.approvalPage)))
 	mux.Handle("POST /account/approvals/{id}", m(http.HandlerFunc(a.approvalDecide)))
 	mux.Handle("GET /account/google", m(http.HandlerFunc(a.googleStart)))
@@ -192,6 +197,15 @@ func (a *Admin) renderAccount(w http.ResponseWriter, r *http.Request, status int
 	}
 	if a.GitHub != nil {
 		v.GitHub = a.githubView(r, me.ID)
+	}
+	if a.Macs != nil {
+		macs, err := a.Macs.List(me.ID)
+		if err != nil && errMsg == "" {
+			errMsg = err.Error()
+		}
+		for _, m := range macs {
+			v.Macs = append(v.Macs, macView(m))
+		}
 	}
 	a.render(w, r, status, "account", "Your account", errMsg, v)
 }

@@ -17,6 +17,7 @@ import (
 	"github.com/dacort/assistant-gateway/internal/audit"
 	"github.com/dacort/assistant-gateway/internal/github"
 	"github.com/dacort/assistant-gateway/internal/google"
+	"github.com/dacort/assistant-gateway/internal/mac"
 	"github.com/dacort/assistant-gateway/internal/policy"
 	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -27,6 +28,7 @@ type Deps struct {
 	Audit  *audit.Log
 	Google *google.Accounts // nil when Google isn't configured
 	GitHub *github.Accounts
+	Macs   *mac.Hub // users' own Macs, reached through the helper app
 	Logger *slog.Logger
 	// Approvals releases withheld items on the owner's say-so; nil disables it.
 	Approvals *approval.Store
@@ -207,7 +209,7 @@ type Connector interface {
 
 // Connectors lists every connector the gateway knows about, configured or not.
 func Connectors() []Connector {
-	return []Connector{googleConnector{}, githubConnector{}}
+	return []Connector{googleConnector{}, githubConnector{}, macConnector{}}
 }
 
 func Register(s *mcp.Server, d *Deps) {

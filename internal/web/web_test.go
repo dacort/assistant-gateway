@@ -32,7 +32,7 @@ func render(t *testing.T, r *Renderer, page string, p Page) (int, string) {
 func TestBaseRendersEveryPage(t *testing.T) {
 	r := Default()
 	views := map[string]any{"login": LoginView{}, "message": MessageView{}, "setup": SetupView{}, "invite": InviteView{},
-		"confirm": ConfirmView{}, "passkeys": PasskeysView{}, "household": HouseholdView{}, "account": AccountView{}, "google": GoogleConnectView{}, "github": GitHubConnectView{},
+		"confirm": ConfirmView{}, "passkeys": PasskeysView{}, "household": HouseholdView{}, "account": AccountView{}, "google": GoogleConnectView{}, "github": GitHubConnectView{}, "mac": MacView{},
 		"audit": AuditView{}, "approval": ApprovalView{}, "consent": ConsentView{}, "privacy": LegalView{}, "terms": LegalView{}}
 	for _, p := range Pages {
 		code, body := render(t, r, p, Page{Title: "T", Me: &Viewer{Email: "a@b"}, Data: views[p]})

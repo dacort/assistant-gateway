@@ -109,6 +109,7 @@ type AccountView struct {
 	GoogleConfigured bool
 	GoogleAccounts   []GoogleAccount
 	GitHub           GitHubStatus
+	Macs             []Mac
 	Approvals        []PendingApproval
 	Assistants       []Assistant
 	MCPURL           string // the URL to add to an assistant
@@ -197,6 +198,22 @@ type GitHubLevel struct {
 	Description string
 	Available   bool // false: shown but not offered yet
 	Selected    bool
+}
+
+// Mac is a computer paired through the helper app.
+type Mac struct {
+	ID       string
+	Name     string
+	Online   bool
+	LastSeen time.Time // zero if it never connected
+	Offers   []string  // what's turned on while online, e.g. "Notes"
+}
+
+// "mac": pairing a Mac. POST /account/mac shows the page again with a code.
+type MacView struct {
+	GatewayURL string
+	Code       string // shown once
+	Minutes    int    // how long the code works
 }
 
 type PendingApproval struct {
