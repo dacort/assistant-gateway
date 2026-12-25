@@ -57,6 +57,7 @@ public struct BrowserToolError: Error, Sendable, Equatable, CustomStringConverti
     static let handoffActive = Self(code: "handoff_active", message: "The person is using the browser window. Wait until browser_status says ready, then take a new browser_snapshot.")
     static let clearing = Self(code: "timeout", message: "The browser's data is being cleared, so nothing was done. Try again in a moment.")
     static let staleRef = Self(code: "stale_ref", message: "That element is gone or has changed since the snapshot. Nothing was clicked or typed. Take a new browser_snapshot.")
+    static let asleep = Self(code: "stale_ref", message: "This page was unloaded while idle, so nothing was done. Take a new browser_snapshot, which loads it again.")
     static let unresponsive = Self(code: "timeout", message: "The page isn't answering. Take a new browser_snapshot to see where things stand, or open the address again.")
     static let noPage = Self(code: "not_found", message: "No page is open. Use browser_open first.")
     /// A refusal where the window has not been shown: the assistant decides whether to ask.
