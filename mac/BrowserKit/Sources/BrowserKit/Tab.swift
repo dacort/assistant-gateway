@@ -50,6 +50,7 @@ final class Tab: NSObject {
         web.allowsBackForwardNavigationGestures = false
         // Pinch zoom breaks the conversion from page to window coordinates.
         web.allowsMagnification = false
+        web.isInspectable = UserDefaults.standard.bool(forKey: AgentBrowser.inspectKey)
         titleWatch = web.observe(\.title) { [weak self] w, _ in
             MainActor.assumeIsolated { if let s = self, let t = w.title, !t.isEmpty { s.title = t; s.owner.tabsChanged() } }
         }

@@ -27,6 +27,9 @@ public final class AgentBrowser {
 
     static let world = WKContentWorld.world(name: "agent")
     static let maxTabs = 10
+    /// Lets the person attach Safari's Web Inspector. Off unless they ask, because an inspector sees everything on a
+    /// signed-in page, private fields included. Never a tool or an app setting, so no assistant can turn it on.
+    static let inspectKey = "BrowserInspectable"
     private static let snapshotLimit = 30_000
 
     /// `client` is the assistant whose tab the person is dealing with, or nil when they opened the window themselves.

@@ -123,6 +123,18 @@ All of this is enforced in code, not left to tool descriptions.
   prototype slowed to 30 frames a second and one-second timers after about five minutes.
 - **Other macOS versions.** Only run on macOS 27.2.1.
 
+## Inspecting a page
+
+Off by default, Safari's Web Inspector can attach to tabs opened while this is set:
+
+```bash
+defaults write ~/Library/Containers/<bundle id>/Data/Library/Preferences/<bundle id> BrowserInspectable -bool YES
+```
+
+The full path matters: a sandboxed app doesn't see `defaults write <bundle id>`. Restart the app, open a page, then
+look in Safari's Develop menu under this Mac's name. The inspector can read everything on the page, passwords and
+cookies included, so run the same path through `defaults delete … BrowserInspectable` afterwards and restart again.
+
 ## Testing
 
 ```bash
