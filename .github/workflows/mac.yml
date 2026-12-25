@@ -1,0 +1,36 @@
+name: mac
+
+# Mac runners are slow and scarce, so only for changes that can affect the
+# app or how the gateway talks to it.
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - mac/**
+      - internal/mac/**
+      - internal/tools/**
+      - policy.yaml
+      - go.mod
+      - .github/workflows/mac.yml
+  pull_request:
+    paths: *paths
+
+permissions:
+  contents: read
+
+jobs:
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Build the gateway the Mac tests talk to
+        run: go build -o "$RUNNER_TEMP/gateway" .
+      - name: Test and build the Mac app
+        working-directory: mac
+        run: |
+          GATEWAY_BIN="$RUNNER_TEMP/gateway" swift test
+          ./build.sh
