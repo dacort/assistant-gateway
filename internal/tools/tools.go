@@ -34,6 +34,7 @@ type Deps struct {
 	Approvals *approval.Store
 	PublicURL string
 
+	guard guard
 	names map[string]bool // every tool registered through add
 }
 
@@ -74,11 +75,27 @@ type handler[In any] func(ctx context.Context, c caller, in In) (any, error)
 
 var errDenied = errors.New("denied by gateway policy")
 
+// forAudit is implemented by arguments that can hold something the log must not
+// keep, since audit rows can never be deleted.
+type forAudit interface{ forAudit() any }
+
+func auditArgs(in any) string {
+	if f, ok := in.(forAudit); ok {
+		in = f.forAudit()
+	}
+	return audit.JSON(in)
+}
+
+// add registers a read-only tool. Everything goes through addAnnotated.
 func add[In any](s *mcp.Server, d *Deps, name, desc string, h handler[In]) {
+	addAnnotated(s, d, name, desc, &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true}, h)
+}
+
+func addAnnotated[In any](s *mcp.Server, d *Deps, name, desc string, ann *mcp.ToolAnnotations, h handler[In]) {
 	tool := &mcp.Tool{
 		Name:        name,
 		Description: desc,
-		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true},
+		Annotations: ann,
 	}
 	if d.names == nil {
 		d.names = map[string]bool{}
@@ -94,7 +111,7 @@ func add[In any](s *mcp.Server, d *Deps, name, desc string, h handler[In]) {
 		c.Protocol = req.ProtocolVersion()
 		c.Elicitation = elicitationModes(req.ClientCapabilities())
 		c.Profile = d.Policy.ProfileFor(c.ClientID, c.ClientName, c.UserEmail)
-		e := audit.Entry{UserID: c.UserID, ClientID: c.ClientID, ClientName: c.ClientName, Profile: c.Profile.Name, Tool: name, Args: audit.JSON(in)}
+		e := audit.Entry{UserID: c.UserID, ClientID: c.ClientID, ClientName: c.ClientName, Profile: c.Profile.Name, Tool: name, Args: auditArgs(in)}
 		record := func() {
 			e.DurationMS = time.Since(start).Milliseconds()
 			if err := d.Audit.Record(e); err != nil {
@@ -111,6 +128,13 @@ func add[In any](s *mcp.Server, d *Deps, name, desc string, h handler[In]) {
 		}
 
 		raw, err := h(ctx, c, in)
+		var ask *needsUser
+		if errors.As(err, &ask) {
+			r, created := d.Approvals.Open(ask.Request)
+			e.Decision, e.Reason = "approval_required", r.Rule+": "+r.Site+" (request "+r.ID+")"
+			record()
+			return d.askApproval(req, c, r, created)
+		}
 		var fromMac *mac.ToolError
 		if errors.As(err, &fromMac) {
 			// The Mac's wording gets the same masking as its results.
@@ -157,6 +181,7 @@ func add[In any](s *mcp.Server, d *Deps, name, desc string, h handler[In]) {
 			record()
 			return nil, nil, errors.New("internal error applying policy")
 		}
+		d.guard.saw(c, name, cleaned)
 		fit := policy.Fit(cleaned, c.Profile.MaxBytes(name))
 		noteWithheld(cleaned, rep)
 		b, _ := json.Marshal(cleaned)

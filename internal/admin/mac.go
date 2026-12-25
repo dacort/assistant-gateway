@@ -16,6 +16,7 @@ const MacPath = "/account/mac"
 // macOffers names what a Mac's tools add up to, in display order.
 var macOffers = []struct{ tool, label string }{
 	{"search_notes", "Notes"},
+	{"browser_open", "Browser"},
 }
 
 func macView(m mac.Status) web.Mac {
@@ -50,6 +51,14 @@ func (a *Admin) macCode(w http.ResponseWriter, r *http.Request) {
 func (a *Admin) macRemove(w http.ResponseWriter, r *http.Request) {
 	if err := a.Macs.Remove(login.UserFrom(r.Context()).ID, r.FormValue("id")); err != nil {
 		a.renderAccount(w, r, http.StatusBadRequest, err.Error())
+		return
+	}
+	http.Redirect(w, r, "/account", http.StatusSeeOther)
+}
+
+func (a *Admin) siteRemove(w http.ResponseWriter, r *http.Request) {
+	if err := a.Macs.Store.ForgetSite(login.UserFrom(r.Context()).ID, r.FormValue("site")); err != nil {
+		a.renderAccount(w, r, http.StatusInternalServerError, err.Error())
 		return
 	}
 	http.Redirect(w, r, "/account", http.StatusSeeOther)

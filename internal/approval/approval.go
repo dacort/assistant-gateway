@@ -46,9 +46,15 @@ type Request struct {
 	Rule    string
 	Lift    map[string]bool
 	Summary map[string]string
-	Status  Status
-	Created time.Time
-	Expires time.Time
+	// Message tells the client what is being asked, when it isn't about a
+	// withheld item. Site is the website it is about, and Remember says the
+	// user may allow that site from now on.
+	Message  string
+	Site     string
+	Remember bool
+	Status   Status
+	Created  time.Time
+	Expires  time.Time
 
 	onDecide []func(Status)
 }

@@ -100,4 +100,5 @@ func (macConnector) register(s *mcp.Server, d *Deps) {
 			paged(res, "text")
 			return res, nil
 		})
+	registerBrowser(s, d)
 }

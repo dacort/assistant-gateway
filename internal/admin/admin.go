@@ -63,6 +63,7 @@ func (a *Admin) Routes(mux *http.ServeMux) {
 	mux.Handle("GET "+MacPath, m(http.HandlerFunc(a.macPage)))
 	mux.Handle("POST "+MacPath, m(http.HandlerFunc(a.macCode)))
 	mux.Handle("POST /account/mac/remove", m(http.HandlerFunc(a.macRemove)))
+	mux.Handle("POST /account/sites/remove", m(http.HandlerFunc(a.siteRemove)))
 	mux.Handle("GET /account/approvals/{id}", m(http.HandlerFunc(a.approvalPage)))
 	mux.Handle("POST /account/approvals/{id}", m(http.HandlerFunc(a.approvalDecide)))
 	mux.Handle("GET /account/google", m(http.HandlerFunc(a.googleStart)))
@@ -184,7 +185,7 @@ func (a *Admin) renderAccount(w http.ResponseWriter, r *http.Request, status int
 	v := web.AccountView{Assistants: asst, MCPURL: a.MCPURL, AuditPath: "/account/audit", RevokePath: "/account/clients/revoke",
 		GoogleConfigured: a.Google != nil}
 	for _, p := range a.pending(me) {
-		v.Approvals = append(v.Approvals, web.PendingApproval{ID: p.ID, ClientName: p.ClientName, Rule: p.Rule, Subject: p.Summary["subject"]})
+		v.Approvals = append(v.Approvals, web.PendingApproval{ID: p.ID, ClientName: p.ClientName, Rule: p.Rule, Subject: p.Summary["subject"], Site: p.Site})
 	}
 	if a.Google != nil {
 		accts, err := a.Google.List(r.Context(), me.ID)
@@ -199,6 +200,11 @@ func (a *Admin) renderAccount(w http.ResponseWriter, r *http.Request, status int
 		v.GitHub = a.githubView(r, me.ID)
 	}
 	if a.Macs != nil {
+		sites, err := a.Macs.Store.Sites(me.ID)
+		if err != nil && errMsg == "" {
+			errMsg = err.Error()
+		}
+		v.Sites = sites
 		macs, err := a.Macs.List(me.ID)
 		if err != nil && errMsg == "" {
 			errMsg = err.Error()
@@ -445,7 +451,7 @@ func (a *Admin) approvalPage(w http.ResponseWriter, r *http.Request) {
 	}
 	a.render(w, r, http.StatusOK, "approval", "Approve access", "", web.ApprovalView{ID: req.ID, ClientName: req.ClientName,
 		ClientID: req.ClientID, Tool: req.Tool, Rule: req.Rule, Summary: req.Summary, Status: string(req.Status),
-		Grant: approval.GrantTTL.String()})
+		Grant: approval.GrantTTL.String(), Site: req.Site, Remember: req.Remember})
 }
 
 func (a *Admin) approvalDecide(w http.ResponseWriter, r *http.Request) {
@@ -454,14 +460,26 @@ func (a *Admin) approvalDecide(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, approval.ErrNotFound.Error(), http.StatusNotFound)
 		return
 	}
-	req, err := a.Approvals.Decide(req.ID, r.FormValue("decision") == "approve")
+	decision, args := r.FormValue("decision"), map[string]string{"id": req.ID, "item": req.Item, "rule": req.Rule, "tool": req.Tool}
+	always := decision == "always" && req.Site != "" && req.Remember
+	req, err := a.Approvals.Decide(req.ID, decision == "approve" || always)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusConflict)
 		return
 	}
+	if req.Site != "" {
+		args["site"] = req.Site
+	}
+	if always {
+		args["remember"] = "yes"
+		if err := a.Macs.Store.AllowSite(req.UserID, req.Site); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+	}
 	if err := a.Audit.Record(audit.Entry{
 		UserID: req.UserID, ClientID: req.ClientID, ClientName: req.ClientName, Profile: "-", Tool: "approval",
-		Args:     audit.JSON(map[string]string{"id": req.ID, "item": req.Item, "rule": req.Rule, "tool": req.Tool}),
+		Args:     audit.JSON(args),
 		Decision: string(req.Status),
 	}); err != nil {
 		http.Error(w, "audit write failed: "+err.Error(), http.StatusInternalServerError)

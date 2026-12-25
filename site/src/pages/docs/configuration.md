@@ -31,7 +31,7 @@ lede: Set these environment variables on the server. Keep passwords, tokens and 
 | `gateway.db` | OAuth clients and tokens (hashed) |
 | `login.db` | users, passkeys, sessions (hashed) |
 | `connections.db` | connected Google accounts and GitHub connections (sealed) |
-| `macs.db` | paired Macs and pairing codes (keys and codes hashed) |
+| `macs.db` | paired Macs and pairing codes (keys and codes hashed), and sites you allowed in the agent's browser |
 | `audit.db` | the audit log, append-only (updates and deletes are blocked by triggers) |
 
 Back up the volume. Store the encryption key separately in a password manager.

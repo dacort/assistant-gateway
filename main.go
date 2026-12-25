@@ -179,7 +179,7 @@ func run(log *slog.Logger) error {
 	}
 	server := mcp.NewServer(&mcp.Implementation{Name: "assistant-gateway", Title: "Private assistant gateway", Version: version},
 		&mcp.ServerOptions{
-			Instructions: "Read-only access to the signed-in user's mail, calendar and GitHub, and to notes on their own Mac if they paired one, filtered by policy. Every call is logged. The user may have several Google accounts connected; whoami lists them, and mail and calendar tools take an optional account.\n\n" + catalog.Instructions(),
+			Instructions: "Read-only access to the signed-in user's mail, calendar and GitHub, and to notes on their own Mac if they paired one, filtered by policy. If they turned it on there, also a separate web browser on that Mac that you can use for them, but not to buy things. Every call is logged. The user may have several Google accounts connected; whoami lists them, and mail and calendar tools take an optional account.\n\n" + catalog.Instructions(),
 			Capabilities: skills.Capabilities(),
 		})
 	approvals := approval.NewStore()

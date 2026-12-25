@@ -59,7 +59,13 @@ export class FakeMac {
 
   private async answer(m: { id: string; tool: string; args: any; caller: { name: string } }) {
     if ((await this.post('/mac/v1/replies', { id: m.id, ack: true })).status !== 204) return;
-    await this.post('/mac/v1/replies', { id: m.id, result: this.tools[m.tool](m.args, m.caller) });
+    let reply: object;
+    try {
+      reply = { result: this.tools[m.tool](m.args, m.caller) };
+    } catch (error) {
+      reply = { error }; // tools throw { code, message }
+    }
+    await this.post('/mac/v1/replies', { id: m.id, ...reply });
   }
 
   disconnect() {
