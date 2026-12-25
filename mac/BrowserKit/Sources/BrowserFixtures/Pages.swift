@@ -94,6 +94,14 @@ public enum Pages {
         <button onclick="const s=new WebSocket('ws://127.0.0.1:{OUT}/socket');s.onerror=()=>res.textContent='socket refused';s.onopen=()=>res.textContent='socket worked'">Socket outside</button>
         <button onclick="const f=document.createElement('iframe');f.src='http://127.0.0.1:{OUT}/framed';document.body.append(f);res.textContent='frame added'">Frame outside</button><p id=res></p>
         """),
+        "/post-form": html("Form", "<form method=post action=/posted><input name=word aria-label=Word><button>Search</button></form>"),
+        "/posted": html("Posted", "<p>result page</p>"),
+        // Idle weight for measuring: a big document that keeps a timer busy.
+        "/heavy": html("Heavy", """
+        <div id=list></div><script>for(let i=0;i<150000;i++){const p=document.createElement('p');p.textContent='row '+i+' of a heavy page';list.append(p)}
+        window.kept=[];for(let i=0;i<40;i++)kept.push(new Float64Array(1<<20).fill(i));
+        setInterval(()=>{for(let i=0;i<3000;i++)list.children[i*7].textContent='row '+Math.random()},100)</script>
+        """),
         "/spoof": html("Spoof", "<p>Sign in to your bank</p>"),
         "/later": html("Later", "<p>nothing yet</p><script>setTimeout(()=>location='/signin',+(location.search.slice(1)||1500))</script>"),
         "/named": html("Named", "<a href=\"http://name.example/\">Named site</a>"),

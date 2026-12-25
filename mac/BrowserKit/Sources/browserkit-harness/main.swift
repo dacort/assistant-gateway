@@ -2,6 +2,7 @@
 //   check PORT   pages, liveness, input, blocking and handoff against browserkit-fixtures; saves data for `kept`
 //   kept PORT    a second launch: is the saved data still there? Then clears it.
 //   paste PORT   Cmd+V through the Edit menu, in the front window
+//   idle PORT    memory and CPU of a heavy page's process before it is unloaded, after, and loaded again
 //   repl         reads "tool {json}" lines, prints results and events
 import AppKit
 import BrowserKit
@@ -62,6 +63,43 @@ func front() -> String { NSWorkspace.shared.frontmostApplication?.bundleIdentifi
     _ = await call(b, "browser_open", ["url": "http://localhost:\(port)/storage"])
     let c = await pageSays(b, "out.textContent") as? String ?? ""
     report("clearData removes it", c.contains("cookie:no storage:none"), c)
+}
+
+/// Physical footprint in MB and CPU seconds so far, or nil once the process is gone.
+func usage(_ pid: pid_t) -> (mb: Double, cpu: Double)? {
+    var info = rusage_info_v4(), base = mach_timebase_info_data_t()
+    let r = withUnsafeMutablePointer(to: &info) { p in p.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, RUSAGE_INFO_V4, $0) } }
+    guard r == 0 else { return nil }
+    mach_timebase_info(&base)
+    return (Double(info.ri_phys_footprint) / 1_048_576, Double(info.ri_user_time + info.ri_system_time) * Double(base.numer) / Double(base.denom) / 1e9)
+}
+
+/// Run it unsandboxed (.build/debug/browserkit-harness): the sandbox hides other processes' usage.
+@MainActor func idle(_ b: AgentBrowser) async {
+    // Private, so only here: which process draws the page.
+    func pid() -> pid_t { b.activeWebView?.value(forKey: "_webProcessIdentifier") as? pid_t ?? 0 }
+    func measure(_ when: String, _ page: pid_t) async {
+        let all = [("page", page), ("app", getpid())], before = all.map { usage($0.1) }
+        try? await Task.sleep(for: .seconds(10))
+        for ((name, p), a) in zip(all, before) {
+            guard let a, let z = usage(p) else { say("\(when), \(name): process \(p) is gone"); continue }
+            say("\(when), \(name): process \(p), \(Int(z.mb)) MB, \(String(format: "%.1f", (z.cpu - a.cpu) * 10))% CPU over 10 s")
+        }
+    }
+    _ = await call(b, "browser_open", ["url": "http://localhost:\(port)/heavy"])
+    try? await Task.sleep(for: .seconds(5))
+    let first = pid()
+    await measure("before", first)
+    b.idleLimit = .seconds(1)
+    let start = ContinuousClock.now
+    while usage(first) != nil, start.duration(to: .now) < .seconds(60) { try? await Task.sleep(for: .milliseconds(50)) }
+    report("the page's process exits", usage(first) == nil, "\(start.duration(to: .now)) after the limit was set to 1 s")
+    b.idleLimit = .seconds(1800)
+    await measure("asleep", first)
+    let r = await call(b, "browser_snapshot")
+    report("loads again", r["title"] as? String == "Heavy", r["notice"] ?? "")
+    try? await Task.sleep(for: .seconds(5))
+    await measure("awake again", pid())
 }
 
 @MainActor func paste(_ b: AgentBrowser) async {
@@ -139,8 +177,9 @@ Task { @MainActor in
     case "check": await check(b)
     case "kept": await kept(b)
     case "paste": await paste(b)
+    case "idle": await idle(b)
     case "repl": await repl(b)
-    default: say("modes: check PORT, kept PORT, paste PORT, repl")
+    default: say("modes: check PORT, kept PORT, paste PORT, idle PORT, repl")
     }
     b.stop()
     exit(failures == 0 ? 0 : 1)
