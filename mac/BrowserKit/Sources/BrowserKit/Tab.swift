@@ -71,6 +71,7 @@ final class Tab: NSObject {
         web.allowsBackForwardNavigationGestures = false
         // Pinch zoom breaks the conversion from page to window coordinates.
         web.allowsMagnification = false
+        web.isInspectable = UserDefaults.standard.bool(forKey: AgentBrowser.inspectKey)
         // Clicks count as the person's, so pages could otherwise start playing sound from a hidden window.
         web.setAllMediaPlaybackSuspended(owner.handoff == nil)
         titleWatch = web.observe(\.title) { [weak self] w, _ in

@@ -112,6 +112,17 @@ final class InputTests: BrowserTestCase {
         XCTAssertGreaterThan(s?["fps"] as? Int ?? 0, 25, "\(s ?? [:])"); XCTAssertGreaterThan(s?["tps"] as? Int ?? 0, 8)
         XCTAssertEqual(s?["vis"] as? String, "visible"); XCTAssertEqual(s?["focus"] as? Bool, true)
     }
+    func testInspectorIsOptInPerTab() async throws {
+        let d = UserDefaults.standard, key = AgentBrowser.inspectKey
+        d.removeObject(forKey: key)
+        defer { d.removeObject(forKey: key) }
+        try await open("/plain")
+        XCTAssertEqual(browser.shown?.web.isInspectable, false)
+        d.set(true, forKey: key)
+        try await open("/plain")
+        XCTAssertEqual(browser.shown?.web.isInspectable, true)
+        XCTAssertEqual(browser.tabs.map(\.web.isInspectable), [false, true])
+    }
     func testCoveredAndMovedElements() async throws {
         try await open("/covered")
         await fails("covered") { try await self.click("Under") }
