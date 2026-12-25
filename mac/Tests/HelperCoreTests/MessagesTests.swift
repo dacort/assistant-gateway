@@ -214,6 +214,18 @@ private func texts(_ items: [[String: Any]]) -> [String?] { items.map { $0["text
         }
     }
 
+    @Test func theCheckCountsWithoutQuoting() async throws {
+        let f = try Fixture()
+        f.add("see you at the pier", chat: 1, from: 0, ago: 9)
+        f.add("Your code is 482913", chat: 1, from: 1, ago: 8)
+        f.add("order 482913 shipped", chat: 1, from: 1, ago: 7)
+        f.add("you won a prize", chat: 3, from: 3, ago: 1)
+        let report = try await MessagesModule(root: f.root, limits: .init()).check()
+        #expect(report.contains("1 of 2 shared") && report.contains("4, of which 3") && report.contains("1 held back"))
+        #expect(report.contains("could be a code: 1") && report.contains("everything: yes"))
+        for word in ["pier", "482913", "prize", "0101"] { #expect(!report.contains(word)) }
+    }
+
     @Test func saysWhenItCannotRead() async throws {
         let module = MessagesModule(root: URL(filePath: "/nowhere"), limits: .init())
         let error = await #expect(throws: ToolError.self) {

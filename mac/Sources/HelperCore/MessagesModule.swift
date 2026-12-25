@@ -24,8 +24,8 @@ public struct MessagesModule: HelperModule {
         }
     }
 
-    private let file: URL
-    private let limits: Limits
+    let file: URL
+    let limits: Limits
     private let names: ContactNames
 
     /// - Parameter root: The Messages folder, with access already granted. The
@@ -169,7 +169,7 @@ public struct MessagesModule: HelperModule {
     }
 
     /// Everything the limits allow, most recent first.
-    private func conversations(in db: SQLite, limits: Limits, maxDays: Int?) throws -> [Conversation] {
+    func conversations(in db: SQLite, limits: Limits, maxDays: Int?) throws -> [Conversation] {
         var handles: [Int64: [String]] = [:]
         try db.query("SELECT j.chat_id, h.id FROM chat_handle_join j JOIN handle h ON h.ROWID = j.handle_id ORDER BY j.chat_id, h.ROWID") {
             if let handle = $0.text(1) { handles[$0.int(0), default: []].append(handle) }
@@ -266,7 +266,7 @@ public struct MessagesModule: HelperModule {
     /// Messages newest first, without reactions and notices such as "Ann left".
     /// Hands them over until `each` returns false. Without `chats` it goes
     /// through every conversation, and the caller must check which it is.
-    private func messages(
+    func messages(
         in db: SQLite, chats: [Int64]?, from oldest: Int64, before cursor: Cursor?, each: (Message) throws -> Bool
     ) throws {
         let end = cursor ?? Cursor(date: .max, row: .max)
@@ -312,7 +312,7 @@ public struct MessagesModule: HelperModule {
 
     /// What an assistant gets of a message. With `words`, a long one is cut to
     /// what surrounds them.
-    private func item(_ message: Message, words: [String]?) -> Item {
+    func item(_ message: Message, words: [String]?) -> Item {
         var item = Item(date: Self.date(message.date), from: message.sender.map(label) ?? "me")
         if message.unsent {
             item.kind = "unsent"

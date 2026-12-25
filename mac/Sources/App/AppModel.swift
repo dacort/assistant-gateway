@@ -75,9 +75,10 @@ final class AppModel {
         notesOn = defaults.bool(forKey: "notesOn")
         sharedFolders = Set(defaults.stringArray(forKey: "sharedFolders") ?? [])
         messagesOn = defaults.bool(forKey: "messagesOn")
-        messageDays = defaults.object(forKey: "messageDays") as? Int ?? 365
-        hideUnanswered = defaults.object(forKey: "hideUnanswered") as? Bool ?? true
-        hiddenChats = Set(defaults.stringArray(forKey: "hiddenChats") ?? [])
+        let limits = MessagesModule.Limits.saved()
+        messageDays = limits.days ?? 0
+        hideUnanswered = limits.hideUnanswered
+        hiddenChats = limits.hidden
         browserOn = defaults.bool(forKey: "browserOn")
         do { pairing = try KeyStore.load() } catch { problem = error.localizedDescription }
         notesFolder = FolderAccess.notes.saved()
@@ -372,6 +373,16 @@ final class AppModel {
                 problem = error.localizedDescription
             }
         }
+    }
+}
+
+extension MessagesModule.Limits {
+    static func saved() -> Self {
+        let defaults = UserDefaults.standard
+        let days = defaults.object(forKey: "messageDays") as? Int ?? 365
+        return Self(
+            days: days > 0 ? days : nil, hideUnanswered: defaults.object(forKey: "hideUnanswered") as? Bool ?? true,
+            hidden: Set(defaults.stringArray(forKey: "hiddenChats") ?? []))
     }
 }
 

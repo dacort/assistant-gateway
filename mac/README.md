@@ -39,6 +39,10 @@ modules that answer tool calls. `Sources/App` is the menu bar app. To add a feat
 gateway's `internal/tools`. Notes are read with [TopoText](https://github.com/mattt/TopoText).
 Messages is read with our own queries.
 
+To see how Messages fares on your own database, in counts and timings but never contents, run
+`"mac/build/Assistant Gateway.app/Contents/MacOS/AssistantGateway" --check-messages`. It needs the
+folder allowed in the app first.
+
 `swift test` in this folder runs the tests. To include the one that talks to a real gateway:
 
 ```bash

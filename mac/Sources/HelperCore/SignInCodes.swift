@@ -12,6 +12,10 @@ enum SignInCodes {
         return has(accountWords) && has(link)
     }
 
+    static func hasNumber(_ text: String) -> Bool {
+        [number, spacedNumber].contains { text.range(of: $0, options: .regularExpression) != nil }
+    }
+
     /// Codes that don't open anything. The rest of the message still counts.
     private static let harmless =
         #"(?i)\b(zip|postal|post|area|country|promo|promotion(al)?|discount|coupon|dress|source|qr|bar|error|offer|referral)[- ]?codes?\b"#
