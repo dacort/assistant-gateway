@@ -87,8 +87,9 @@ final class BrowserWindow: NSWindow, NSWindowDelegate {
 
     // MARK: contents
 
+    func holds(_ tab: WKWebView) -> Bool { tab.superview === page }
     func show(tab: WKWebView?) {
-        guard page.subviews.first !== tab else { return }
+        guard tab == nil || page.subviews.first !== tab else { return }
         page.subviews.forEach { $0.removeFromSuperview() }
         guard let tab else { return }
         page.layoutSubtreeIfNeeded()
@@ -96,6 +97,20 @@ final class BrowserWindow: NSWindow, NSWindowDelegate {
         tab.autoresizingMask = [.width, .height]
         page.addSubview(tab)
         makeFirstResponder(tab)
+    }
+
+    /// In place of a page that isn't there.
+    func show(message: String) {
+        show(tab: nil)
+        let text = NSTextField(wrappingLabelWithString: message)
+        text.alignment = .center
+        text.textColor = .secondaryLabelColor
+        text.translatesAutoresizingMaskIntoConstraints = false
+        page.addSubview(text)
+        NSLayoutConstraint.activate([
+            text.centerXAnchor.constraint(equalTo: page.centerXAnchor), text.centerYAnchor.constraint(equalTo: page.centerYAnchor),
+            text.widthAnchor.constraint(lessThanOrEqualToConstant: 480),
+        ])
     }
 
     func update(url: URL?, tabs: [(id: String, title: String)], active: String?) {
