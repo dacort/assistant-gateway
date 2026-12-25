@@ -8,6 +8,13 @@ on:
 permissions:
   contents: read
 
+# Pushes to main take turns from the start, so a run with slow tests can't deploy its older code after a
+# newer one. GitHub keeps only the latest waiting run, so merges in between are skipped; the latest has them.
+# Pull request runs each get their own group and still run in parallel.
+concurrency:
+  group: ${{ github.event_name == 'push' && 'main' || github.run_id }}
+  cancel-in-progress: false
+
 jobs:
   test:
     runs-on: ubuntu-latest
