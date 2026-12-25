@@ -180,6 +180,7 @@ var nouns = map[string][2]string{
 	"search_repos": {"repo", "repos"}, "list_issues": {"issue", "issues"}, "read_issue": {"issue", "issues"},
 	"list_prs": {"PR", "PRs"}, "read_pr": {"PR", "PRs"}, "read_pr_file": {"file", "files"},
 	"read_repo_file": {"file", "files"}, "search_code": {"result", "results"},
+	"search_notes": {"note", "notes"}, "read_note": {"note", "notes"},
 }
 
 func plural(n int, one, many string) string {

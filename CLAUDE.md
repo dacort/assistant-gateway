@@ -112,6 +112,14 @@ on the code.
   `needs_reconnect` and calls fail with `github.ReconnectError`. App-token 404s carry a hint
   to add the repo. Disconnect revokes the grant (`DELETE /applications/{client_id}/grant`).
   Self-hosting steps: `docs/github-app.md`.
+- `internal/mac`: users' own Macs. The Mac app dials out and holds `POST /mac/v1/connect`
+  open; calls go down it as JSON lines and answers come back on `/mac/v1/replies`
+  (`docs/mac-protocol.md`). `Hub.Call` picks the user's connected Mac offering the tool.
+  A Mac must ack a call before running it, so an unacked call never ran and anything later
+  is reported as outcome unknown; never retry one. An assistant sticks to the Mac it used last
+  (`Hub.pick`). Error text from a Mac is masked and capped, and its events are limited to `eventKinds`. Paired at `/account/mac` with a one-time
+  code; keys and codes are hashed in `/data/macs.db`. Mac tools are defined in
+  `tools/mac.go`, never by the Mac. An open stream keeps a Fly machine from stopping.
 - `internal/web`: renders every HTML page through a theme (see `docs/themes.md`). Templates
   are embedded under `themes/base/`; `views.go` is the typed data contract themes are
   written against (`Page` + one view per page), so add fields there rather than passing maps.
@@ -186,6 +194,5 @@ fly deploy                      # or merge to main; CI deploys when FLY_APP is s
 
 - V2: Drive (`search_files`, `read_file` text export), browser adapter (LinkedIn,
   read-only, allowlisted), approval flow for writes (reuse `internal/approval`), daily digest of unusual calls.
-- Later: local connectors (Apple Notes, iMessage) through an agent on the owner's own
-  machine, reached by an outbound tunnel.
+- Mac app (`mac/`, in progress): Notes, then an agent browser and iMessage.
 - Open: per-assistant policy profiles (`client_profiles` already supported); Litestream to S3.

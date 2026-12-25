@@ -22,6 +22,7 @@ import (
 	"github.com/dacort/assistant-gateway/internal/github"
 	"github.com/dacort/assistant-gateway/internal/google"
 	"github.com/dacort/assistant-gateway/internal/login"
+	"github.com/dacort/assistant-gateway/internal/mac"
 	"github.com/dacort/assistant-gateway/internal/mcphttp"
 	"github.com/dacort/assistant-gateway/internal/oauthserver"
 	"github.com/dacort/assistant-gateway/internal/policy"
@@ -135,6 +136,17 @@ func run(log *slog.Logger) error {
 	if gh.App == nil && (os.Getenv("GITHUB_APP_CLIENT_ID") != "" || os.Getenv("GITHUB_APP_CLIENT_SECRET") != "") {
 		log.Warn("GitHub App half configured: set GITHUB_APP_CLIENT_ID, GITHUB_APP_CLIENT_SECRET and GITHUB_APP_SLUG")
 	}
+	macStore, err := mac.OpenStore(filepath.Join(dataDir, "macs.db"))
+	if err != nil {
+		return err
+	}
+	defer macStore.Close()
+	macs := mac.NewHub(macStore)
+	macs.OwnerID, macs.AccountURL = signin.OwnerID, publicURL+admin.MacPath
+	macs.Record = func(m mac.Mac, e mac.Event) error {
+		return auditLog.Record(audit.Entry{Time: e.Time, UserID: m.UserID, ClientID: m.ID, ClientName: m.Name, Profile: "-",
+			Tool: e.Kind, Args: audit.JSON(e.Detail), Decision: "allow"})
+	}
 	// Connections saved before users existed belong to the owner.
 	adopt := func(owner string) {
 		if conns != nil {
@@ -153,6 +165,9 @@ func run(log *slog.Logger) error {
 				log.Error("cannot delete removed user's connections", "err", err, "user", id)
 			}
 		}
+		if err := macs.RemoveUser(id); err != nil {
+			log.Error("cannot unpair removed user's Macs", "err", err, "user", id)
+		}
 		if err := oauth.RevokeUser(id); err != nil {
 			log.Error("cannot revoke removed user's clients", "err", err, "user", id)
 		}
@@ -164,11 +179,11 @@ func run(log *slog.Logger) error {
 	}
 	server := mcp.NewServer(&mcp.Implementation{Name: "assistant-gateway", Title: "Private assistant gateway", Version: version},
 		&mcp.ServerOptions{
-			Instructions: "Read-only access to the signed-in user's mail, calendar and GitHub, filtered by policy. Every call is logged. The user may have several Google accounts connected; whoami lists them, and mail and calendar tools take an optional account.\n\n" + catalog.Instructions(),
+			Instructions: "Read-only access to the signed-in user's mail, calendar and GitHub, and to notes on their own Mac if they paired one, filtered by policy. Every call is logged. The user may have several Google accounts connected; whoami lists them, and mail and calendar tools take an optional account.\n\n" + catalog.Instructions(),
 			Capabilities: skills.Capabilities(),
 		})
 	approvals := approval.NewStore()
-	deps := &tools.Deps{Policy: pol, Audit: auditLog, Google: gclient, GitHub: gh, Logger: log, Approvals: approvals, PublicURL: publicURL}
+	deps := &tools.Deps{Policy: pol, Audit: auditLog, Google: gclient, GitHub: gh, Macs: macs, Logger: log, Approvals: approvals, PublicURL: publicURL}
 	tools.Register(server, deps)
 	catalog.Register(server)
 
@@ -211,8 +226,9 @@ func run(log *slog.Logger) error {
 	mux.Handle("/.well-known/oauth-protected-resource", prm)
 	mux.Handle("/.well-known/oauth-protected-resource/mcp", prm)
 	oauth.Routes(mux)
-	adm := &admin.Admin{OAuth: oauth, Audit: auditLog, Google: gclient, GitHub: gh, Approvals: approvals, Login: signin, Policy: pol, Secure: strings.HasPrefix(publicURL, "https://"), Web: views, MCPURL: mcpURL}
+	adm := &admin.Admin{OAuth: oauth, Audit: auditLog, Google: gclient, GitHub: gh, Macs: macs, Approvals: approvals, Login: signin, Policy: pol, Secure: strings.HasPrefix(publicURL, "https://"), Web: views, MCPURL: mcpURL}
 	adm.Routes(mux)
+	macs.Routes(mux, log)
 	signin.Routes(mux, adm.Member, adm.Owner)
 	views.Routes(mux)
 	// Public pages for the Google consent screen's Branding settings.
@@ -248,6 +264,7 @@ func run(log *slog.Logger) error {
 	defer stop()
 	go func() {
 		<-ctx.Done()
+		macs.Close() // their streams never end by themselves
 		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		_ = srv.Shutdown(shutdown)
@@ -342,6 +359,9 @@ type statusWriter struct {
 }
 
 func (s *statusWriter) WriteHeader(code int) { s.status = code; s.ResponseWriter.WriteHeader(code) }
+
+// Unwrap lets handlers set deadlines on the connection.
+func (s *statusWriter) Unwrap() http.ResponseWriter { return s.ResponseWriter }
 
 // Flush keeps SSE streaming working through the wrapper.
 func (s *statusWriter) Flush() {

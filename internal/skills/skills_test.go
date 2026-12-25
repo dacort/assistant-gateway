@@ -16,8 +16,8 @@ func TestEmbeddedSkillsConform(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(c.Entries()) != 3 {
-		t.Fatalf("want 3 skills, got %d", len(c.Entries()))
+	if len(c.Entries()) != 4 {
+		t.Fatalf("want 4 skills, got %d", len(c.Entries()))
 	}
 	for _, e := range c.Entries() {
 		name := e.Frontmatter["name"].(string)
@@ -86,7 +86,7 @@ func TestIntercept(t *testing.T) {
 
 	_, m, _ := do(`{"jsonrpc":"2.0","id":1,"method":"skills/list","params":{}}`)
 	skills := m["result"].(map[string]any)["skills"].([]any)
-	if len(skills) != 3 || m["id"].(float64) != 1 {
+	if len(skills) != 4 || m["id"].(float64) != 1 {
 		t.Fatalf("list: %v", m)
 	}
 
