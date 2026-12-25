@@ -181,6 +181,7 @@ var nouns = map[string][2]string{
 	"list_prs": {"PR", "PRs"}, "read_pr": {"PR", "PRs"}, "read_pr_file": {"file", "files"},
 	"read_repo_file": {"file", "files"}, "search_code": {"result", "results"},
 	"search_notes": {"note", "notes"}, "read_note": {"note", "notes"},
+	"list_chats": {"conversation", "conversations"}, "read_chat": {"message", "messages"}, "search_messages": {"message", "messages"},
 	"browser_open": {"page", "pages"}, "browser_snapshot": {"page", "pages"}, "browser_tabs": {"tab", "tabs"},
 }
 

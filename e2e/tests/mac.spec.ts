@@ -181,3 +181,29 @@ test("the agent browser can't carry mail out unasked", async ({ page, gw }) => {
   expect(log).toContain('evil.example');
   expect(log).not.toContain('mail-contents');
 });
+
+test('Messages on a Mac: list, read and search', async ({ page, gw }) => {
+  await setupOwner(page, gw);
+  const claude = new Assistant(gw);
+  await claude.connect(page);
+  const mac = new FakeMac(gw, 'Studio Mac', {
+    list_chats: () => ({ items: [{ id: 'c1', name: 'Ann Lee', last_message: { from: 'Ann Lee', text: 'See you at 7' } }] }),
+    read_chat: (a) => ({ id: a.id, items: [{ from: 'Ann Lee', text: 'my card is 4111 1111 1111 1111' }, { from: 'Ann Lee', withheld: 'sign_in_code' }] }),
+    search_messages: (a) => ({ items: [{ chat_id: 'c1', from: 'me', text: `about ${a.query}, limit ${a.limit}` }] }),
+  });
+  await mac.pair(page);
+  await mac.connect();
+  await page.goto(gw.url + '/account');
+  await expect(page.getByText('Connected, offering Messages.')).toBeVisible();
+
+  expect((await claude.ok('list_chats')).items[0].last_message.text).toBe('See you at 7');
+  const read = await claude.ok('read_chat', { id: 'c1' });
+  expect(read.items[0].text).toContain('[redacted:card_number]');
+  expect(read.items[1].withheld).toBe('sign_in_code');
+  expect((await claude.ok('search_messages', { query: 'dinner', limit: 500 })).items[0].text).toBe('about dinner, limit 50');
+
+  // Words searched for are logged; what the messages say isn't.
+  await page.goto(gw.url + '/account/audit');
+  await expect(page.getByText('dinner').first()).toBeVisible();
+  await expect(page.getByText('See you at 7')).toHaveCount(0);
+});

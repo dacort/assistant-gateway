@@ -22,6 +22,9 @@ profiles:
       # On the user's own Mac, through the helper app.
       search_notes:   { allow: true, max_results: 25 }
       read_note:      { allow: true, max_bytes: 80000 } # a full page in any language
+      list_chats:      { allow: true, max_results: 50, max_bytes: 80000 }
+      read_chat:       { allow: true, max_results: 100, max_bytes: 80000 }
+      search_messages: { allow: true, max_results: 50, max_bytes: 80000 }
       # The agent's own browser on that Mac. It can click and type, but not buy.
       browser_open:     { allow: true }
       browser_snapshot: { allow: true, max_bytes: 200000 }
