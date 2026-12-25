@@ -1,4 +1,5 @@
 import AppKit
+import BrowserKit
 import HelperCore
 import Network
 import Observation
@@ -24,10 +25,27 @@ final class AppModel {
     var notesOn: Bool { didSet { save(notesOn, "notesOn") } }
     /// Only these are shared, so a folder made later stays private.
     var sharedFolders: Set<String> { didSet { save(Array(sharedFolders), "sharedFolders") } }
+    /// Off until the user turns it on: assistants already connected to the
+    /// gateway get the browser the moment it is.
+    var browserOn: Bool {
+        didSet {
+            applyBrowserSwitch()
+            save(browserOn, "browserOn")
+            if browserOn { alert.askPermission() }
+        }
+    }
+    /// The browser is waiting for the user, or the user is using it.
+    private(set) var handedOff = false
 
     @ObservationIgnored private var connection: Task<Void, Never>?
     @ObservationIgnored private var client: GatewayClient?
     @ObservationIgnored private var generation = 0
+    @ObservationIgnored private var browser: AgentBrowser?
+    @ObservationIgnored private let alert = HandoffAlert()
+    @ObservationIgnored private var events = EventQueue()
+    /// Names of the assistants that used the browser, by client ID.
+    @ObservationIgnored private var assistants: [String: String] = [:]
+    @ObservationIgnored private var sending = false
     @ObservationIgnored private let network = NWPathMonitor()
     private let defaults = UserDefaults.standard
 
@@ -35,9 +53,12 @@ final class AppModel {
         paused = defaults.bool(forKey: "paused")
         notesOn = defaults.bool(forKey: "notesOn")
         sharedFolders = Set(defaults.stringArray(forKey: "sharedFolders") ?? [])
+        browserOn = defaults.bool(forKey: "browserOn")
         do { pairing = try KeyStore.load() } catch { problem = error.localizedDescription }
         notesFolder = NotesAccess.saved()
         log = LogFile.load()
+        alert.onOpen = { [weak self] in self?.showBrowser() }
+        applyBrowserSwitch()
         watchForChanges()
         reconnect()
         loadFolders()
@@ -45,6 +66,7 @@ final class AppModel {
 
     var status: String {
         if pairing == nil { return "Not paired with a gateway" }
+        if handedOff { return "The browser is waiting for you" }
         if paused { return "Paused" }
         return switch state {
         case .connecting: "Connecting…"
@@ -56,6 +78,7 @@ final class AppModel {
 
     var symbol: String {
         if pairing == nil || state == .unpaired { return "point.3.connected.trianglepath.dotted" }
+        if handedOff { return "hand.raised.fill" }
         if paused { return "pause.circle" }
         return state == .connected ? "point.3.filled.connected.trianglepath.dotted" : "point.3.connected.trianglepath.dotted"
     }
@@ -80,6 +103,10 @@ final class AppModel {
         problem = nil
         do { try KeyStore.delete() } catch { problem = error.localizedDescription }
         pairing = nil
+        browserOn = false
+        events = EventQueue()  // they belong to the old gateway's log
+        // Its sign-ins must not pass to whoever pairs this Mac next.
+        signOutOfBrowser()
         reconnect()
         Task {
             do { try await GatewayClient.unpair(old) } catch {
@@ -116,6 +143,68 @@ final class AppModel {
         }
     }
 
+    // MARK: Browser
+
+    private func applyBrowserSwitch() {
+        guard browserOn else {
+            browser?.stop()
+            return
+        }
+        if let browser { return browser.start() }
+        let made = AgentBrowser()
+        made.onEvent = { [weak self] event in self?.browserDid(event) }
+        browser = made
+    }
+
+    /// Opens the browser for the user, which pauses assistants until they
+    /// give it back.
+    func showBrowser() {
+        NSApp.activate()
+        browser?.showWindow()
+    }
+
+    func signOutOfBrowser() {
+        // Sign-ins stay on disk while the browser is off, so it may take a new one.
+        let browser = browser ?? AgentBrowser()
+        Task { await browser.clearData() }
+    }
+
+    private func browserDid(_ event: BrowserEvent) {
+        switch event.kind {
+        case .handoffStart:
+            handedOff = true
+            if event.detail["driver"] != "human" { alert.show(reason: event.detail["reason"] ?? "", host: event.detail["host"]) }
+        case .handoffEnd:
+            handedOff = false
+            alert.clear()
+        case .visit, .blocked: break
+        }
+        var detail = event.detail
+        if let client = event.client, !client.isEmpty { detail["assistant"] = assistants[client] ?? client }
+        events.add(HelperEvent(time: event.time, kind: event.kind.rawValue, detail: detail))
+        sendEvents()
+    }
+
+    /// Sends what's waiting. Anything that doesn't arrive goes out after the
+    /// next event or connection.
+    private func sendEvents() {
+        guard !sending, state == .connected, let client, !events.waiting.isEmpty else { return }
+        sending = true
+        let batch = events.take()
+        let sentTo = pairing
+        Task {
+            var arrived = true
+            do { try await client.send(batch) } catch GatewayError.refused(let status, _) where [400, 413].contains(status) {
+                if pairing == sentTo { events.refused(batch) }
+            } catch {
+                arrived = false
+                if pairing == sentTo { events.putBack(batch) }
+            }
+            sending = false
+            if arrived { sendEvents() }
+        }
+    }
+
     // MARK: Connection
 
     private func save(_ value: Any, _ key: String) {
@@ -127,6 +216,7 @@ final class AppModel {
     private var modules: [any HelperModule] {
         var on: [any HelperModule] = []
         if notesOn, !sharedFolders.isEmpty, let notesFolder { on.append(NotesModule(root: notesFolder, included: sharedFolders)) }
+        if browserOn, let browser { on.append(BrowserModule(browser: browser) { [weak self] in self?.assistants[$0.clientID] = $0.name }) }
         return on
     }
 
@@ -146,7 +236,10 @@ final class AppModel {
             onState: { [weak self] state in
                 Task { @MainActor in
                     // A connection that was replaced has nothing more to say.
-                    if let self, self.generation == mine { self.state = state }
+                    if let self, self.generation == mine {
+                        self.state = state
+                        self.sendEvents()
+                    }
                 }
             },
             onLog: { [weak self] entry in Task { @MainActor in self?.record(entry) } })

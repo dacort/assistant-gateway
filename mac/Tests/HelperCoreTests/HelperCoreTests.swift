@@ -78,3 +78,42 @@ import Testing
         #expect(GatewayClient.args(in: Data(#"{"type":"call"}"#.utf8)) == Data("{}".utf8))
     }
 }
+
+@Suite struct EventQueueTests {
+    @Test func keepsOrderWhenABatchDoesNotArrive() {
+        var queue = EventQueue()
+        for i in 0..<30 { queue.add(HelperEvent(kind: "k", detail: ["n": "\(i)", "url": String(repeating: "x", count: 900)])) }
+        let batch = queue.take()
+        #expect(batch.count == EventQueue.batch && batch[0].detail["url"]?.count == 500)
+        queue.add(HelperEvent(kind: "k", detail: ["n": "30"]))
+        queue.putBack(batch)
+        #expect(queue.waiting.map { $0.detail["n"] } == (0...30).map { "\($0)" })
+    }
+
+    @Test func aRefusedBatchLosesOnlyTheBadEvent() {
+        var queue = EventQueue()
+        for i in 0..<5 { queue.add(HelperEvent(kind: "k", detail: ["n": "\(i)"])) }
+        queue.refused(queue.take())
+        queue.add(HelperEvent(kind: "k", detail: ["n": "5"]))
+        var logged: [String] = []
+        for _ in 0..<5 {
+            let one = queue.take()
+            #expect(one.count == 1)
+            if one[0].detail["n"] == "2" { queue.refused(one) } else { logged.append(one[0].detail["n"]!) }
+        }
+        #expect(logged == ["0", "1", "3", "4"] && queue.take().map { $0.detail["n"] } == ["5"])
+        #expect(queue.waiting.isEmpty)
+    }
+
+    @Test func oneCharacterCanBeLong() {
+        let title = "a" + String(repeating: "\u{301}", count: 40_000)
+        #expect(title.count == 1 && EventQueue.cut(title).utf8.count <= EventQueue.longest)
+        #expect(EventQueue.cut("short é") == "short é")
+    }
+
+    @Test func dropsTheOldestWhenFull() {
+        var queue = EventQueue()
+        for i in 0..<(EventQueue.limit + 5) { queue.add(HelperEvent(kind: "k", detail: ["n": "\(i)"])) }
+        #expect(queue.waiting.count == EventQueue.limit && queue.waiting[0].detail["n"] == "5")
+    }
+}

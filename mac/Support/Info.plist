@@ -9,6 +9,9 @@
 	<key>CFBundleVersion</key><string>1</string>
 	<key>LSMinimumSystemVersion</key><string>15.1</string>
 	<key>LSUIElement</key><true/>
-	<!-- http only to a gateway running on this Mac. -->
-	<key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
+	<!-- http to a gateway running on this Mac, and to web pages that have no https. -->
+	<key>NSAppTransportSecurity</key><dict>
+		<key>NSAllowsLocalNetworking</key><true/>
+		<key>NSAllowsArbitraryLoadsInWebContent</key><true/>
+	</dict>
 </dict></plist>

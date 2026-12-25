@@ -8,6 +8,8 @@ set -euo pipefail
 cd "$(dirname "$0")"
 app="build/Assistant Gateway.app"
 swift build -c release --product AssistantGateway
+# macOS kills a running app whose signed file is overwritten, so make new files.
+rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$(swift build -c release --show-bin-path)/AssistantGateway" "$app/Contents/MacOS/AssistantGateway"
 cp Support/Info.plist "$app/Contents/Info.plist"

@@ -284,6 +284,7 @@ public actor GatewayClient {
         struct Batch: Encodable { let events: [HelperEvent] }
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
+        encoder.outputFormatting = .withoutEscapingSlashes
         try await post("events", encoder.encode(Batch(events: events)))
     }
 }

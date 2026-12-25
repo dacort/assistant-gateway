@@ -31,6 +31,9 @@ struct StatusMenu: View {
         if model.pairing != nil {
             Toggle("Share with assistants", isOn: Binding { !model.paused } set: { model.paused = !$0 })
         }
+        if model.browserOn {
+            Button(model.handedOff ? "Go to Browser" : "Take Over Browser") { model.showBrowser() }
+        }
         Divider()
         Button("Settings…") {
             openWindow(id: "main")
