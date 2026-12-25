@@ -35,7 +35,8 @@ final class AppModel {
         }
     }
     /// The browser is waiting for the user, or the user is using it.
-    private(set) var handedOff = false
+    private(set) var handedOff = false { didSet { showInAppSwitcher() } }
+    @ObservationIgnored var settingsOpen = false { didSet { showInAppSwitcher() } }
 
     @ObservationIgnored private var connection: Task<Void, Never>?
     @ObservationIgnored private var client: GatewayClient?
@@ -161,6 +162,14 @@ final class AppModel {
     func showBrowser() {
         NSApp.activate()
         browser?.showWindow()
+    }
+
+    /// The app lives in the menu bar, but macOS lists such apps in neither
+    /// Cmd-Tab nor the Dock. While it has a window the user works in, they need
+    /// a way back to it, say after copying a password elsewhere.
+    private func showInAppSwitcher() {
+        let policy: NSApplication.ActivationPolicy = handedOff || settingsOpen ? .regular : .accessory
+        if NSApp.activationPolicy() != policy { NSApp.setActivationPolicy(policy) }
     }
 
     func signOutOfBrowser() {

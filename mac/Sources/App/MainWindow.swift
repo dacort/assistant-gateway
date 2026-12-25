@@ -28,6 +28,8 @@ struct MainWindow: View {
         .formStyle(.grouped)
         .frame(width: 520)
         .frame(minHeight: 260, maxHeight: 680)
+        .onAppear { model.settingsOpen = true }
+        .onDisappear { model.settingsOpen = false }
     }
 }
 
