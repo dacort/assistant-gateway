@@ -526,7 +526,7 @@ public final class AgentBrowser {
     private func settle(_ tab: Tab, quick: Bool = false) async throws {
         try await step(quick ? 0.1 : 0.35)
         let end = ContinuousClock.now + .seconds(12)
-        while handoff == nil, .now < end, let t = tabs.contains(where: { $0 === tab }) ? active[tab.client] : nil, t.web.isLoading || t.load == .loading { try await step(0.1) }
+        while handoff == nil, .now < end, let t = tabs.contains(where: { $0 === tab }) ? active[tab.client] : nil, !t.asleep, t.web.isLoading || t.load == .loading { try await step(0.1) }
         if handoff == nil, let t = active[tab.client] { if !quick { try await step(0.15) }; do { try await checkFields(t) } catch let e as BrowserToolError where e.code == "handoff_required" {} }
     }
 
