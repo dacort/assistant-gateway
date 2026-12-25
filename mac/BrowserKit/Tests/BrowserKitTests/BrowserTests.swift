@@ -456,7 +456,7 @@ final class ReviewTests: BrowserTestCase {
         await fails("handoff_required") { try await self.text(as: "a") }
         XCTAssertEqual(last(.handoffStart)?.client, "a")
         // The person can reach A's tab now, but not B's.
-        let theirs = browser.tabs[1].web
+        let theirs = browser.tabs[1].web!
         _ = try await theirs.callAsyncJavaScript("location='/input'", arguments: [:], in: nil, contentWorld: .page)
         _ = await pageSays("(location='/spoof', 0)")
         let both = await until(5) { last(.visit, "/input") != nil && last(.visit, "/spoof") != nil }; XCTAssertTrue(both, "\(events)")
@@ -555,7 +555,7 @@ final class SafetyTests: BrowserTestCase {
         try await type("Controlled", "by agent")
         let r = try await run("browser_handoff", ["reason": "Please fill\nthis in"]); XCTAssertEqual(r["state"] as? String, "handoff")
         await fails("handoff_active") { try await self.run("browser_handoff", ["reason": "again"]) }
-        let web = browser.shown!.web
+        let web = browser.shown!.web!
         // Stands in for the person: the same events, sent while the window is theirs.
         _ = await pageSays("document.getElementById('name').select()")
         (web as NSResponder as? any NSTextInputClient)?.insertText("PERSONAL", replacementRange: NSRange(location: NSNotFound, length: 0))

@@ -30,6 +30,26 @@ run one at a time, and there is one window. While the person has it, every assis
 one that caused it sees the reason. Tabs stay open until they are closed or the browser stops, and only the tab in the
 window (the last one used) is drawn; the rest are paused by WebKit as background tabs.
 
+### Idle tabs
+
+A tab that no call and no person has used for 30 minutes goes to sleep: its page is unloaded, which ends the page's
+process and frees its memory. What the page does by itself doesn't count as use. Each tab is judged on its own, and none
+goes to sleep during a call or a handoff. With every tab asleep there is no timer and no parked window either.
+
+A sleeping tab keeps its ID, place, address and title, in memory only, and counts towards the limit of 10. Sign-ins
+stay. Typed text, scroll position and back history are lost.
+
+| | A sleeping tab |
+|---|---|
+| `browser_snapshot` (without `offset`), `browser_handoff`, the person seeing it in the window | Loads its address again, with the checks a new page gets. Results carry a `notice`. |
+| `browser_open` with its `tab` | Loads the new address only |
+| `browser_click`, `browser_type`, `browser_press`, `browser_scroll`, `browser_back` | Fail with `stale_ref` |
+| `browser_tabs`, `browser_status` | Show it as `asleep`, and leave it so |
+
+It is loaded with a plain GET, so a form is never sent twice; a page that was the answer to one may come back different.
+An address that looks like it places an order is not loaded again, not even for the person: `blocked_site`, or a line in
+the window. If loading fails, the tab goes back to sleep and keeps its address.
+
 Data lives in a named `WKWebsiteDataStore`, so sign-ins survive a relaunch. Pass `storeID` to keep several apart.
 
 ### What the app must provide
@@ -43,7 +63,7 @@ Data lives in a named `WKWebsiteDataStore`, so sign-ins survive a relaunch. Pass
 
 ## Tools
 
-Results carry the page: `{"tab","url","title","state"}`, where state is `ready`, `loading` or `handoff`, plus
+Results carry the page: `{"tab","url","title","state"}`, where state is `ready`, `loading`, `handoff` or `asleep`, plus
 `notice` when something was refused or needs explaining.
 
 | Tool | Arguments | Adds |
@@ -55,7 +75,7 @@ Results carry the page: `{"tab","url","title","state"}`, where state is `ready`,
 | `browser_press` | `key`, `tab`? | |
 | `browser_scroll` | `direction` or `ref`, `tab`? | `scroll`: `top`, `height`, `view` |
 | `browser_back` | `tab`? | |
-| `browser_tabs` | `close`? | `items` |
+| `browser_tabs` | `close`? | `items`, with a `state` only for tabs that are `asleep` |
 | `browser_handoff` | `reason` | |
 | `browser_status` | | `{"state","reason"?,"waiting_seconds"?,"page"?}` |
 
@@ -142,6 +162,7 @@ cookies included, so run the same path through `defaults delete … BrowserInspe
 ./Harness/make-app.sh          # sandboxed, signed .app; pass a codesign identity to use one
 ./Harness/check.sh             # that app against local pages: input, liveness, blocking, data across a relaunch
 ./Harness/check.sh --paste     # Cmd+V. Takes the keyboard for a moment, so run it with the screen unlocked
+./Harness/check.sh --idle      # memory and CPU of a heavy page before it is unloaded, after, and loaded again
 ```
 
 The tests open windows, some of them in front for a moment. For a browser you can drive by hand, run

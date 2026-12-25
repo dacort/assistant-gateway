@@ -10,8 +10,10 @@ final class Tab: NSObject {
 
     let id: String
     let client: String
-    let web: WKWebView
-    let input: Input
+    /// Both nil while the tab is asleep. Tabs don't fall asleep under a call or a handoff, so tools use these freely
+    /// after `wake`; everything that may meet a sleeping tab has to check.
+    private(set) var web: WKWebView!
+    private(set) var input: Input!
     unowned let owner: AgentBrowser
     let opener: String?
 
@@ -24,12 +26,22 @@ final class Tab: NSObject {
     /// host+path the person has already given back, so the same page doesn't ask again at once.
     var acknowledged: String?
     var shot: Snapshot?
+    /// When a call or the person last used it. What the page does by itself doesn't count, or one that
+    /// reloads every few minutes would never sleep.
+    private(set) var lastUsed = ContinuousClock.now
+
+    var asleep: Bool { web == nil }
+    /// The page to load again after sleeping, until a page is showing.
+    private(set) var saved: URL?
+    private var savedTitle = ""
+    /// The load under way is of `saved`.
+    private var reloading = false
 
     private var pendingDriver = false
     /// Counts page loads, so a slow name lookup can't report on a load that has been replaced.
     private var attempt = 0
     /// Who opened it is kept with it, because a handoff can end before the visit is logged.
-    private var visit: (url: URL, time: Date, person: Bool)?
+    private var visit: (url: URL, time: Date, person: Bool, titled: Bool)?
     /// WebKit announces the title after the load finishes, and clears it when the next page starts.
     private var title = ""
     private var titleWatch: NSKeyValueObservation?
@@ -41,9 +53,18 @@ final class Tab: NSObject {
         self.client = client
         self.owner = owner
         self.opener = opener
-        web = WKWebView(frame: NSRect(origin: .zero, size: BrowserWindow.pageSize), configuration: configuration)
-        input = Input(web)
         super.init()
+        revive(configuration)
+    }
+
+    func touch() { lastUsed = .now }
+
+    /// Gives the tab a web view, with nothing loaded in it.
+    func revive(_ configuration: WKWebViewConfiguration) {
+        guard asleep else { return }
+        let web = WKWebView(frame: NSRect(origin: .zero, size: BrowserWindow.pageSize), configuration: configuration)
+        self.web = web
+        input = Input(web)
         web.navigationDelegate = self
         web.uiDelegate = self
         web.allowsLinkPreview = false
@@ -51,6 +72,8 @@ final class Tab: NSObject {
         // Pinch zoom breaks the conversion from page to window coordinates.
         web.allowsMagnification = false
         web.isInspectable = UserDefaults.standard.bool(forKey: AgentBrowser.inspectKey)
+        // Clicks count as the person's, so pages could otherwise start playing sound from a hidden window.
+        web.setAllMediaPlaybackSuspended(owner.handoff == nil)
         titleWatch = web.observe(\.title) { [weak self] w, _ in
             MainActor.assumeIsolated { if let s = self, let t = w.title, !t.isEmpty { s.title = t; s.owner.tabsChanged() } }
         }
@@ -61,12 +84,31 @@ final class Tab: NSObject {
     }
 
     /// The address on screen, as opposed to web.url, which already shows one that is still being checked.
-    var committed: URL? { web.backForwardList.currentItem?.url ?? (load == .done ? web.url : nil) }
+    var committed: URL? { web?.backForwardList.currentItem?.url ?? saved ?? (load == .done ? web?.url : nil) }
+    var shownTitle: String { saved == nil ? web?.title ?? "" : savedTitle }
     static func key(_ u: URL?) -> String { (u?.host()?.lowercased() ?? "") + (u?.path() ?? "") }
 
-    func start(_ url: URL) { load = .loading; pendingDriver = owner.personHas(self); web.load(URLRequest(url: url)) }
+    func start(_ url: URL, again: Bool = false) { reloading = again; load = .loading; pendingDriver = owner.personHas(self); web.load(URLRequest(url: url)) }
+
+    /// Lets go of the web view, and with it the page's process. Only the address and title are kept: WebKit's own
+    /// saved state could send a form again.
+    func sleep() {
+        guard !asleep else { return }
+        (saved, savedTitle) = (committed, shownTitle)
+        close()
+        web = nil
+        input = nil
+        frames = [:]; mainFrame = nil; shot = nil
+        unresponsive = false
+        reloading = false
+        if load == .loading { load = .idle }
+        attempt += 1
+        // Loading it again is a new visit.
+        lastVisit = ""
+    }
 
     func close() {
+        guard !asleep else { return }
         flushVisit()
         urlWatch = nil
         titleWatch = nil
@@ -134,7 +176,7 @@ final class Tab: NSObject {
         owner.tabsChanged()
         guard visit == nil, AddressRules.loggable(u) != lastVisit, !lastVisit.isEmpty else { return }
         personNavigated = owner.personHas(self)
-        visit = (u, .now, personNavigated)
+        visit = (u, .now, personNavigated, !personNavigated)
         owner.review(self)
         // Give the page a moment to set its new title.
         flushSoon(0.5)
@@ -149,7 +191,7 @@ final class Tab: NSObject {
         lastVisit = url
         var d = ["url": url, "driver": v.person ? "human" : "agent"]
         // Titles of pages the person opened often repeat what they typed, such as a search.
-        if !v.person { d["title"] = title }
+        if v.titled { d["title"] = title }
         owner.emit(.visit, at: v.time, client: v.person ? nil : client, d)
     }
 
@@ -169,9 +211,10 @@ extension Tab: WKNavigationDelegate {
         guard !owner.isStopped, let url = a.request.url else { return done(.cancel, p) }
         if a.shouldPerformDownload { owner.notice("The page offered a download, which this browser refuses.", on: self); return done(.cancel, p) }
         if let why = owner.address.refusal(url, mainFrame: main) { block(url, why, mainFrame: main); return done(.cancel, p) }
-        if main, !person, owner.safety.isPurchase(url: url) {
+        // Nobody asked for this address just now when a sleeping tab loads it again, so then it holds for the person too.
+        if main, !person || reloading, owner.safety.isPurchase(url: url) {
             owner.refuse(.needsPerson("this address looks like it would place an order"), on: self)
-            block(url, "looks like it would place an order", mainFrame: true)
+            block(url, "its address looks like it would place an order", mainFrame: true)
             return done(.cancel, p)
         }
         let host = url.host(percentEncoded: false) ?? "", exempt = host.isEmpty || owner.address.isException(url, host: host)
@@ -212,9 +255,12 @@ extension Tab: WKNavigationDelegate {
     func webView(_ w: WKWebView, didCommit n: WKNavigation!) {
         flushVisit()
         title = ""
-        personNavigated = pendingDriver
+        // A page the person opened can still have what they typed in its address and title when the assistant wakes it.
+        personNavigated = pendingDriver || (reloading && personNavigated)
+        saved = nil
+        reloading = false
         unresponsive = false
-        if let u = w.url { visit = (u, .now, personNavigated); if Self.key(u) != acknowledged { acknowledged = nil } }
+        if let u = w.url { visit = (u, .now, pendingDriver, !personNavigated); if Self.key(u) != acknowledged { acknowledged = nil } }
         flushSoon(8)
         owner.tabsChanged()
         owner.review(self)
