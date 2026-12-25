@@ -139,7 +139,7 @@ func TestGuardType(t *testing.T) {
 		t.Fatalf("unfamiliar site: %v", err)
 	}
 	// Allowed once covers this text only.
-	r, _ := d.Approvals.Open(n.Request)
+	r, _, _ := d.Approvals.Open(n.Request)
 	if _, err := d.Approvals.Decide(r.ID, true); err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +161,7 @@ func TestGuardDenied(t *testing.T) {
 	if strings.Contains(n.Item+n.Message, "/x") {
 		t.Error("the address would reach the audit log or the client")
 	}
-	r, _ := d.Approvals.Open(n.Request)
+	r, _, _ := d.Approvals.Open(n.Request)
 	if _, err := d.Approvals.Decide(r.ID, false); err != nil {
 		t.Fatal(err)
 	}

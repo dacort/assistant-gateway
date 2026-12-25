@@ -248,7 +248,12 @@ func (d *Deps) ask(c caller, r approval.Request) error {
 	if d.Approvals == nil {
 		return fmt.Errorf("%w: %s", errDenied, r.Message)
 	}
-	if cur, ok := d.Approvals.Current(c.ClientID, r.Item); ok {
+	cur, ok, err := d.Approvals.Current(c.ClientID, r.Item)
+	if err != nil {
+		// Fail closed: without the store there is no approval to go on.
+		return fmt.Errorf("approval store: %w", err)
+	}
+	if ok {
 		switch cur.Status {
 		case approval.Approved:
 			return nil

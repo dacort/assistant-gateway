@@ -130,7 +130,12 @@ func addAnnotated[In any](s *mcp.Server, d *Deps, name, desc string, ann *mcp.To
 		raw, err := h(ctx, c, in)
 		var ask *needsUser
 		if errors.As(err, &ask) {
-			r, created := d.Approvals.Open(ask.Request)
+			r, created, oerr := d.Approvals.Open(ask.Request)
+			if oerr != nil {
+				e.Decision, e.Reason = "error", "approval store: "+oerr.Error()
+				record()
+				return nil, nil, errors.New("internal error opening an approval request")
+			}
 			e.Decision, e.Reason = "approval_required", r.Rule+": "+r.Site+" (request "+r.ID+")"
 			record()
 			return d.askApproval(req, c, r, created)
@@ -158,18 +163,33 @@ func addAnnotated[In any](s *mcp.Server, d *Deps, name, desc string, ann *mcp.To
 		released := ""
 		if err == nil && rep.RootDropped != "" && rep.RootApprovable && d.Approvals != nil {
 			if item := itemKey(rep.Root); item != "" {
-				cur, ok := d.Approvals.Current(c.ClientID, item)
+				cur, ok, aerr := d.Approvals.Current(c.ClientID, item)
 				switch {
+				case aerr != nil:
+					// Fail closed: the item stays withheld.
+					e.Decision, e.Reason = "error", "approval store: "+aerr.Error()
+					record()
+					return nil, nil, errors.New("internal error checking approvals")
 				case ok && cur.Status == approval.Approved:
-					cleaned, rep, err = c.Profile.Apply(raw, maxItems, cur.Lift)
+					// A grant can outlive a deploy now, so lift only what
+					// today's policy still allows for this rule.
+					cleaned, rep, err = c.Profile.Apply(raw, maxItems, stillLiftable(cur.Lift, c.Profile.Lift(rep.RootDropped)))
 					released = cur.ID
+					if uerr := d.Approvals.Use(cur.ID); uerr != nil {
+						d.Logger.Warn("approval use not counted", "err", uerr, "approval", cur.ID)
+					}
 				case ok && cur.Status == approval.Denied:
 					cleaned["reason"] = "the owner declined to release this item; don't ask again"
 				default:
-					r, created := d.Approvals.Open(approval.Request{
+					r, created, oerr := d.Approvals.Open(approval.Request{
 						UserID: c.UserID, ClientID: c.ClientID, ClientName: c.ClientName, Tool: name, Item: item,
 						Rule: rep.RootDropped, Lift: c.Profile.Lift(rep.RootDropped), Summary: rep.Root,
 					})
+					if oerr != nil {
+						e.Decision, e.Reason = "error", "approval store: "+oerr.Error()
+						record()
+						return nil, nil, errors.New("internal error opening an approval request")
+					}
 					e.Decision, e.Reason = "approval_required", rep.RootDropped+" (request "+r.ID+")"
 					record()
 					return d.askApproval(req, c, r, created)
