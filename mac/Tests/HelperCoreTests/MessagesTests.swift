@@ -76,6 +76,12 @@ private final class Fixture {
         try #require(try await call(tool, args, limits: limits)["items"] as? [[String: Any]])
     }
 
+    /// The error a call fails with, or nil if it works.
+    func failure(_ tool: String, _ args: [String: Any] = [:], limits: MessagesModule.Limits = .init()) async -> ToolError? {
+        do { _ = try await call(tool, args, limits: limits) } catch { return error as? ToolError }
+        return nil
+    }
+
     static let ann = MessagesModule.id(for: "+14155550101")
     static let club = MessagesModule.id(for: "chat77")
     static let stranger = MessagesModule.id(for: "+14155550103")
@@ -114,10 +120,8 @@ private func texts(_ items: [[String: Any]]) -> [String?] { items.map { $0["text
         f.add("secret prize", chat: 3, from: 3, ago: 5)
         let limits = MessagesModule.Limits(hidden: [Fixture.ann])
         for id in [Fixture.ann, Fixture.stranger, "cnope"] {
-            await #expect(throws: MessagesModule.notFound) { try await f.call("read_chat", ["id": id], limits: limits) }
-            await #expect(throws: MessagesModule.notFound) {
-                try await f.call("search_messages", ["query": "secret", "chat_id": id], limits: limits)
-            }
+            #expect(await f.failure("read_chat", ["id": id], limits: limits) == MessagesModule.notFound)
+            #expect(await f.failure("search_messages", ["query": "secret", "chat_id": id], limits: limits) == MessagesModule.notFound)
         }
         #expect(try await f.items("search_messages", ["query": "secret"], limits: limits).isEmpty)
     }
@@ -193,7 +197,7 @@ private func texts(_ items: [[String: Any]]) -> [String?] { items.map { $0["text
         let first = try await f.call("search_messages", ["query": "cafe", "limit": 1, "chat_id": Fixture.ann])
         let cursor = try #require(first["next_cursor"] as? String)
         #expect(texts(try await f.items("search_messages", ["query": "cafe", "cursor": cursor])) == ["Café at the old pier"])
-        await #expect(throws: ToolError.self) { try await f.call("search_messages", ["query": " "]) }
+        #expect(await f.failure("search_messages", ["query": " "])?.code == "bad_arguments")
     }
 
     @Test func datesNarrowIt() async throws {
@@ -206,7 +210,7 @@ private func texts(_ items: [[String: Any]]) -> [String?] { items.map { $0["text
         #expect(texts(try await f.items("read_chat", ["id": Fixture.ann, "since": five])) == ["d1", "d5"])
         #expect(texts(try await f.items("read_chat", ["id": Fixture.ann], limits: .init(days: 7))) == ["d1", "d5"])
         for bad in ["yesterday", "2026-13-01"] {
-            await #expect(throws: ToolError.self) { try await f.call("read_chat", ["id": Fixture.ann, "since": bad]) }
+            #expect(await f.failure("read_chat", ["id": Fixture.ann, "since": bad])?.code == "bad_arguments")
         }
     }
 
