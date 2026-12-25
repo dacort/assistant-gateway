@@ -1,0 +1,15 @@
+{
+  "originHash" : "2d014493088ad79bb3fd096e54d9a614271d41d2c76687e7b65485c96c069382",
+  "pins" : [
+    {
+      "identity" : "topotext",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/mattt/TopoText.git",
+      "state" : {
+        "revision" : "2d0172dd480c43da0f0ce4eab5d37e7dd8a2d13c",
+        "version" : "0.4.1"
+      }
+    }
+  ],
+  "version" : 3
+}

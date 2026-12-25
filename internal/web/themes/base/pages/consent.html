@@ -2,7 +2,7 @@
 {{define "page"}}{{template "card" .}}{{end}}
 {{define "content"}}{{with .Data}}
 <h2>Connect “{{.ClientName}}”?</h2>
-<p>This assistant wants read-only access to your gateway. Every call it makes is filtered by policy and logged in Activity.</p>
+<p>This assistant wants to read the data connected to your gateway. If you turn on the browser in the Mac app, it can also click and type on websites there, including ones you've signed in to in that browser. Every call it makes is filtered by policy and logged in Activity.</p>
 <dl class="facts"><dt>Client ID</dt><dd class="mono">{{.ClientID}}</dd><dt>Redirects to</dt><dd class="mono">{{.Redirect}}</dd></dl>
 {{if $.Error}}<p class="err" role="alert">{{$.Error}}</p>{{end}}
 <form method="post" action="/authorize">

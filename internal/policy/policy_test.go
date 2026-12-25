@@ -265,3 +265,37 @@ user_profiles:
 		t.Fatal("unknown profile in user_profiles should fail")
 	}
 }
+
+func TestWindowMasksAcrossPageBoundaries(t *testing.T) {
+	p := loadRepoPolicy(t).Profiles["default"]
+	const text = "é my ssn is 123-45-6789 ok, card 4111 1111 1111 1111 end"
+	total := len([]rune(text))
+	for from := 0; from <= total; from++ {
+		for to := from; to <= total; to++ {
+			out, _, err := p.Apply(map[string]any{"text": Window{text, from, total - to}}, 0, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := out["text"].(string)
+			if rest := strings.NewReplacer("[redacted:us_ssn]", "", "[redacted:card_number]", "").Replace(got); strings.ContainsAny(rest, "0123456789") {
+				t.Fatalf("page %d-%d leaks: %q", from, to, got)
+			}
+		}
+	}
+	// Pages that cut nothing join up to the masked whole.
+	at := func(from, to int) string {
+		out, _, _ := p.Apply(map[string]any{"text": Window{text, from, total - to}}, 0, nil)
+		return out["text"].(string)
+	}
+	if got, want := at(0, 15)+at(15, total), at(0, total); got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
+func TestWindowStillMatchesDropRules(t *testing.T) {
+	p := loadRepoPolicy(t).Profiles["default"]
+	_, rep, err := p.Apply(map[string]any{"subject": Window{Text: "Reset your password"}}, 0, nil)
+	if err != nil || rep.RootDropped != "password_reset" {
+		t.Fatal(rep, err)
+	}
+}

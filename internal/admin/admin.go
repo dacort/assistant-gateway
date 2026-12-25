@@ -21,6 +21,7 @@ import (
 	"github.com/dacort/assistant-gateway/internal/github"
 	"github.com/dacort/assistant-gateway/internal/google"
 	"github.com/dacort/assistant-gateway/internal/login"
+	"github.com/dacort/assistant-gateway/internal/mac"
 	"github.com/dacort/assistant-gateway/internal/oauthserver"
 	"github.com/dacort/assistant-gateway/internal/policy"
 	"github.com/dacort/assistant-gateway/internal/web"
@@ -31,6 +32,7 @@ type Admin struct {
 	Audit     *audit.Log
 	Google    *google.Accounts // nil when Google isn't configured
 	GitHub    *github.Accounts
+	Macs      *mac.Hub
 	Approvals *approval.Store
 	Login     *login.Server
 	Policy    *policy.File  // for today's limits on the Activity page; nil hides them
@@ -58,6 +60,10 @@ func (a *Admin) Routes(mux *http.ServeMux) {
 	mux.Handle("GET /account/github", m(http.HandlerFunc(a.githubStart)))
 	// Registered as the GitHub App's callback URL.
 	mux.Handle("GET "+GitHubCallbackPath, m(http.HandlerFunc(a.githubCallback)))
+	mux.Handle("GET "+MacPath, m(http.HandlerFunc(a.macPage)))
+	mux.Handle("POST "+MacPath, m(http.HandlerFunc(a.macCode)))
+	mux.Handle("POST /account/mac/remove", m(http.HandlerFunc(a.macRemove)))
+	mux.Handle("POST /account/sites/remove", m(http.HandlerFunc(a.siteRemove)))
 	mux.Handle("GET /account/approvals/{id}", m(http.HandlerFunc(a.approvalPage)))
 	mux.Handle("POST /account/approvals/{id}", m(http.HandlerFunc(a.approvalDecide)))
 	mux.Handle("GET /account/google", m(http.HandlerFunc(a.googleStart)))
@@ -184,7 +190,7 @@ func (a *Admin) renderAccount(w http.ResponseWriter, r *http.Request, status int
 		errMsg = "approvals: " + err.Error()
 	}
 	for _, p := range pending {
-		v.Approvals = append(v.Approvals, web.PendingApproval{ID: p.ID, ClientName: p.ClientName, Rule: p.Rule, Subject: p.Summary["subject"]})
+		v.Approvals = append(v.Approvals, web.PendingApproval{ID: p.ID, ClientName: p.ClientName, Rule: p.Rule, Subject: p.Summary["subject"], Site: p.Site})
 	}
 	if a.Google != nil {
 		accts, err := a.Google.List(r.Context(), me.ID)
@@ -197,6 +203,20 @@ func (a *Admin) renderAccount(w http.ResponseWriter, r *http.Request, status int
 	}
 	if a.GitHub != nil {
 		v.GitHub = a.githubView(r, me.ID)
+	}
+	if a.Macs != nil {
+		sites, err := a.Macs.Store.Sites(me.ID)
+		if err != nil && errMsg == "" {
+			errMsg = err.Error()
+		}
+		v.Sites = sites
+		macs, err := a.Macs.List(me.ID)
+		if err != nil && errMsg == "" {
+			errMsg = err.Error()
+		}
+		for _, m := range macs {
+			v.Macs = append(v.Macs, macView(m))
+		}
 	}
 	a.render(w, r, status, "account", "Your account", errMsg, v)
 }
@@ -436,7 +456,7 @@ func (a *Admin) approvalPage(w http.ResponseWriter, r *http.Request) {
 	}
 	a.render(w, r, http.StatusOK, "approval", "Approve access", "", web.ApprovalView{ID: req.ID, ClientName: req.ClientName,
 		ClientID: req.ClientID, Tool: req.Tool, Rule: req.Rule, Summary: req.Summary, Status: string(req.Status),
-		Grant: approval.GrantTTL.String()})
+		Grant: approval.GrantTTL.String(), Site: req.Site, Remember: req.Remember})
 }
 
 func (a *Admin) approvalDecide(w http.ResponseWriter, r *http.Request) {
@@ -445,14 +465,26 @@ func (a *Admin) approvalDecide(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, approval.ErrNotFound.Error(), http.StatusNotFound)
 		return
 	}
-	req, err := a.Approvals.Decide(req.ID, r.FormValue("decision") == "approve")
+	decision, args := r.FormValue("decision"), map[string]string{"id": req.ID, "item": req.Item, "rule": req.Rule, "tool": req.Tool}
+	always := decision == "always" && req.Site != "" && req.Remember
+	req, err := a.Approvals.Decide(req.ID, decision == "approve" || always)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusConflict)
 		return
 	}
+	if req.Site != "" {
+		args["site"] = req.Site
+	}
+	if always {
+		args["remember"] = "yes"
+		if err := a.Macs.Store.AllowSite(req.UserID, req.Site); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+	}
 	if err := a.Audit.Record(audit.Entry{
 		UserID: req.UserID, ClientID: req.ClientID, ClientName: req.ClientName, Profile: "-", Tool: "approval",
-		Args:     audit.JSON(map[string]string{"id": req.ID, "item": req.Item, "rule": req.Rule, "tool": req.Tool}),
+		Args:     audit.JSON(args),
 		Decision: string(req.Status),
 	}); err != nil {
 		http.Error(w, "audit write failed: "+err.Error(), http.StatusInternalServerError)

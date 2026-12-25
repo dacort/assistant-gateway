@@ -95,6 +95,7 @@ select::-ms-expand{display:none}
 .panel.narrow{max-width:640px}
 .panel-h{display:flex;justify-content:space-between;align-items:baseline;gap:12px;padding:16px 18px 10px}
 .panel-h a{font-size:14px;white-space:nowrap}
+.panel-f .field+.field,.panel-f .field+.sub{margin-top:12px}
 .panel-note{padding:0 18px 16px}
 .panel-f{padding:14px 18px;border-top:1px solid var(--line)}
 .panel-f.sub{font-size:13px}

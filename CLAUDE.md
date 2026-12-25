@@ -47,7 +47,7 @@ on the code.
   descriptions. Tool-level disclosure (lazy tool schemas) is still a WG topic, not spec.
 - `internal/approval`: owner approvals for withheld items, in `/data/approvals.db` (10-minute TTLs,
   so a deploy or an idle stop keeps live requests and grants; expired rows are swept every minute
-  with `secure_delete` on; a removed user's rows go with them). Drop rules
+  with `secure_delete` on and the WAL emptied after; a removed user's rows go with them). Drop rules
   with `approvable: true` leave stubs in lists; reading the item opens a request keyed by
   client + `account:id` and records the user who owns the assistant. `/account/approvals/{id}`
   approves or denies it, for that user only (the owner also decides pre-setup requests).
@@ -117,6 +117,17 @@ on the code.
   `needs_reconnect` and calls fail with `github.ReconnectError`. App-token 404s carry a hint
   to add the repo. Disconnect revokes the grant (`DELETE /applications/{client_id}/grant`).
   Self-hosting steps: `docs/github-app.md`.
+- `internal/mac`: users' own Macs. The Mac app dials out and holds `POST /mac/v1/connect`
+  open; calls go down it as JSON lines and answers come back on `/mac/v1/replies`
+  (`docs/mac-protocol.md`). `Hub.Call` picks the user's connected Mac offering the tool.
+  A Mac must ack a call before running it, so an unacked call never ran and anything later
+  is reported as outcome unknown; never retry one. An assistant sticks to the Mac it used last
+  (`Hub.pick`). Error text from a Mac is masked and capped, and its events are limited to `eventKinds`. Paired at `/account/mac` with a one-time
+  code; keys and codes are hashed in `/data/macs.db`. Mac tools are defined in
+  `tools/mac.go`, never by the Mac. The browser's are in `tools/browser.go` and carry their own
+  annotations (`addAnnotated`), because hosts ask before calls that aren't read-only; its rules
+  about purchases, password fields and local addresses are enforced on the Mac, by
+  `mac/BrowserKit`. An open stream keeps a Fly machine from stopping.
 - `internal/web`: renders every HTML page through a theme (see `docs/themes.md`). Templates
   are embedded under `themes/base/`; `views.go` is the typed data contract themes are
   written against (`Page` + one view per page), so add fields there rather than passing maps.
@@ -177,7 +188,18 @@ fly deploy                      # or merge to main; CI deploys when FLY_APP is s
 - One machine + SQLite on a volume. Never scale to 2 machines without moving state.
 - Policy is baked into the image (Docker Compose mounts it instead); on Fly, changing it
   is a commit + `fly deploy`, so policy history lives in git.
-- Read-only only. No tool writes upstream. Writes are V2 and need per-call approval.
+- Connectors are read-only: no tool writes to Google, GitHub or Notes. Writes are V2 and need
+  per-call approval. The one exception is the agent's browser, which can click and type on
+  websites (adding to a cart, say) once the user turns it on in the Mac app. Signing in,
+  buying, sending, posting, deleting, transferring and booking are the user's, by handoff
+  (`mac/BrowserKit` refuses them; telling them apart is best effort).
+- The browser could carry private data out in an address or typed text. `tools/browserguard.go`
+  asks the user (reusing `internal/approval`) only when an assistant that read something private in
+  the last 24 hours writes an address or text for a site outside `knownsites.txt` and the user's own
+  list, or opens a link from mail or an invitation. Clicks aren't checked, since the page wrote them.
+  Sites that let one visitor collect what another sends don't belong in `knownsites.txt`.
+- Audit rows can't be deleted, so arguments that can hold secrets implement `forAudit`
+  (`tools.go`): typed text is logged as a length, addresses without query or fragment.
 - GitHub `read_file` is named `read_repo_file` so Drive's `read_file` (V2) can keep its name.
 - 10 failed admin-password attempts in 15 min locks out password sign-in for everyone
   (single user, so that's a feature, not a bug). Passkeys and email links still work.
@@ -189,8 +211,6 @@ fly deploy                      # or merge to main; CI deploys when FLY_APP is s
 
 ## Next steps
 
-- V2: Drive (`search_files`, `read_file` text export), browser adapter (LinkedIn,
-  read-only, allowlisted), approval flow for writes (reuse `internal/approval`), daily digest of unusual calls.
-- Later: local connectors (Apple Notes, iMessage) through an agent on the owner's own
-  machine, reached by an outbound tunnel.
+- V2: Drive (`search_files`, `read_file` text export), approval flow for writes (reuse `internal/approval`), daily digest of unusual calls.
+- Mac app (`mac/`, in progress): Notes, the agent's browser, then iMessage.
 - Open: per-assistant policy profiles (`client_profiles` already supported); Litestream to S3.

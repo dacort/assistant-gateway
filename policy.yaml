@@ -19,6 +19,20 @@ profiles:
       read_pr_file:   { allow: true }
       read_repo_file: { allow: true }
       search_code:    { allow: true, max_results: 30 }
+      # On the user's own Mac, through the helper app.
+      search_notes:   { allow: true, max_results: 25 }
+      read_note:      { allow: true, max_bytes: 80000 } # a full page in any language
+      # The agent's own browser on that Mac. It can click and type, but not buy.
+      browser_open:     { allow: true }
+      browser_snapshot: { allow: true, max_bytes: 200000 }
+      browser_click:    { allow: true }
+      browser_type:     { allow: true }
+      browser_press:    { allow: true }
+      browser_scroll:   { allow: true }
+      browser_back:     { allow: true }
+      browser_tabs:     { allow: true }
+      browser_handoff:  { allow: true }
+      browser_status:   { allow: true }
 
     # GitHub users and orgs whose repos this profile may read. Omit to allow
     # every repo the user's token can see.

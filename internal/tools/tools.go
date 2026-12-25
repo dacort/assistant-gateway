@@ -17,6 +17,7 @@ import (
 	"github.com/dacort/assistant-gateway/internal/audit"
 	"github.com/dacort/assistant-gateway/internal/github"
 	"github.com/dacort/assistant-gateway/internal/google"
+	"github.com/dacort/assistant-gateway/internal/mac"
 	"github.com/dacort/assistant-gateway/internal/policy"
 	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -27,10 +28,14 @@ type Deps struct {
 	Audit  *audit.Log
 	Google *google.Accounts // nil when Google isn't configured
 	GitHub *github.Accounts
+	Macs   *mac.Hub // users' own Macs, reached through the helper app
 	Logger *slog.Logger
 	// Approvals releases withheld items on the owner's say-so; nil disables it.
 	Approvals *approval.Store
 	PublicURL string
+
+	guard guard
+	names map[string]bool // every tool registered through add
 }
 
 // caller is who is calling: the gateway user, through which assistant client.
@@ -70,12 +75,32 @@ type handler[In any] func(ctx context.Context, c caller, in In) (any, error)
 
 var errDenied = errors.New("denied by gateway policy")
 
+// forAudit is implemented by arguments that can hold something the log must not
+// keep, since audit rows can never be deleted.
+type forAudit interface{ forAudit() any }
+
+func auditArgs(in any) string {
+	if f, ok := in.(forAudit); ok {
+		in = f.forAudit()
+	}
+	return audit.JSON(in)
+}
+
+// add registers a read-only tool. Everything goes through addAnnotated.
 func add[In any](s *mcp.Server, d *Deps, name, desc string, h handler[In]) {
+	addAnnotated(s, d, name, desc, &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true}, h)
+}
+
+func addAnnotated[In any](s *mcp.Server, d *Deps, name, desc string, ann *mcp.ToolAnnotations, h handler[In]) {
 	tool := &mcp.Tool{
 		Name:        name,
 		Description: desc,
-		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true},
+		Annotations: ann,
 	}
+	if d.names == nil {
+		d.names = map[string]bool{}
+	}
+	d.names[name] = true
 	mcp.AddTool(s, tool, func(ctx context.Context, req *mcp.CallToolRequest, in In) (*mcp.CallToolResult, any, error) {
 		start := time.Now()
 		var ti *auth.TokenInfo
@@ -86,7 +111,7 @@ func add[In any](s *mcp.Server, d *Deps, name, desc string, h handler[In]) {
 		c.Protocol = req.ProtocolVersion()
 		c.Elicitation = elicitationModes(req.ClientCapabilities())
 		c.Profile = d.Policy.ProfileFor(c.ClientID, c.ClientName, c.UserEmail)
-		e := audit.Entry{UserID: c.UserID, ClientID: c.ClientID, ClientName: c.ClientName, Profile: c.Profile.Name, Tool: name, Args: audit.JSON(in)}
+		e := audit.Entry{UserID: c.UserID, ClientID: c.ClientID, ClientName: c.ClientName, Profile: c.Profile.Name, Tool: name, Args: auditArgs(in)}
 		record := func() {
 			e.DurationMS = time.Since(start).Milliseconds()
 			if err := d.Audit.Record(e); err != nil {
@@ -103,6 +128,27 @@ func add[In any](s *mcp.Server, d *Deps, name, desc string, h handler[In]) {
 		}
 
 		raw, err := h(ctx, c, in)
+		var ask *needsUser
+		if errors.As(err, &ask) {
+			r, created, oerr := d.Approvals.Open(ask.Request)
+			if oerr != nil {
+				e.Decision, e.Reason = "error", "approval store: "+oerr.Error()
+				record()
+				return nil, nil, errors.New("internal error opening an approval request")
+			}
+			e.Decision, e.Reason = "approval_required", r.Rule+": "+r.Site+" (request "+r.ID+")"
+			record()
+			return d.askApproval(req, c, r, created)
+		}
+		var fromMac *mac.ToolError
+		if errors.As(err, &fromMac) {
+			// The Mac's wording gets the same masking as its results.
+			rep := &policy.Report{Redactions: map[string]int{}}
+			err = errors.New(clip(c.Profile.RedactString(fromMac.Message, rep), maxMacError))
+			if !rep.Empty() {
+				e.Redactions = audit.JSON(rep)
+			}
+		}
 		if err != nil {
 			e.Decision, e.Reason = "error", err.Error()
 			if errors.Is(err, errDenied) {
@@ -155,6 +201,7 @@ func add[In any](s *mcp.Server, d *Deps, name, desc string, h handler[In]) {
 			record()
 			return nil, nil, errors.New("internal error applying policy")
 		}
+		d.guard.saw(c, name, cleaned)
 		fit := policy.Fit(cleaned, c.Profile.MaxBytes(name))
 		noteWithheld(cleaned, rep)
 		b, _ := json.Marshal(cleaned)
@@ -176,6 +223,16 @@ func add[In any](s *mcp.Server, d *Deps, name, desc string, h handler[In]) {
 		record()
 		return nil, cleaned, nil
 	})
+}
+
+// maxMacError is plenty for a sentence or two about what went wrong.
+const maxMacError = 1000
+
+func clip(s string, max int) string {
+	if len(s) <= max {
+		return s
+	}
+	return strings.ToValidUTF8(s[:max], "") + "…"
 }
 
 // noteWithheld tells the assistant how many results policy left out and why,
@@ -222,7 +279,7 @@ type Connector interface {
 
 // Connectors lists every connector the gateway knows about, configured or not.
 func Connectors() []Connector {
-	return []Connector{googleConnector{}, githubConnector{}}
+	return []Connector{googleConnector{}, githubConnector{}, macConnector{}}
 }
 
 func Register(s *mcp.Server, d *Deps) {

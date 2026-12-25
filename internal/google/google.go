@@ -12,6 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/dacort/assistant-gateway/internal/policy"
 	"golang.org/x/oauth2"
 	"golang.org/x/oauth2/google"
 )
@@ -134,16 +135,18 @@ type Thread struct {
 }
 
 type Message struct {
-	ID          string   `json:"id"`
-	From        string   `json:"from"`
-	To          string   `json:"to"`
-	Cc          string   `json:"cc,omitempty"`
-	Date        string   `json:"date"`
-	Subject     string   `json:"subject"`
-	Body        string   `json:"body"`
-	BodyChars   int      `json:"body_chars"`
-	NextOffset  int      `json:"next_offset,omitempty"`
-	Attachments []string `json:"attachments,omitempty"`
+	ID      string `json:"id"`
+	From    string `json:"from"`
+	To      string `json:"to"`
+	Cc      string `json:"cc,omitempty"`
+	Date    string `json:"date"`
+	Subject string `json:"subject"`
+	// Body is the whole text with the page marked in it, so policy can mask
+	// what a page boundary would cut in two.
+	Body        policy.Window `json:"body"`
+	BodyChars   int           `json:"body_chars"`
+	NextOffset  int           `json:"next_offset,omitempty"`
+	Attachments []string      `json:"attachments,omitempty"`
 }
 
 // ThreadView controls how much of a thread comes back. With MessageID empty,
@@ -200,7 +203,7 @@ func (a *Account) ReadThread(ctx context.Context, id string, view ThreadView) (*
 		if msg.NextOffset > 0 {
 			msg.NextOffset = end
 		}
-		msg.Body = body[start:end]
+		msg.Body = policy.Window{Text: body, Before: utf8.RuneCountInString(body[:start]), After: utf8.RuneCountInString(body[end:])}
 		out.Messages = append(out.Messages, msg)
 	}
 	if !found {

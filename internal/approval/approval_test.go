@@ -124,7 +124,8 @@ func TestSurvivesRestart(t *testing.T) {
 	clock(s1, start)
 	granted, _, _ := s1.Open(Request{UserID: "alice", ClientID: "c1", Item: "me@x:t1", Rule: "r",
 		Lift: map[string]bool{"r": true}})
-	waiting, _, _ := s1.Open(Request{UserID: "alice", ClientID: "c1", Item: "me@x:t2", Rule: "r"})
+	waiting, _, _ := s1.Open(Request{UserID: "alice", ClientID: "c1", Item: "me@x:t2", Rule: "r",
+		Message: "open a page", Site: "example.com", Remember: true})
 	stale, _, _ := s1.Open(Request{UserID: "alice", ClientID: "c1", Item: "me@x:t3", Rule: "r"})
 	if _, err := s1.Decide(granted.ID, true); err != nil {
 		t.Fatal(err)
@@ -140,8 +141,12 @@ func TestSurvivesRestart(t *testing.T) {
 	if cur, ok, err := s2.Current("c1", "me@x:t1"); err != nil || !ok || cur.Status != Approved || !cur.Lift["r"] {
 		t.Fatalf("grant lost on restart: %+v %v %v", cur, ok, err)
 	}
-	if again, created, _ := s2.Open(Request{ClientID: "c1", Item: "me@x:t2"}); created || again.ID != waiting.ID {
+	again, created, _ := s2.Open(Request{ClientID: "c1", Item: "me@x:t2"})
+	if created || again.ID != waiting.ID {
 		t.Fatal("a retry after a restart should find the waiting request")
+	}
+	if again.Message != "open a page" || again.Site != "example.com" || !again.Remember {
+		t.Fatalf("browser request fields lost on restart: %+v", again)
 	}
 	if _, err := s2.Decide(waiting.ID, true); err != nil {
 		t.Fatalf("the owner can still decide after a restart: %v", err)

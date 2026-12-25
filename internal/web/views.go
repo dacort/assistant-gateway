@@ -109,6 +109,8 @@ type AccountView struct {
 	GoogleConfigured bool
 	GoogleAccounts   []GoogleAccount
 	GitHub           GitHubStatus
+	Macs             []Mac
+	Sites            []string // allowed in the agent's browser; POST site to /account/sites/remove
 	Approvals        []PendingApproval
 	Assistants       []Assistant
 	MCPURL           string // the URL to add to an assistant
@@ -199,11 +201,28 @@ type GitHubLevel struct {
 	Selected    bool
 }
 
+// Mac is a computer paired through the helper app.
+type Mac struct {
+	ID       string
+	Name     string
+	Online   bool
+	LastSeen time.Time // zero if it never connected
+	Offers   []string  // what's turned on while online, e.g. "Notes"
+}
+
+// "mac": pairing a Mac. POST /account/mac shows the page again with a code.
+type MacView struct {
+	GatewayURL string
+	Code       string // shown once
+	Minutes    int    // how long the code works
+}
+
 type PendingApproval struct {
 	ID         string
 	ClientName string
 	Rule       string
 	Subject    string
+	Site       string // set when it asks to use a website, not to release an item
 }
 
 type Assistant struct {
@@ -297,6 +316,8 @@ type ApprovalView struct {
 	Summary    map[string]string
 	Status     string // pending | approved | denied | expired
 	Grant      string // how long an approval lasts
+	Site       string // the website it asks to use; "" for a withheld item
+	Remember   bool   // Site may be allowed from now on (POST decision=always)
 }
 
 // "consent": an assistant asking to connect. Locked like "approval".

@@ -292,10 +292,11 @@ run `docker compose restart`.
 
 ## Keeping it running
 
-**Data.** Everything is in five SQLite files in the data directory: `login.db` (people,
+**Data.** Everything is in six SQLite files in the data directory: `login.db` (people,
 passkeys, sessions), `gateway.db` (assistants and their tokens), `connections.db`
-(encrypted Google and GitHub tokens), `audit.db` (the call log) and `approvals.db`
-(approval requests, deleted when they expire). Back up the directory
+(encrypted Google and GitHub tokens), `macs.db` (paired Macs, keys hashed, and sites you allowed),
+`audit.db` (the call log) and `approvals.db` (approval requests, deleted when they expire).
+Back up the directory
 and your encryption key together. On Fly.io, volume snapshots are taken daily.
 
 **Upgrading.** With the published image, `docker compose pull && docker compose up -d`.

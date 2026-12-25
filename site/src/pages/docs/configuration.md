@@ -31,6 +31,7 @@ lede: Set these environment variables on the server. Keep passwords, tokens and 
 | `gateway.db` | OAuth clients and tokens (hashed) |
 | `login.db` | users, passkeys, sessions (hashed) |
 | `connections.db` | connected Google accounts and GitHub connections (sealed) |
+| `macs.db` | paired Macs and pairing codes (keys and codes hashed), and sites you allowed in the agent's browser |
 | `audit.db` | the audit log, append-only (updates and deletes are blocked by triggers) |
 | `approvals.db` | approval requests and grants, deleted when they expire (about 10 minutes) |
 

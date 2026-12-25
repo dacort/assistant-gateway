@@ -54,9 +54,15 @@ type Request struct {
 	Rule    string
 	Lift    map[string]bool
 	Summary map[string]string
-	Status  Status
-	Created time.Time
-	Expires time.Time
+	// Message tells the client what is being asked, when it isn't about a
+	// withheld item. Site is the website it is about, and Remember says the
+	// user may allow that site from now on.
+	Message  string
+	Site     string
+	Remember bool
+	Status   Status
+	Created  time.Time
+	Expires  time.Time
 	// Uses counts reads released under this approval.
 	Uses int
 }
@@ -72,6 +78,9 @@ CREATE TABLE IF NOT EXISTS approvals (
   rule TEXT NOT NULL,
   lift TEXT NOT NULL,
   summary TEXT NOT NULL,
+  message TEXT NOT NULL DEFAULT '',
+  site TEXT NOT NULL DEFAULT '',
+  remember INTEGER NOT NULL DEFAULT 0,
   status TEXT NOT NULL CHECK (status IN ('pending','approved','denied')),
   created_at INTEGER NOT NULL,
   decided_at INTEGER,
@@ -97,6 +106,7 @@ type Store struct {
 	hooks map[string][]func(Status)
 
 	stop     chan struct{}
+	stopped  chan struct{}
 	stopOnce sync.Once
 }
 
@@ -112,7 +122,8 @@ func open(path string, now func() time.Time, every time.Duration) (*Store, error
 	if err != nil {
 		return nil, err
 	}
-	s := &Store{db: db, now: now, hooks: map[string][]func(Status){}, stop: make(chan struct{})}
+	s := &Store{db: db, now: now, hooks: map[string][]func(Status){},
+		stop: make(chan struct{}), stopped: make(chan struct{})}
 	if err := s.sweep(); err != nil {
 		db.Close()
 		return nil, err
@@ -122,6 +133,7 @@ func open(path string, now func() time.Time, every time.Duration) (*Store, error
 }
 
 func (s *Store) sweepLoop(every time.Duration) {
+	defer close(s.stopped)
 	t := time.NewTicker(every)
 	defer t.Stop()
 	for {
@@ -144,13 +156,13 @@ func NewStore() *Store {
 }
 
 func (s *Store) Close() error {
-	s.stopOnce.Do(func() { close(s.stop) })
+	s.stopOnce.Do(func() { close(s.stop); <-s.stopped })
 	return s.db.Close()
 }
 
 var ErrNotFound = errors.New("approval request not found or expired")
 
-const cols = `id, user_id, client_id, client_name, tool, item, rule, lift, summary, status, created_at, expires_at, uses`
+const cols = `id, user_id, client_id, client_name, tool, item, rule, lift, summary, message, site, remember, status, created_at, expires_at, uses`
 
 func ms(t time.Time) int64 { return t.UnixMilli() }
 
@@ -161,7 +173,7 @@ func scan(row scanner) (Request, error) {
 	var lift, summary, status string
 	var created, expires int64
 	if err := row.Scan(&r.ID, &r.UserID, &r.ClientID, &r.ClientName, &r.Tool, &r.Item, &r.Rule,
-		&lift, &summary, &status, &created, &expires, &r.Uses); err != nil {
+		&lift, &summary, &r.Message, &r.Site, &r.Remember, &status, &created, &expires, &r.Uses); err != nil {
 		return Request{}, err
 	}
 	if err := json.Unmarshal([]byte(lift), &r.Lift); err != nil {
@@ -209,10 +221,10 @@ func (s *Store) Open(r Request) (out Request, created bool, err error) {
 	lift, _ := json.Marshal(nonNil(r.Lift))
 	summary, _ := json.Marshal(nonNil(r.Summary))
 	res, err := s.db.Exec(`INSERT INTO approvals
-	  (id, user_id, client_id, client_name, tool, item, rule, lift, summary, status, created_at, expires_at)
-	  VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING`,
+	  (id, user_id, client_id, client_name, tool, item, rule, lift, summary, message, site, remember, status, created_at, expires_at)
+	  VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING`,
 		r.ID, r.UserID, r.ClientID, r.ClientName, r.Tool, r.Item, r.Rule, string(lift), string(summary),
-		string(Pending), ms(r.Created), ms(r.Expires))
+		r.Message, r.Site, r.Remember, string(Pending), ms(r.Created), ms(r.Expires))
 	if err != nil {
 		return Request{}, false, err
 	}
@@ -350,8 +362,16 @@ func (s *Store) Pending(userIDs ...string) ([]Request, error) {
 
 // sweep deletes expired requests and grants, and forgets their hooks.
 func (s *Store) sweep() error {
-	if _, err := s.db.Exec(`DELETE FROM approvals WHERE expires_at <= ?`, ms(s.now())); err != nil {
+	res, err := s.db.Exec(`DELETE FROM approvals WHERE expires_at <= ?`, ms(s.now()))
+	if err != nil {
 		return err
+	}
+	if n, _ := res.RowsAffected(); n > 0 {
+		// secure_delete scrubs the main file, but the WAL still holds the
+		// frames that wrote the row. Checkpoint and empty it.
+		if _, err := s.db.Exec(`PRAGMA wal_checkpoint(TRUNCATE)`); err != nil {
+			return err
+		}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()

@@ -39,7 +39,12 @@ func (d *Deps) askApproval(req *mcp.CallToolRequest, c caller, r approval.Reques
 	} else if org := r.Summary["organizer"]; org != "" {
 		what = "an event organized by " + org
 	}
+	next := "Give the user this link and ask them to approve. When they say they have, repeat this exact call."
 	msg := fmt.Sprintf("%s wants to read %s that the gateway withholds (%s). Approve or deny it on the gateway.", c.ClientName, what, r.Rule)
+	if r.Message != "" {
+		msg = r.Message
+		next += " If another source would do, use that instead of waiting."
+	}
 	// Summary was taken before redaction; this text goes to the client.
 	msg = c.Profile.RedactString(msg, nil)
 
@@ -72,7 +77,7 @@ func (d *Deps) askApproval(req *mcp.CallToolRequest, c caller, r approval.Reques
 			"status":     "pending",
 			"url":        link,
 			"expires_at": r.Expires.UTC().Format(time.RFC3339),
-			"next_step":  "Give the user this link and ask them to approve. When they say they have, repeat this exact call.",
+			"next_step":  next,
 		},
 	}, nil
 }
