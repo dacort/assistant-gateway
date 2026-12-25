@@ -37,7 +37,7 @@ Reading Messages**, then turn it on.
 modules that answer tool calls. `Sources/App` is the menu bar app. To add a feature, write a
 `HelperModule`, add it to `AppModel.modules` with a switch, and define its tools in the
 gateway's `internal/tools`. Notes are read with [TopoText](https://github.com/mattt/TopoText).
-Messages is read with our own queries; [Madrid](https://github.com/mattt/Madrid) decodes the text.
+Messages is read with our own queries.
 
 `swift test` in this folder runs the tests. To include the one that talks to a real gateway:
 

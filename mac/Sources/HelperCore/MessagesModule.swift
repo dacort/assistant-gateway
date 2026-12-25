@@ -1,6 +1,5 @@
 import CryptoKit
 import Foundation
-import TypedStream
 
 /// Lists, reads and searches Messages, straight from its database. Read-only:
 /// the folder grant doesn't allow writing, and the database is opened that way.
@@ -304,7 +303,7 @@ public struct MessagesModule: HelperModule {
     private static func text(_ row: SQLite.Row) -> String? {
         var text = row.text(5) ?? ""
         if text.isEmpty, let archive = row.data(6), !archive.isEmpty {
-            guard let decoded = try? TypedStreamDecoder.decodeFirst(archive)?.stringValue else { return nil }
+            guard let decoded = ArchivedText.string(in: archive) else { return nil }
             text = decoded
         }
         // Stands where an attachment goes.

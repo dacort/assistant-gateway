@@ -228,6 +228,23 @@ private func texts(_ items: [[String: Any]]) -> [String?] { items.map { $0["text
     }
 }
 
+@Suite struct ArchivedTextTests {
+    @Test(arguments: ["Hello", "", "é👩‍👩‍👧", String(repeating: "a", count: 127), String(repeating: "b", count: 128), String(repeating: "日", count: 30_000)])
+    func readsWhatFoundationWrites(_ text: String) {
+        let styled = NSMutableAttributedString(string: text)
+        if !text.isEmpty { styled.addAttribute(.init("part"), value: NSNumber(value: 1), range: NSRange(location: 0, length: 1)) }
+        for value in [NSAttributedString(string: text), styled] {
+            let archive = NSArchiver.archivedData(withRootObject: value)
+            #expect(ArchivedText.string(in: archive) == text)
+            for cut in stride(from: 0, to: min(archive.count, 90), by: 7) {
+                _ = ArchivedText.string(in: archive.prefix(cut))  // damaged, so anything but a crash
+            }
+        }
+    }
+
+    @Test func refusesOtherData() { #expect(ArchivedText.string(in: Data("NSString".utf8)) == nil) }
+}
+
 @Suite struct ContactNamesTests {
     @Test func matchesHowNumbersAreSaved() {
         var names = ContactNames()
