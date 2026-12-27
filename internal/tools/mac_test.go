@@ -155,3 +155,33 @@ func TestWhoamiListsOnlyGatewayTools(t *testing.T) {
 		t.Fatal(text)
 	}
 }
+
+func TestMessagesGoThroughPolicy(t *testing.T) {
+	got := make(chan map[string]any, 1)
+	cs, _ := macSession(t, []string{"list_chats", "read_chat", "search_messages"}, func(args map[string]any) map[string]any {
+		got <- args
+		msg := map[string]any{"from": "Ann", "text": "ssn 123-45-6789 ok", "after": 10}
+		if args["id"] == nil && args["query"] == nil {
+			return map[string]any{"result": map[string]any{"items": []any{map[string]any{"id": "c1", "last_message": msg}}}}
+		}
+		return map[string]any{"result": map[string]any{"items": []any{msg, map[string]any{"from": "Ann", "withheld": "sign_in_code"}}}}
+	})
+	for tool, args := range map[string]map[string]any{
+		"list_chats": {"limit": 999}, "read_chat": {"id": "c1", "limit": 999}, "search_messages": {"query": "x", "limit": 999},
+	} {
+		text, isErr := callText(t, cs, tool, args)
+		if isErr || strings.Contains(text, "123-4") || strings.Contains(text, "after") || !strings.Contains(text, "Ann") {
+			t.Fatal(tool, text)
+		}
+		if sent := <-got; sent["limit"].(float64) > 100 || sent["max_days"] != nil {
+			t.Fatal(tool, sent)
+		}
+	}
+}
+
+func TestMessagesLookback(t *testing.T) {
+	c := caller{Profile: &policy.Profile{Tools: map[string]policy.ToolRule{"read_chat": {Allow: true, MaxLookbackDays: 30}}}}
+	if args := withMaxDays(c, "read_chat", readChatIn{ID: "c1"}); args["max_days"] != 30 || args["id"] != "c1" {
+		t.Fatal(args)
+	}
+}

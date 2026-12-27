@@ -8,6 +8,7 @@
 	<key>CFBundleShortVersionString</key><string>0.1.0</string>
 	<key>CFBundleVersion</key><string>1</string>
 	<key>LSMinimumSystemVersion</key><string>15.1</string>
+	<key>NSContactsUsageDescription</key><string>Shows assistants names instead of phone numbers in the conversations you share.</string>
 	<key>LSUIElement</key><true/>
 	<!-- http to a gateway running on this Mac, and to web pages that have no https. -->
 	<key>NSAppTransportSecurity</key><dict>

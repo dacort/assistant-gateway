@@ -64,17 +64,26 @@ enum KeyStore {
     }
 }
 
-/// Read-only access to the Notes folder, which the user grants by picking it.
-/// That avoids Full Disk Access, which would open everything else too.
+/// Read-only access to a folder, which the user grants by picking it. That
+/// avoids Full Disk Access, which would open everything else too.
 @MainActor
-enum NotesAccess {
-    private static let key = "notesFolder"
-    // NSHomeDirectory() is the sandbox container, so ask for the real home.
-    static let folder = URL(fileURLWithPath: String(cString: getpwuid(getuid()).pointee.pw_dir))
-        .appending(path: "Library/Group Containers/group.com.apple.notes", directoryHint: .isDirectory)
+struct FolderAccess {
+    static let notes = FolderAccess(key: "notesFolder", app: "Notes", path: "Library/Group Containers/group.com.apple.notes")
+    static let messages = FolderAccess(key: "messagesFolder", app: "Messages", path: "Library/Messages")
+
+    private let key, app: String
+    private let folder: URL
+
+    private init(key: String, app: String, path: String) {
+        self.key = key
+        self.app = app
+        // NSHomeDirectory() is the sandbox container, so ask for the real home.
+        folder = URL(fileURLWithPath: String(cString: getpwuid(getuid()).pointee.pw_dir))
+            .appending(path: path, directoryHint: .isDirectory)
+    }
 
     /// The folder granted earlier, open for as long as the app runs.
-    static func saved() -> URL? {
+    func saved() -> URL? {
         guard let data = UserDefaults.standard.data(forKey: key) else { return nil }
         var stale = false
         guard
@@ -86,9 +95,9 @@ enum NotesAccess {
         return url
     }
 
-    static func ask() throws -> URL? {
+    func ask() throws -> URL? {
         let panel = NSOpenPanel()
-        panel.message = "This is where Notes keeps its data. Click Allow Reading to let the app search it. It can't change anything."
+        panel.message = "This is where \(app) keeps its data. Click Allow Reading to let the app search it. It can't change anything."
         panel.prompt = "Allow Reading"
         panel.directoryURL = folder
         panel.canChooseDirectories = true
@@ -100,9 +109,9 @@ enum NotesAccess {
         return saved()
     }
 
-    static func forget() { UserDefaults.standard.removeObject(forKey: key) }
+    func forget() { UserDefaults.standard.removeObject(forKey: key) }
 
-    private static func save(_ url: URL) throws {
+    private func save(_ url: URL) throws {
         let data = try url.bookmarkData(
             options: [.withSecurityScope, .securityScopeAllowOnlyReadAccess], includingResourceValuesForKeys: nil, relativeTo: nil)
         UserDefaults.standard.set(data, forKey: key)

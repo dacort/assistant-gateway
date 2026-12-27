@@ -1,5 +1,6 @@
 import AppKit
 import BrowserKit
+import Contacts
 import HelperCore
 import Network
 import Observation
@@ -13,6 +14,9 @@ final class AppModel {
     private(set) var log: [LogEntry] = []
     private(set) var notesFolder: URL?
     private(set) var folders: [(id: String, path: String)] = []
+    private(set) var messagesFolder: URL?
+    private(set) var chats: [MessagesModule.Choice] = []
+    private(set) var contactsAllowed = CNContactStore.authorizationStatus(for: .contacts) == .authorized
     var problem: String?
 
     var paused: Bool {
@@ -25,6 +29,22 @@ final class AppModel {
     var notesOn: Bool { didSet { save(notesOn, "notesOn") } }
     /// Only these are shared, so a folder made later stays private.
     var sharedFolders: Set<String> { didSet { save(Array(sharedFolders), "sharedFolders") } }
+    /// Off until the user turns it on.
+    var messagesOn: Bool { didSet { save(messagesOn, "messagesOn") } }
+    /// How far back messages go. Zero means all of them.
+    var messageDays: Int {
+        didSet {
+            save(messageDays, "messageDays")
+            loadChats()
+        }
+    }
+    var hideUnanswered: Bool {
+        didSet {
+            save(hideUnanswered, "hideUnanswered")
+            loadChats()
+        }
+    }
+    var hiddenChats: Set<String> { didSet { save(Array(hiddenChats), "hiddenChats") } }
     /// Off until the user turns it on: assistants already connected to the
     /// gateway get the browser the moment it is.
     var browserOn: Bool {
@@ -41,6 +61,7 @@ final class AppModel {
     @ObservationIgnored private var client: GatewayClient?
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var browser: AgentBrowser?
+    @ObservationIgnored private var contacts = ContactNames()
     @ObservationIgnored private let alert = HandoffAlert()
     @ObservationIgnored private var events = EventQueue()
     /// Names of the assistants that used the browser, by client ID.
@@ -53,15 +74,23 @@ final class AppModel {
         paused = defaults.bool(forKey: "paused")
         notesOn = defaults.bool(forKey: "notesOn")
         sharedFolders = Set(defaults.stringArray(forKey: "sharedFolders") ?? [])
+        messagesOn = defaults.bool(forKey: "messagesOn")
+        let limits = MessagesModule.Limits.saved()
+        messageDays = limits.days ?? 0
+        hideUnanswered = limits.hideUnanswered
+        hiddenChats = limits.hidden
         browserOn = defaults.bool(forKey: "browserOn")
         do { pairing = try KeyStore.load() } catch { problem = error.localizedDescription }
-        notesFolder = NotesAccess.saved()
+        notesFolder = FolderAccess.notes.saved()
+        messagesFolder = FolderAccess.messages.saved()
         log = LogFile.load()
         alert.onOpen = { [weak self] in self?.showBrowser() }
         applyBrowserSwitch()
         watchForChanges()
         reconnect()
         loadFolders()
+        loadChats()
+        loadContacts()
     }
 
     var status: String {
@@ -103,6 +132,7 @@ final class AppModel {
         problem = nil
         do { try KeyStore.delete() } catch { problem = error.localizedDescription }
         pairing = nil
+        messagesOn = false
         browserOn = false
         events = EventQueue()  // they belong to the old gateway's log
         // Its sign-ins must not pass to whoever pairs this Mac next.
@@ -120,14 +150,14 @@ final class AppModel {
     func chooseNotesFolder() {
         problem = nil
         do {
-            guard let url = try NotesAccess.ask() else { return }
+            guard let url = try FolderAccess.notes.ask() else { return }
             notesFolder = url
             loadFolders()
         } catch { problem = error.localizedDescription }
     }
 
     func forgetNotesFolder() {
-        NotesAccess.forget()
+        FolderAccess.notes.forget()
         notesFolder = nil
         folders = []
         notesOn = false
@@ -140,6 +170,59 @@ final class AppModel {
             do { folders = try await NotesModule(root: notesFolder, included: []).folders() } catch {
                 problem = "Notes can't be read: " + error.localizedDescription
             }
+        }
+    }
+
+    // MARK: Messages
+
+    func chooseMessagesFolder() {
+        problem = nil
+        do {
+            guard let url = try FolderAccess.messages.ask() else { return }
+            messagesFolder = url
+            loadChats()
+            if !contactsAllowed { askForContacts() }
+        } catch { problem = error.localizedDescription }
+    }
+
+    func forgetMessagesFolder() {
+        FolderAccess.messages.forget()
+        messagesFolder = nil
+        chats = []
+        messagesOn = false
+    }
+
+    private var messageLimits: MessagesModule.Limits {
+        MessagesModule.Limits(days: messageDays > 0 ? messageDays : nil, hideUnanswered: hideUnanswered, hidden: hiddenChats)
+    }
+
+    /// Fills the list of conversations in settings.
+    func loadChats() {
+        guard let messagesFolder else { return }
+        let module = MessagesModule(root: messagesFolder, limits: messageLimits, names: contacts)
+        Task {
+            do {
+                let found = try await Task.detached { try module.choices() }.value
+                if self.messagesFolder != nil { chats = found }
+            } catch { problem = "Messages can't be read: " + error.localizedDescription }
+        }
+    }
+
+    /// Without this, conversations show numbers and addresses only.
+    func askForContacts() {
+        Task {
+            contactsAllowed = (try? await CNContactStore().requestAccess(for: .contacts)) ?? false
+            loadContacts()
+        }
+    }
+
+    private func loadContacts() {
+        guard contactsAllowed else { return }
+        Task {
+            guard let found = try? await Task.detached(operation: { try ContactNames.load() }).value else { return }
+            contacts = found
+            updateModules()
+            loadChats()
         }
     }
 
@@ -209,6 +292,10 @@ final class AppModel {
 
     private func save(_ value: Any, _ key: String) {
         defaults.set(value, forKey: key)
+        updateModules()
+    }
+
+    private func updateModules() {
         let modules = modules
         if let client { Task { await client.update(modules: modules) } }
     }
@@ -216,6 +303,7 @@ final class AppModel {
     private var modules: [any HelperModule] {
         var on: [any HelperModule] = []
         if notesOn, !sharedFolders.isEmpty, let notesFolder { on.append(NotesModule(root: notesFolder, included: sharedFolders)) }
+        if messagesOn, let messagesFolder { on.append(MessagesModule(root: messagesFolder, limits: messageLimits, names: contacts)) }
         if browserOn, let browser { on.append(BrowserModule(browser: browser) { [weak self] in self?.assistants[$0.clientID] = $0.name }) }
         return on
     }
@@ -259,6 +347,9 @@ final class AppModel {
         NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
         ) { [weak self] _ in MainActor.assumeIsolated { self?.reconnect() } }
+        NotificationCenter.default.addObserver(forName: .CNContactStoreDidChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.loadContacts() }
+        }
         var last: String?
         network.pathUpdateHandler = { [weak self] path in
             // Updates also come when nothing we depend on changed, and
@@ -282,5 +373,31 @@ final class AppModel {
                 problem = error.localizedDescription
             }
         }
+    }
+}
+
+extension MessagesModule.Limits {
+    static func saved() -> Self {
+        let defaults = UserDefaults.standard
+        let days = defaults.object(forKey: "messageDays") as? Int ?? 365
+        return Self(
+            days: days > 0 ? days : nil, hideUnanswered: defaults.object(forKey: "hideUnanswered") as? Bool ?? true,
+            hidden: Set(defaults.stringArray(forKey: "hiddenChats") ?? []))
+    }
+}
+
+extension ContactNames {
+    fileprivate static func load() throws -> ContactNames {
+        var names = ContactNames()
+        let keys = [
+            CNContactFormatter.descriptorForRequiredKeys(for: .fullName), CNContactPhoneNumbersKey as CNKeyDescriptor,
+            CNContactEmailAddressesKey as CNKeyDescriptor, CNContactOrganizationNameKey as CNKeyDescriptor,
+        ]
+        try CNContactStore().enumerateContacts(with: CNContactFetchRequest(keysToFetch: keys)) { contact, _ in
+            names.add(
+                CNContactFormatter.string(from: contact, style: .fullName) ?? contact.organizationName,
+                handles: contact.phoneNumbers.map(\.value.stringValue) + contact.emailAddresses.map { $0.value as String })
+        }
+        return names
     }
 }

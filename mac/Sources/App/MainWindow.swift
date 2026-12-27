@@ -1,3 +1,4 @@
+import HelperCore
 import SwiftUI
 
 struct MainWindow: View {
@@ -19,6 +20,7 @@ struct MainWindow: View {
                     UnpairButton(model: model)
                 }
                 NotesSection(model: model)
+                MessagesSection(model: model)
                 BrowserSection(model: model)
                 LogSection(model: model)
             } else {
@@ -109,6 +111,60 @@ private struct NotesSection: View {
         } footer: {
             Text("Read-only. Locked and recently deleted notes are never shared. Folders you add later stay private until you turn them on here.")
         }
+    }
+}
+
+private struct MessagesSection: View {
+    @Bindable var model: AppModel
+    @State private var filter = ""
+
+    private var shown: [MessagesModule.Choice] {
+        filter.isEmpty ? model.chats : model.chats.filter { $0.name.localizedStandardContains(filter) }
+    }
+
+    var body: some View {
+        Section {
+            if model.messagesFolder == nil {
+                LabeledContent("Assistants can't read your messages yet.") {
+                    Button("Allow Reading Messages…") { model.chooseMessagesFolder() }
+                }
+            } else {
+                Toggle("Assistants can search and read messages", isOn: $model.messagesOn)
+                Picker("How far back", selection: $model.messageDays) {
+                    Text("30 days").tag(30)
+                    Text("90 days").tag(90)
+                    Text("1 year").tag(365)
+                    Text("Everything").tag(0)
+                }
+                Toggle("Leave out conversations you never replied to", isOn: $model.hideUnanswered)
+                DisclosureGroup("Conversations kept private: \(model.hiddenChats.count)") {
+                    TextField("Find", text: $filter, prompt: Text("Name or number"))
+                    ForEach(shown.prefix(50)) { chat in
+                        Toggle(
+                            chat.name,
+                            isOn: Binding {
+                                model.hiddenChats.contains(chat.id)
+                            } set: { hidden in
+                                if hidden { model.hiddenChats.insert(chat.id) } else { model.hiddenChats.remove(chat.id) }
+                            })
+                    }
+                    if shown.count > 50 { Text("Type a name to find the rest.").foregroundStyle(.secondary) }
+                }
+                if !model.contactsAllowed {
+                    LabeledContent("Conversations show numbers, not names.") {
+                        Button("Use Contacts…") { model.askForContacts() }
+                    }
+                }
+                Button("Stop Reading Messages") { model.forgetMessagesFolder() }
+            }
+        } header: {
+            Text("Messages")
+        } footer: {
+            Text(
+                "Read-only. Messages that look like they hold a sign-in code or a password link are held back. A new conversation is shared once you reply in it, unless you keep it private here."
+            )
+        }
+        .onAppear { model.loadChats() }
     }
 }
 

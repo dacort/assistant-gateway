@@ -119,7 +119,8 @@ on the code.
   is reported as outcome unknown; never retry one. An assistant sticks to the Mac it used last
   (`Hub.pick`). Error text from a Mac is masked and capped, and its events are limited to `eventKinds`. Paired at `/account/mac` with a one-time
   code; keys and codes are hashed in `/data/macs.db`. Mac tools are defined in
-  `tools/mac.go`, never by the Mac. The browser's are in `tools/browser.go` and carry their own
+  `tools/mac.go`, never by the Mac. Messages' limits (sign-in codes, never-answered and private
+  conversations, how far back) are enforced on the Mac, by `mac/Sources/HelperCore/MessagesModule.swift`. The browser's are in `tools/browser.go` and carry their own
   annotations (`addAnnotated`), because hosts ask before calls that aren't read-only; its rules
   about purchases, password fields and local addresses are enforced on the Mac, by
   `mac/BrowserKit`. An open stream keeps a Fly machine from stopping.
@@ -207,5 +208,5 @@ fly deploy                      # or merge to main; CI deploys when FLY_APP is s
 ## Next steps
 
 - V2: Drive (`search_files`, `read_file` text export), approval flow for writes (reuse `internal/approval`), daily digest of unusual calls.
-- Mac app (`mac/`, in progress): Notes, the agent's browser, then iMessage.
+- Mac app (`mac/`, in progress): Notes, Messages and the agent's browser are in; a signed release build is next.
 - Open: per-assistant policy profiles (`client_profiles` already supported); Litestream to S3.

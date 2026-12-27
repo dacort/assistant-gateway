@@ -57,9 +57,9 @@
 <section class="panel">
   <div class="panel-h"><h2>Your Macs</h2><a href="/account/mac">Add a Mac</a></div>
   <div class="wrap"><table class="list">
-  {{range .Macs}}<tr><td><div class="who"><span class="chip" aria-hidden="true">M</span><span class="grow"><b>{{.Name}}</b>{{if .Online}}<small class="ok">Connected{{with .Offers}}, offering {{join . " and "}}{{end}}.</small>{{else}}<small>Not connected{{if not .LastSeen.IsZero}} · last seen <time datetime="{{iso .LastSeen}}" data-local="ago">{{.LastSeen.UTC.Format "Jan 2, 15:04"}} UTC</time>{{end}}</small>{{end}}</span></div></td>
+  {{range .Macs}}<tr><td><div class="who"><span class="chip" aria-hidden="true">M</span><span class="grow"><b>{{.Name}}</b>{{if .Online}}<small class="ok">Connected{{with .Offers}}, offering {{join . ", "}}{{end}}.</small>{{else}}<small>Not connected{{if not .LastSeen.IsZero}} · last seen <time datetime="{{iso .LastSeen}}" data-local="ago">{{.LastSeen.UTC.Format "Jan 2, 15:04"}} UTC</time>{{end}}</small>{{end}}</span></div></td>
   <td class="acts"><form method="post" action="/account/mac/remove" onsubmit="return confirm('Remove {{.Name}}? Assistants lose access to it at once.')"><input type="hidden" name="id" value="{{.ID}}"><button class="btn sm" aria-label="Remove {{.Name}}">Remove</button></form></td></tr>{{end}}
-  {{if not .Macs}}<tr><td class="empty">Add a Mac to let assistants search its notes.</td></tr>{{end}}
+  {{if not .Macs}}<tr><td class="empty">Add a Mac to let assistants search its notes and messages.</td></tr>{{end}}
   </table></div>
 </section>
 {{if .Sites}}

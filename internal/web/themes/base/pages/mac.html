@@ -1,6 +1,6 @@
 {{define "page"}}{{template "app" .}}{{end}}
 {{define "content"}}{{with .Data}}
-<header class="ph"><h1>Add a Mac</h1><p class="sub">The gateway's Mac app lets your assistants use what you turn on in it, such as Notes. Notes stay on your Mac. Only what an assistant asks for passes through this gateway.</p></header>
+<header class="ph"><h1>Add a Mac</h1><p class="sub">The gateway's Mac app lets your assistants use what you turn on in it, such as Notes and Messages. They stay on your Mac. Only what an assistant asks for passes through this gateway.</p></header>
 <section class="panel narrow">
 {{if .Code}}<div class="panel-f">
 <label class="field">Gateway<input type="text" readonly value="{{.GatewayURL}}" onclick="this.select()"></label>

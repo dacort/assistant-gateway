@@ -46,6 +46,11 @@ where there are any. A `snippet` from `search_notes` can carry the same two coun
 can't cut a card number in two and hide it from the policy. Keep the page itself within
 about 20 KB of JSON: over the tool's budget, the gateway shortens it.
 
+`text` in the results of `list_chats` (under `last_message`), `read_chat` and `search_messages` works the
+same way when a long message is cut. Their arguments can include `max_days`, the policy's
+`max_lookback_days`; the Mac applies that or the user's own limit, whichever is shorter. The Mac
+holds back sign-in codes itself: such a message has `withheld` and no `text`.
+
 With several Macs connected, an assistant stays with the one it used last, for up to two
 minutes after that one drops off.
 

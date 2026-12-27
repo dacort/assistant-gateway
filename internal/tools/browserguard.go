@@ -23,7 +23,7 @@ import (
 // enough. Asking about every site would train people to say yes, so the
 // guard asks only when data could really leave: the assistant wrote the
 // address or the text itself, the site isn't a widely used one, and it has
-// read something private lately. Links in mail and invitations are asked
+// read something private lately. Links in mail, texts and invitations are asked
 // about too, because opening one can confirm or cancel something.
 //
 // What it doesn't see: clicks (the page wrote those links), text typed into
@@ -62,7 +62,10 @@ func isKnownSite(host string) bool {
 }
 
 // Anyone can write to these, so links in them are someone else's.
-var mailTools = map[string]bool{"search_mail": true, "read_thread": true, "list_events": true, "get_event": true}
+var mailTools = map[string]bool{
+	"search_mail": true, "read_thread": true, "list_events": true, "get_event": true,
+	"list_chats": true, "read_chat": true, "search_messages": true,
+}
 
 // guard remembers, per assistant, what it has read. It lives in memory; after
 // a restart every assistant counts as having just read something private.
@@ -279,7 +282,7 @@ func (d *Deps) checkOpen(c caller, u *url.URL) error {
 		if !action && d.userAllowed(c, host) {
 			return nil
 		}
-		why, r.Remember = "The link came from an email or invitation. Opening a link like this can confirm, cancel or unsubscribe something.", !action
+		why, r.Remember = "The link came from an email, text message or invitation. Opening a link like this can confirm, cancel or unsubscribe something.", !action
 	case !private || seen:
 		// Nothing to leak, or word for word an address the user's own notes or code gave it.
 		return nil

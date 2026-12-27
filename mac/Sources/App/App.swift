@@ -1,6 +1,15 @@
+import HelperCore
 import SwiftUI
 
 @main
+enum Main {
+    static func main() async {
+        guard CommandLine.arguments.contains("--check-messages") else { return AssistantGatewayApp.main() }
+        guard let folder = FolderAccess.messages.saved() else { return print("Allow Reading Messages in the app first.") }
+        do { print(try await MessagesModule(root: folder, limits: .saved()).check()) } catch { print(error.localizedDescription) }
+    }
+}
+
 struct AssistantGatewayApp: App {
     @State private var model = AppModel()
 
