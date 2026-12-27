@@ -24,7 +24,7 @@ enum SignInCodes {
     private static let autofill = #"(?m)@[\w.-]+\s+#\w{3,}"#
 
     /// Nothing but a number, which is how people pass a code on.
-    private static let alone = #"^\W*(\d{4,8}|\d{3}[ -]\d{3}|\d{4}[ -]\d{4}|\d( \d){3,7})\W*$"#
+    private static let alone = #"^[^\w$€£]*(\d{4,8}|\d{3}[ -]\d{3}|\d{4}[ -]\d{4}|\d( \d){3,7})[^\w$€£]*$"#
 
     private static let words =
         #"(?i)(?<!\p{L})(codes?|passcode|password|otp|totp|pin|2fa|mfa|tan|verif\p{L}*|authenti\p{L}*|one[- ]?time|two[- ]?(factor|step)|sign(ing)?[- ]?in|log(ging)?[- ]?in|c[oó]digo|codice|kod|contraseña|\p{L}*code|код\p{L}*|пароль)(?!\p{L})|验证码|驗證碼|校验码|確認コード|認証コード|認証番号|인증\s?번호|인증\s?코드"#
