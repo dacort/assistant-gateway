@@ -284,6 +284,7 @@ private func texts(_ items: [[String: Any]]) -> [String?] { items.map { $0["text
         "Ваш код 482913", "Never share this. OTP 482913 for $250.00 at Shop", "PIN 4821 for locker", "482913 to log in to Shop",
         "Your promo code is SAVE20. Your verification code is 482913", "Reset your password: https://ex.example/r/abc",
         "Tap to sign in: ex.example/l/8sQ", "wifi password is hunter22 or 12345678", "Your code is\n482913",
+        "482913", "482 913.", "\n4821 👍",
     ])
     func heldBack(_ text: String) { #expect(SignInCodes.found(in: text)) }
 
@@ -291,6 +292,7 @@ private func texts(_ items: [[String: Any]]) -> [String?] { items.map { $0["text
         "See you at 1400", "The zip code is 98101", "Use promo code SAVE20 for 20% off", "Call me at 415-555-0101 about the code",
         "Call (415) 555-0101, code red", "New dress code from 2026-01-05", "The code review took $1500", "lunch at 12:30?",
         "Look https://example.com/menu", "I pushed the code, tests pass", "Order 482913 has shipped", "Sign in at the front desk",
+        "$1500", "12/25", "415-555-0101", "2 pm", "482913 Main St",
     ])
     func shown(_ text: String) { #expect(!SignInCodes.found(in: text)) }
 }

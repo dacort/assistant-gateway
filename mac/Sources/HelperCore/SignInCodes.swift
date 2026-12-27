@@ -7,7 +7,7 @@ enum SignInCodes {
     static func found(in text: String) -> Bool {
         let text = text.replacingOccurrences(of: harmless, with: " ", options: .regularExpression)
         func has(_ pattern: String) -> Bool { text.range(of: pattern, options: .regularExpression) != nil }
-        if has(autofill) || has(labelled) { return true }
+        if has(autofill) || has(labelled) || has(alone) { return true }
         if has(words), has(number) || has(spacedNumber) { return true }
         return has(accountWords) && has(link)
     }
@@ -22,6 +22,9 @@ enum SignInCodes {
 
     /// The last line of a code that Safari can fill in: "@example.com #123456".
     private static let autofill = #"(?m)@[\w.-]+\s+#\w{3,}"#
+
+    /// Nothing but a number, which is how people pass a code on.
+    private static let alone = #"^\W*(\d{4,8}|\d{3}[ -]\d{3}|\d{4}[ -]\d{4}|\d( \d){3,7})\W*$"#
 
     private static let words =
         #"(?i)(?<!\p{L})(codes?|passcode|password|otp|totp|pin|2fa|mfa|tan|verif\p{L}*|authenti\p{L}*|one[- ]?time|two[- ]?(factor|step)|sign(ing)?[- ]?in|log(ging)?[- ]?in|c[oó]digo|codice|kod|contraseña|\p{L}*code|код\p{L}*|пароль)(?!\p{L})|验证码|驗證碼|校验码|確認コード|認証コード|認証番号|인증\s?번호|인증\s?코드"#
