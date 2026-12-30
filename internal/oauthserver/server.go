@@ -249,11 +249,42 @@ func validRedirect(raw string) bool {
 		return u.Host != ""
 	}
 	if u.Scheme == "http" {
-		h := u.Hostname()
-		return h == "localhost" || h == "127.0.0.1" || h == "::1"
+		return isLoopback(u.Hostname())
 	}
 	return false
 }
+
+// assistantHosts are where Claude and ChatGPT receive authorization codes.
+// Others still work, with a warning on the consent page. Match hosts exactly:
+// a subdomain may serve other people's content.
+var assistantHosts = []string{"claude.ai", "claude.com", "chatgpt.com"}
+
+type hostTrust int
+
+const (
+	hostUnknown hostTrust = iota
+	hostAssistant
+	hostLoopback
+)
+
+// redirectHost is the host that would receive the authorization code. Unlike
+// the client's name, the client can't make it up.
+func redirectHost(raw string) (string, hostTrust) {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return raw, hostUnknown
+	}
+	h := strings.ToLower(u.Hostname())
+	switch {
+	case isLoopback(h):
+		return u.Host, hostLoopback
+	case slices.Contains(assistantHosts, h):
+		return u.Host, hostAssistant
+	}
+	return u.Host, hostUnknown
+}
+
+func isLoopback(h string) bool { return h == "localhost" || h == "127.0.0.1" || h == "::1" }
 
 func (s *Server) GetClient(id string) (*Client, error) {
 	var c Client
@@ -359,11 +390,11 @@ func (s *Server) authorizeForm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if q.Get("response_type") != "code" {
-		s.redirectError(w, r, p, "unsupported_response_type")
+		s.requestError(w, r, c, p, "unsupported_response_type")
 		return
 	}
 	if p.Challenge == "" || q.Get("code_challenge_method") != "S256" {
-		s.redirectError(w, r, p, "invalid_request")
+		s.requestError(w, r, c, p, "invalid_request")
 		return
 	}
 	_, signedIn := s.sessionUser(r)
@@ -371,10 +402,10 @@ func (s *Server) authorizeForm(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, s.login.LoginURL(r.URL.RequestURI()), http.StatusFound)
 		return
 	}
-	s.renderConsent(w, r, c, p, "")
+	s.renderConsent(w, r, http.StatusOK, c, p, "")
 }
 
-func (s *Server) renderConsent(w http.ResponseWriter, r *http.Request, c *Client, p *authzParams, errMsg string) {
+func (s *Server) renderConsent(w http.ResponseWriter, r *http.Request, status int, c *Client, p *authzParams, errMsg string) {
 	_, signedIn := s.sessionUser(r)
 	loginURL := ""
 	if s.login != nil {
@@ -385,12 +416,15 @@ func (s *Server) renderConsent(w http.ResponseWriter, r *http.Request, c *Client
 	// Consent must never be framed, or a page could clickjack the Allow button.
 	w.Header().Set("X-Frame-Options", "DENY")
 	w.Header().Set("Content-Security-Policy", "frame-ancestors 'none'")
+	w.Header().Set("Cache-Control", "no-store")
 	v := s.web
 	if v == nil {
 		v = web.Default()
 	}
-	v.Render(w, r, http.StatusOK, "consent", web.Page{Title: "Authorize " + c.Name, Error: errMsg, Data: web.ConsentView{
-		ClientName: c.Name, ClientID: c.ID, Redirect: p.RedirectURI, SignedIn: signedIn, LoginURL: loginURL,
+	host, trust := redirectHost(p.RedirectURI)
+	v.Render(w, r, status, "consent", web.Page{Title: "Authorize " + c.Name, Error: errMsg, Data: web.ConsentView{
+		ClientName: c.Name, ClientID: c.ID, Redirect: p.RedirectURI,
+		Host: host, Loopback: trust == hostLoopback, UnknownHost: trust == hostUnknown, SignedIn: signedIn, LoginURL: loginURL,
 		Hidden: map[string]string{
 			"client_id": p.ClientID, "redirect_uri": p.RedirectURI, "state": p.State,
 			"code_challenge": p.Challenge, "scope": p.Scope,
@@ -399,6 +433,12 @@ func (s *Server) renderConsent(w http.ResponseWriter, r *http.Request, c *Client
 }
 
 func (s *Server) authorizeSubmit(w http.ResponseWriter, r *http.Request) {
+	// Before anything that redirects, Deny included, or another site could post
+	// here to bounce a visitor to any registered URL.
+	if o := r.Header.Get("Origin"); o != "" && o != s.issuerOrigin() {
+		http.Error(w, "cross-origin request refused", http.StatusForbidden)
+		return
+	}
 	if err := r.ParseForm(); err != nil {
 		http.Error(w, "bad form", http.StatusBadRequest)
 		return
@@ -413,18 +453,13 @@ func (s *Server) authorizeSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if p.Challenge == "" {
-		s.redirectError(w, r, p, "invalid_request")
-		return
-	}
-	if o := r.Header.Get("Origin"); o != "" && o != s.issuerOrigin() {
-		http.Error(w, "cross-origin request refused", http.StatusForbidden)
+		s.requestError(w, r, c, p, "invalid_request")
 		return
 	}
 	userID, signedIn := s.sessionUser(r)
 	if !signedIn {
 		if !s.CheckPassword(r.PostForm.Get("password")) {
-			w.WriteHeader(http.StatusUnauthorized)
-			s.renderConsent(w, r, c, p, "Wrong password, or too many attempts. Try again in a few minutes if this keeps failing.")
+			s.renderConsent(w, r, http.StatusUnauthorized, c, p, "Wrong password, or too many attempts. Try again in a few minutes if this keeps failing.")
 			return
 		}
 		userID = s.userOf("") // the password is the owner's
@@ -432,8 +467,7 @@ func (s *Server) authorizeSubmit(w http.ResponseWriter, r *http.Request) {
 	// A client belongs to the first user who approves it, so one person
 	// can't pick up a connection someone else made.
 	if owner := s.userOf(c.UserID); c.UserID != "" && owner != userID {
-		w.WriteHeader(http.StatusForbidden)
-		s.renderConsent(w, r, c, p, "This connection was set up by another user. Add the connector again from your own assistant.")
+		s.renderConsent(w, r, http.StatusForbidden, c, p, "This connection was set up by another user. Add the connector again from your own assistant.")
 		return
 	}
 	if _, err := s.db.Exec(`UPDATE clients SET user_id = ? WHERE client_id = ? AND user_id = ''`, userID, c.ID); err != nil {
@@ -487,6 +521,17 @@ func (s *Server) issuerOrigin() string {
 
 // HasPassword reports whether ADMIN_PASSWORD is set.
 func (s *Server) HasPassword() bool { return s.adminPassword != "" }
+
+// requestError reports a malformed authorization request. Registration is open,
+// so the redirect URI of a client nobody has approved is just a stranger's
+// link: redirecting there would make the gateway an open redirector.
+func (s *Server) requestError(w http.ResponseWriter, r *http.Request, c *Client, p *authzParams, code string) {
+	if c.UserID == "" {
+		http.Error(w, "authorization request rejected: "+code, http.StatusBadRequest)
+		return
+	}
+	s.redirectError(w, r, p, code)
+}
 
 func (s *Server) redirectError(w http.ResponseWriter, r *http.Request, p *authzParams, code string) {
 	u, _ := url.Parse(p.RedirectURI)

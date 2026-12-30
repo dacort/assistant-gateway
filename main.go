@@ -255,7 +255,7 @@ func run(log *slog.Logger) error {
 		w.Write([]byte("assistant-gateway: MCP endpoint at " + mcpURL + "\n"))
 	})
 
-	var handler http.Handler = mux
+	handler := nosniff(mux)
 	if strings.HasPrefix(publicURL, "https://") {
 		handler = hsts(handler)
 	}
@@ -332,6 +332,14 @@ func openGoogle(publicURL string, conns *connections.Store) (*google.Accounts, e
 	g := google.New(id, secret, publicURL+admin.GoogleCallbackPath, conns)
 	g.AccountURL = publicURL + "/account"
 	return g, nil
+}
+
+// nosniff stops browsers from guessing a response is a page or script.
+func nosniff(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		next.ServeHTTP(w, r)
+	})
 }
 
 // hsts tells browsers to use HTTPS only, so session cookies and sign-in

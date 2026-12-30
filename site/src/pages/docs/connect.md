@@ -10,8 +10,10 @@ reach a gateway running only on your laptop.
 
 ## Review the connection
 
-Sign in to your gateway when prompted. Check the assistant name
-before choosing **Allow**. If you didn't start the connection, choose **Deny**.
+Sign in to your gateway when prompted. Check **Sends access to** before choosing
+**Allow**: Claude uses `claude.ai` and ChatGPT uses `chatgpt.com`. An app on your own
+computer shows `localhost` or `127.0.0.1`. The page warns about any other site, because
+an assistant chooses its own name. If you didn't start the connection, choose **Deny**.
 
 <figure>
   <img src="/screenshots/consent.png" alt="Consent page titled Connect Claude, with Allow and Deny buttons" width="1200" />

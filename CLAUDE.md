@@ -13,7 +13,9 @@ on the code.
   (`/authorize`, `/token`), rotating refresh tokens. Consent needs a signed-in session
   (`internal/login`), or `ADMIN_PASSWORD` (approves as the owner).
   Tokens are stored as SHA-256 hashes in `/data/gateway.db`. A client belongs to the first
-  user who approves it. On the MCP request `TokenInfo.UserID` is the gateway user and
+  user who approves it. Client names are self-chosen, so the consent page shows the redirect
+  host and warns unless it's in `assistantHosts` or loopback; malformed requests redirect
+  back only for approved clients. On the MCP request `TokenInfo.UserID` is the gateway user and
   `Extra` has `client_id`, `client_name`, `user_email`; tokens of removed users fail.
 - `internal/mcphttp`: `/mcp` transport. Requests with `MCP-Protocol-Version` >= 2026-07-28
   go to a stateless handler (go-sdk only serves that protocol statelessly); everything else

@@ -3,7 +3,8 @@
 {{define "content"}}{{with .Data}}
 <h2>Connect “{{.ClientName}}”?</h2>
 <p>This assistant wants to read the data connected to your gateway. If you turn on the browser in the Mac app, it can also click and type on websites there, including ones you've signed in to in that browser. Every call it makes is filtered by policy and logged in Activity.</p>
-<dl class="facts"><dt>Client ID</dt><dd class="mono">{{.ClientID}}</dd><dt>Redirects to</dt><dd class="mono">{{.Redirect}}</dd></dl>
+<dl class="facts"><dt>Sends access to</dt><dd><b>{{.Host}}</b>{{if .Loopback}} (an app on this computer){{end}}</dd><dt>Client ID</dt><dd class="mono">{{.ClientID}}</dd><dt>Redirects to</dt><dd class="mono">{{.Redirect}}</dd></dl>
+{{if .UnknownHost}}<div class="alert warn">{{template "i-alert"}}<span class="grow"><b>The gateway doesn't recognize {{.Host}}.</b> Any site can call itself “{{.ClientName}}”. Choose Allow only if you just started this connection and trust that site.</span></div>{{end}}
 {{if $.Error}}<p class="err" role="alert">{{$.Error}}</p>{{end}}
 <form method="post" action="/authorize">
 {{range $k, $v := .Hidden}}<input type="hidden" name="{{$k}}" value="{{$v}}">{{end}}

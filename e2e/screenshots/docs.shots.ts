@@ -63,9 +63,11 @@ test('connect accounts and assistants, then read the audit log', async ({ page, 
   await connectGitHubApp(page, gw, 'you');
 
   const claude = new Assistant(gw, 'Claude');
-  await claude.register();
+  // Hosted Claude's callback, as readers will see it; the one that connects uses loopback.
+  const hosted = new Assistant(gw, 'Claude');
+  await hosted.register('https://claude.ai/api/mcp/auth_callback');
   const q = new URLSearchParams({
-    response_type: 'code', client_id: claude.clientId, redirect_uri: claude.redirect, state: 's',
+    response_type: 'code', client_id: hosted.clientId, redirect_uri: hosted.redirect, state: 's',
     code_challenge: 'x'.repeat(43), code_challenge_method: 'S256', scope: 'mcp',
   });
   await page.goto(gw.url + '/authorize?' + q);

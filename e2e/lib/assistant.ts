@@ -41,8 +41,11 @@ export class Assistant {
 
   private get sessionless() { return this.protocol >= '2026-07-28'; }
 
-  async register() {
-    if (!this.cb) {
+  /** `redirect` registers a hosted callback, for consent pages that are never approved. */
+  async register(redirect?: string) {
+    if (redirect) {
+      this.redirect = redirect;
+    } else if (!this.cb) {
       const { url, server } = await callbackServer((u) => (this.hit = u));
       this.redirect = url;
       this.cb = server;
