@@ -322,10 +322,13 @@ type ApprovalView struct {
 
 // "consent": an assistant asking to connect. Locked like "approval".
 type ConsentView struct {
-	ClientName string
-	ClientID   string
-	Redirect   string
-	SignedIn   bool
-	LoginURL   string
-	Hidden     map[string]string // form fields to post back
+	ClientName  string
+	ClientID    string
+	Redirect    string
+	Host        string // where approving sends access, from Redirect
+	Loopback    bool   // Host is an app on the user's own computer
+	UnknownHost bool   // Host isn't a known assistant's, so the page warns
+	SignedIn    bool
+	LoginURL    string
+	Hidden      map[string]string // form fields to post back
 }

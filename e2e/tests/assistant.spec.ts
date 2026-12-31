@@ -40,6 +40,24 @@ test.describe('connecting an assistant', () => {
     expect((await chatgpt.ok('whoami')).client_name).toBe('ChatGPT');
   });
 
+  test('the consent page warns when access would go to a site it does not know', async ({ page, gw }) => {
+    await setupOwner(page, gw);
+    const consent = async (redirect: string) => {
+      const a = new Assistant(gw, 'Claude');
+      await a.register(redirect);
+      await page.goto(gw.url + '/authorize?' + new URLSearchParams({ response_type: 'code', client_id: a.clientId,
+        redirect_uri: a.redirect, code_challenge: 'x'.repeat(43), code_challenge_method: 'S256' }));
+      await expect(page.getByRole('heading', { name: 'Connect “Claude”?' })).toBeVisible();
+    };
+    const warning = page.getByText("The gateway doesn't recognize");
+    await consent('https://claude.ai/api/mcp/auth_callback');
+    await expect(page.getByText('claude.ai', { exact: true })).toBeVisible();
+    await expect(warning).toHaveCount(0);
+    await consent('https://claude.ai.evil.example/cb');
+    await expect(warning).toContainText('claude.ai.evil.example');
+    await page.screenshot({ path: test.info().outputPath('unknown-host.png') });
+  });
+
   test('assistants on the sessionless 2026-07-28 protocol and older ones both connect', async ({ page, gw }) => {
     await setupOwner(page, gw);
     const chatgpt = new Assistant(gw, 'ChatGPT', '2026-07-28');
