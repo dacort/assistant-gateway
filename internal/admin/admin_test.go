@@ -17,7 +17,7 @@ import (
 func TestApprovalPageRenders(t *testing.T) {
 	for _, st := range []approval.Status{approval.Pending, approval.Approved} {
 		store := approval.NewStore()
-		req, _ := store.Open(approval.Request{UserID: "alice", ClientID: "c1", ClientName: "Claude", Tool: "read_thread",
+		req, _, _ := store.Open(approval.Request{UserID: "alice", ClientID: "c1", ClientName: "Claude", Tool: "read_thread",
 			Item: "me@x:t1", Rule: "sign_in_code", Summary: map[string]string{"subject": "Your <b>code</b>"}})
 		if st != approval.Pending {
 			_, _ = store.Decide(req.ID, true)
@@ -50,8 +50,8 @@ func TestApprovalsBelongToTheirUser(t *testing.T) {
 	t.Cleanup(func() { log.Close() })
 	store := approval.NewStore()
 	a := &Admin{Audit: log, Approvals: store}
-	alicesReq, _ := store.Open(approval.Request{UserID: "alice", ClientID: "c1", Item: "me@x:t1", Rule: "sign_in_code"})
-	preSetup, _ := store.Open(approval.Request{UserID: "", ClientID: "c2", Item: "me@x:t2", Rule: "sign_in_code"})
+	alicesReq, _, _ := store.Open(approval.Request{UserID: "alice", ClientID: "c1", Item: "me@x:t1", Rule: "sign_in_code"})
+	preSetup, _, _ := store.Open(approval.Request{UserID: "", ClientID: "c2", Item: "me@x:t2", Rule: "sign_in_code"})
 
 	alice := &login.User{ID: "alice", Role: login.RoleMember}
 	bob := &login.User{ID: "bob", Role: login.RoleMember}
@@ -90,7 +90,7 @@ func TestApprovalsBelongToTheirUser(t *testing.T) {
 	if code := do(owner, http.MethodPost, preSetup.ID); code != http.StatusSeeOther {
 		t.Fatalf("owner deciding a pre-setup request: %d", code)
 	}
-	if p := a.pending(bob); len(p) != 0 {
+	if p, err := a.pending(bob); err != nil || len(p) != 0 {
 		t.Fatalf("bob's list shows %v", p)
 	}
 }

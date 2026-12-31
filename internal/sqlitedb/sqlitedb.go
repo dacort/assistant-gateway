@@ -4,6 +4,7 @@ package sqlitedb
 
 import (
 	"database/sql"
+	"strings"
 
 	_ "modernc.org/sqlite"
 )
@@ -16,9 +17,14 @@ type Column struct{ table, name, def string }
 func Col(table, name, def string) Column { return Column{table, name, def} }
 
 // Open opens path, runs schema (CREATE ... IF NOT EXISTS statements; may be
-// empty) and adds any of added that an older file lacks.
+// empty) and adds any of added that an older file lacks. path may carry its
+// own query, e.g. "x.db?_pragma=secure_delete(on)".
 func Open(path, schema string, added ...Column) (*sql.DB, error) {
-	db, err := sql.Open("sqlite", path+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)")
+	sep := "?"
+	if strings.Contains(path, "?") {
+		sep = "&"
+	}
+	db, err := sql.Open("sqlite", path+sep+"_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)")
 	if err != nil {
 		return nil, err
 	}

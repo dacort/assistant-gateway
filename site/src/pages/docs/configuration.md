@@ -33,6 +33,7 @@ lede: Set these environment variables on the server. Keep passwords, tokens and 
 | `connections.db` | connected Google accounts and GitHub connections (sealed) |
 | `macs.db` | paired Macs and pairing codes (keys and codes hashed), and sites you allowed in the agent's browser |
 | `audit.db` | the audit log, append-only (updates and deletes are blocked by triggers) |
+| `approvals.db` | approval requests and grants, deleted when they expire (about 10 minutes) |
 
 Back up the volume. Store the encryption key separately in a password manager.
 You need both to restore connected accounts. Treat the backup as sensitive even
